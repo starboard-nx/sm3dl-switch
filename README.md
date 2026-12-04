@@ -1,14 +1,14 @@
-> **Fork com port para Nintendo Switch.** Este fork de [coccofresco/TriAevum](https://github.com/coccofresco/TriAevum)
+> **Fork com port para Nintendo Switch.** Este fork de [coccofresco/Sm3dl](https://github.com/coccofresco/Sm3dl)
 > adiciona correções e otimizações para o homebrew de Switch — veja [SWITCH_PORT.md](SWITCH_PORT.md).
 > Para portar outros jogos de 3DS reaproveitando essas técnicas, veja o [guia de port 3DS → Switch](docs/GUIA_PORT_3DS_SWITCH.md).
 > Todo o crédito do projeto é do autor original e dos projetos que ele credita abaixo. Nenhuma ROM é distribuída.
 
-# TriAevum — Echoes of Time
+# the port — Echoes of Time
 
 A native PC AOT recompilation of *The Legend of Zelda: Ocarina of Time 3D*,
 with a modern NRI/Vulkan renderer, single-screen UI and customizable graphics.
-*Echoes of Time* is TriAevum's Ocarina of Time 3D project; executables, data
-folders and package names keep the TriAevum name.
+*Echoes of Time* is the port's Ocarina of Time 3D project; executables, data
+folders and package names keep the the port name.
 
 ## Credit Where It Belongs
 
@@ -25,7 +25,7 @@ Grezzo**, who created the original game. [Full credits and licenses](THIRD_PARTY
 
 > **alpha.3 and alpha.3b are BROKEN and withdrawn. Do not use these builds.**
 > Downloads have been removed pending further verification. Back up existing
-> saves/settings. [Release status and earlier releases](https://github.com/coccofresco/TriAevum/releases).
+> saves/settings. [Release status and earlier releases](https://github.com/coccofresco/Sm3dl/releases).
 
 ## About
 
@@ -35,7 +35,7 @@ you know, actually playing the game. The goal is to push the visuals further
 without completely losing the original look.
 
 **Development of this project is entirely AI-assisted, under human direction.**
-That describes the TriAevum-specific work, not the mature donor projects and
+That describes the Sm3dl-specific work, not the mature donor projects and
 libraries it builds on: Azahar, Ship of Harkinian, NRI and others. Aside from
 those foundations, you could fairly call this concentrated AI slop.
 Apparently, even AI slop can still consume several months of your life.
@@ -48,14 +48,14 @@ not just the filename.
 
 It should work with any personal EUR or USA ROM dump, provided it is decrypted
 and in `.cci` or `.3ds` format.
-See [ROM compatibility details](docs/TRIAEVUM_CONTENT_FAMILY_IMPORT.md).
+See [ROM compatibility details](docs/SM3DL_CONTENT_FAMILY_IMPORT.md).
 
 ### Windows
 
 1. Download the **Windows-x64 ZIP**, not GitHub's source-code archive, and
    extract it into a writable folder.
-2. Run `TriAevumForge.exe` and select your decrypted ROM.
-3. When setup finishes, choose **Launch game**. Afterwards, use `TriAevum.exe`.
+2. Run `Sm3dlForge.exe` and select your decrypted ROM.
+3. When setup finishes, choose **Launch game**. Afterwards, use `Sm3dl.exe`.
 
 ### Linux and Steam Deck
 
@@ -63,7 +63,7 @@ The alpha.3/alpha.3b AppImages are withdrawn; the instructions below describe
 the intended packaging, not a currently recommended download.
 
 1. Download the **Linux-x86_64.AppImage** and make it executable in your file
-   manager, or with `chmod +x TriAevum-*.AppImage`.
+   manager, or with `chmod +x Sm3dl-*.AppImage`.
 2. Open the AppImage and select your decrypted ROM in Forge.
 3. Choose **Launch game** when preparation finishes.
 
@@ -74,12 +74,12 @@ Gaming Mode testing have not yet been performed. `--forge` reopens preparation;
 
 No compiler or SDK is needed. Forge downloads the official TopScreen texture
 package during setup; an Internet connection is required unless that package
-is [provided locally](docs/TRIAEVUM_TOPSCREEN_INSTALLATION.md). No ROM or original
+is [provided locally](docs/SM3DL_TOPSCREEN_INSTALLATION.md). No ROM or original
 game assets are included. Forge also prepares the bundled shaders for your GPU
 automatically; shaders encountered later are cached while playing.
 Back up your saves, settings and prepared data: `data/` beside the Windows
-application, or `$XDG_DATA_HOME/TriAevum` (normally `~/.local/share/TriAevum`)
-on Linux. Old Flatpak data remains in `~/.var/app/io.github.coccofresco.TriAevum/`
+application, or `$XDG_DATA_HOME/Sm3dl` (normally `~/.local/share/Sm3dl`)
+on Linux. Old Flatpak data remains in `~/.var/app/io.github.coccofresco.Sm3dl/`
 and is not migrated automatically.
 
 ## Graphics and controls
@@ -112,8 +112,8 @@ same runtime, without a per-game function list:
 4. builds and runs the boot probe, or the windowed game with `--window`.
 
 Everything that differs between games lives in one title profile
-(`ctr_title_profile.h`). OoT3D keeps its own behaviour; any other title gets the
-generic profile, with the OoT3D-only PC features switched off.
+(`ctr_title_profile.h`). SM3DL keeps its own behaviour; any other title gets the
+generic profile, with the SM3DL-only PC features switched off.
 
 Requirements: Linux x64, CMake, Ninja, a Vulkan GPU, and Python 3 with
 `capstone==5.0.7` (a venv is fine). Bring your own decrypted `.3ds`/`.cci`: no
@@ -126,7 +126,7 @@ python3 tools/ctr/ctr_convert.py "/path/to/Game.3ds" --work ~/conv/game --window
 
 - `--run` writes `<work>/build/title/report.json`. Its stderr lists the services
   and SVCs the game asked for that the HLE does not have yet.
-- `--window` builds `oot3d_native_game` in the same tree and saves screenshots
+- `--window` builds `sm3dl_native_game` in the same tree and saves screenshots
   of the presented frame.
 - The first build compiles the 256 shards at `-O0`, which takes a while.
 - `tools/ctr/build_title_window.sh` rebuilds the window with other flags, for
@@ -142,7 +142,7 @@ Status:
 In the window, the bottom screen is shown as a picture-in-picture. A mouse
 click on it is a touch, and F7 hides or shows it. Other games will probably hit
 services that are not implemented yet; the probe tells you which. Building a
-Switch NRO is only wired up for OoT3D. Notes, traps and measurements:
+Switch NRO is only wired up for SM3DL. Notes, traps and measurements:
 [the port guide](docs/GUIA_PORT_3DS_SWITCH.md) (§8, in Portuguese) and `docs/pesquisas/`.
 
 ## Testing and contributing
@@ -153,14 +153,14 @@ through installation, the title intro and file selection, not a full playthrough
 I find tweaking shaders considerably more entertaining than finishing Zelda
 again, so people willing to actually play through it are especially welcome.
 
-Please [report issues](https://github.com/coccofresco/TriAevum/issues) with the
+Please [report issues](https://github.com/coccofresco/Sm3dl/issues) with the
 version, ROM input/revision, GPU/driver, settings and steps to reproduce.
 **Normal in-game save files are particularly useful for problems later in the
 game.** Review logs for personal information before sharing; do not upload
 ROMs, extracted assets or memory savestates containing game code.
 
 Contributions, experiments and forks taking the renderer in other directions
-are welcome. [Community contributors and PR credits](docs/TRIAEVUM_CONTRIBUTIONS.md)
+are welcome. [Community contributors and PR credits](docs/SM3DL_CONTRIBUTIONS.md)
 are recorded separately from the original AI-assisted development. Longer term,
 I would like to explore a proper ray-tracing path
 and finish features still in the traditional state known as "technically
@@ -185,10 +185,10 @@ TopScreen. No additional HD texture pack.
 Original contributions are licensed under **GPL-3.0-or-later**. Third-party
 components retain their own licenses and notices:
 [license scope](LICENSE_SCOPE.md) and [third-party notices](THIRD_PARTY_NOTICES.md).
-See the [release and build contract](docs/TRIAEVUM_PRECOMPILED_RELEASE.md) for
-source availability and developer packaging, and the [source map](docs/TRIAEVUM_SOURCE_MAP.md)
+See the [release and build contract](docs/SM3DL_PRECOMPILED_RELEASE.md) for
+source availability and developer packaging, and the [source map](docs/SM3DL_SOURCE_MAP.md)
 for where the main components live.
 
-TriAevum is independent and is not affiliated with or endorsed by Nintendo.
+the port is independent and is not affiliated with or endorsed by Nintendo.
 
 Worst case scenario, at least we got more grass.
