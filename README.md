@@ -30,15 +30,32 @@ are trademarks of Nintendo.
 
 ## Building
 
-A self-contained build kit (`kit/`) is being finalised to build the Switch
-executable and SD card layout directly from your decrypted dump on your own
-computer. Once merged, building will be a single script invocation (`kit/build.sh`)
-that extracts what is needed locally, generates and compiles the AArch64 code,
-and prepares the `sdmc:/switch/sm3dl/` folder for your console.
+Use the self-contained build kit in [`kit/`](kit/README.md) with your own
+decrypted dump (`.3ds`, `.cci`, `.cia`, `.cxi`, or an extracted folder with
+`code.bin`, `exheader.bin`, `romfs.bin`, and `exefs/`). Everything runs locally
+inside a container with devkitPro's Switch toolchain; nothing is uploaded.
 
-All game-specific outputs — translated code, game assets, the homebrew menu icon,
-and cached shaders — are generated locally on your computer or console and are
-never part of this repository.
+- **Linux, macOS, or Windows (WSL2)** with Podman or Docker:
+
+  ```bash
+  kit/build.sh "/path/to/your game.3ds"
+  ```
+
+- **Windows (PowerShell)** with Docker Desktop (WSL2 backend):
+
+  ```powershell
+  .\kit\build.ps1 "C:\path\to\your game.3ds"
+  ```
+
+When the build finishes, copy `out/sd/switch` to your Switch SD card's `switch`
+folder and launch the port from the Homebrew Menu using title override (hold R
+while starting a game) for full memory. See [`kit/README.md`](kit/README.md)
+for full prerequisites, build options (`JOBS`, `NO_PREBUILT=1`), in-game
+settings, and troubleshooting.
+
+All game-specific outputs — translated code, game assets, the Homebrew Menu
+icon and title, and cached shaders — are generated locally on your computer or
+console and are never part of this repository.
 
 ## Credits and Licences
 
