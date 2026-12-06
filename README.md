@@ -41,10 +41,10 @@ inside a container with devkitPro's Switch toolchain; nothing is uploaded.
   kit/build.sh "/path/to/your game.3ds"
   ```
 
-- **Windows (PowerShell)** with Docker Desktop (WSL2 backend):
+- **Windows (Command Prompt or PowerShell)** with Docker Desktop (WSL2 backend):
 
-  ```powershell
-  .\kit\build.ps1 "C:\path\to\your game.3ds"
+  ```bat
+  kit\build.cmd "C:\path\to\your game.3ds"
   ```
 
 When the build finishes, copy `out/sd/switch` to your Switch SD card's `switch`
