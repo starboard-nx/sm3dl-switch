@@ -41,7 +41,8 @@ inside a container with devkitPro's Switch toolchain; nothing is uploaded.
   kit/build.sh "/path/to/your game.3ds"
   ```
 
-- **Windows (Command Prompt or PowerShell)** with Docker Desktop (WSL2 backend):
+- **Windows** with Docker Desktop (WSL2 backend): double-click `kit\build.cmd`
+  (or drag your dump onto it), or run from Command Prompt / PowerShell:
 
   ```bat
   kit\build.cmd "C:\path\to\your game.3ds"
