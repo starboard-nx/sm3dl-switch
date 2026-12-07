@@ -23,7 +23,8 @@ game code, no game assets, no firmware, no encryption keys, and no decryption
 tools**. No prebuilt Switch executable (`.nro`) is distributed here.
 
 You must supply a legally dumped, decrypted copy of your own game to build and
-run this port.
+run this port. At the moment only the European release (v0) is supported; the
+kit checks the version and tells you if yours is a different one.
 
 This is an independent community project. It is not affiliated with, sponsored by,
 or endorsed by Nintendo. *Super Mario 3D Land*, Nintendo 3DS, and Nintendo Switch
