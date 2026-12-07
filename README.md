@@ -1,9 +1,10 @@
-# Super Mario 3D Land — Nintendo Switch Port
+# sm3dl-switch
 
-A native Nintendo Switch port of *Super Mario 3D Land* built locally from your own
-legally dumped, decrypted copy of the Nintendo 3DS game through static recompilation.
-Rather than emulating the 3DS CPU at runtime, the build kit translates the game's
-ARM32 executable into native AArch64 C++ and links it against a Switch runtime using
+An unofficial native port of the Nintendo 3DS game *Super Mario 3D Land* to the
+Nintendo Switch homebrew environment. It is built on your own computer from your own
+legally dumped, decrypted copy of the game through static recompilation: rather than
+emulating the 3DS CPU at runtime, the build kit translates the game's ARM32
+executable into native AArch64 C++ and links it against a Switch runtime using
 `libnx` and `deko3d`.
 
 ## Features
@@ -22,7 +23,8 @@ game code, no game assets, no firmware, no encryption keys, and no decryption
 tools**. No prebuilt Switch executable (`.nro`) is distributed here.
 
 You must supply a legally dumped, decrypted copy of your own game to build and
-run this port.
+run this port. At the moment only the European release (v0) is supported; the
+kit checks the version and tells you if yours is a different one.
 
 This is an independent community project. It is not affiliated with, sponsored by,
 or endorsed by Nintendo. *Super Mario 3D Land*, Nintendo 3DS, and Nintendo Switch
@@ -47,6 +49,9 @@ inside a container with devkitPro's Switch toolchain; nothing is uploaded.
   ```bat
   kit\build.cmd "C:\path\to\your game.3ds"
   ```
+
+The build takes about 10 to 30 minutes depending on the computer (see
+[`kit/README.md`](kit/README.md), "How long it takes").
 
 When the build finishes, copy `out/sd/switch` to your Switch SD card's `switch`
 folder and launch the port from the Homebrew Menu using title override (hold R
