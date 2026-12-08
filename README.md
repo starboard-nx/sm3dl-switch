@@ -4,8 +4,9 @@ An unofficial native port of the Nintendo 3DS game *Super Mario 3D Land* to the
 Nintendo Switch homebrew environment. It is built on your own computer from your own
 legally dumped, decrypted copy of the game through static recompilation: rather than
 emulating the 3DS CPU at runtime, the build kit translates the game's ARM32
-executable into native AArch64 C++ and links it against a Switch runtime using
-`libnx` and `deko3d`.
+executable into native AArch64 code (straight to assembly by default; C++ in the
+slower optional builds) and links it against a Switch runtime using `libnx` and
+`deko3d`.
 
 ## Features
 
