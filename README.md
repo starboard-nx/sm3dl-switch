@@ -50,8 +50,8 @@ inside a container with devkitPro's Switch toolchain; nothing is uploaded.
   kit\build.cmd "C:\path\to\your game.3ds"
   ```
 
-The build takes about 5 to 15 minutes depending on the computer (see
-[`kit/README.md`](kit/README.md), "How long it takes").
+The build takes about a minute (see [`kit/README.md`](kit/README.md), "How long it takes"; the
+first run also prepares the toolchain).
 
 When the build finishes, copy `out/sd/switch` to your Switch SD card's `switch`
 folder and launch the port from the Homebrew Menu using title override (hold R
