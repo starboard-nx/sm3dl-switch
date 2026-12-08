@@ -13,7 +13,8 @@ slower optional builds) and links it against a Switch runtime using `libnx` and
 - Native Switch execution through static recompilation (ARM32 to AArch64) with
   full controller support (Joy-Con and Pro Controller, handheld and docked).
 - Native `deko3d` GPU backend with widescreen presentation, single-screen HUD
-  layout, optional 60 FPS frame interpolation, and an in-game settings menu.
+  layout, 60 pictures per second by frame interpolation (on by default; the game's
+  logic runs at its own 30 steps per second), and an in-game settings menu.
 - On-console GPU shader compilation on first use (cached on the SD card; no
   prebuilt shader pack is required).
 
