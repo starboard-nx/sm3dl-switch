@@ -51,7 +51,7 @@ inside a container with devkitPro's Switch toolchain; nothing is uploaded.
   kit\build.cmd "C:\path\to\your game.3ds"
   ```
 
-The build takes about half a minute (see [`kit/README.md`](kit/README.md), "How long it takes";
+The build takes under 10 seconds (see [`kit/README.md`](kit/README.md), "How long it takes";
 the first run also prepares the toolchain).
 
 When the build finishes, copy `out/sd/switch` to your Switch SD card's `switch`
