@@ -53,7 +53,7 @@ sm3dl-switch-setup "/path/to/your game.3ds"   # or .cci, .cia, .cxi, or extracte
 
 In about 1 second, `sm3dl-switch-setup` verifies your dump locally, compiles
 your native AArch64 title plugin (`sm3dl_title_aot.so`), and writes a ready-to-copy
-`switch/sm3dl/` folder (inside `out/` by default). Copy `out/switch` to the root
+`switch/sm3dl/` folder (inside `sd/` by default). Copy `sd/switch` to the root
 of your Switch SD card (merging into `/switch/sm3dl/`) and launch from the
 Homebrew Menu using title override (hold **R** while starting any game) for full
 memory.
