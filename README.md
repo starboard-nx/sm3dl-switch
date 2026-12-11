@@ -1,117 +1,123 @@
 # sm3dl-switch
 
-An unofficial native port of the Nintendo 3DS game *Super Mario 3D Land* to the
-Nintendo Switch homebrew environment. It is built on your own computer from your own
-legally dumped, decrypted copy of the game through static recompilation: rather than
-emulating the 3DS CPU at runtime, the build kit translates the game's ARM32
-executable into native AArch64 code (straight to object files by default; C++ in the
-slower optional builds) and links it against a Switch runtime using `libnx` and
-`deko3d`.
+An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [starboard-recomp](https://github.com/starboard-nx/starboard-recomp) and [starboard-ctr](https://github.com/starboard-nx/starboard-ctr).
+
+> [!IMPORTANT]
+> **No game files are included.** You must supply a decrypted copy of your own legally dumped game:
+> - **Europe** v0 (`CTR-P-AREP`)
+> - **Japan** v0 (`CTR-P-AREJ`)
+> - **North America** v0.3.0 (`CTR-P-AREE`)
+>
+> Accepted formats: `.3ds`, `.cci`, `.cia`, `.cxi`, or an extracted folder. Encrypted dumps are rejected.
 
 ## Features
 
-- Native Switch execution through static recompilation (ARM32 to AArch64) with
-  full controller support (Joy-Con and Pro Controller, handheld and docked).
-- Native `deko3d` GPU backend with widescreen presentation, single-screen HUD
-  layout, 60 pictures per second by frame interpolation (on by default; the game's
-  logic runs at its own 30 steps per second), and an in-game settings menu.
-- On-console GPU shader compilation on first use (cached on the SD card; no
-  prebuilt shader pack is required).
-- Fast, dependency-free setup (`sm3dl-switch-setup`) that compiles your dump's
-  native title plugin locally in about a second, plus an opt-in one-tap
-  **Check for updates** row in the Switch settings menu (no network activity
-  until you choose it; HTTPS GitHub release allowlist, SHA-256 verification on
-  SD, ABI check, and automatic relaunch).
+| | |
+| --- | --- |
+| **Display** | 1080p60 docked, 720p60 handheld, widescreen, single-screen HUD |
+| **Controls** | Joy-Con and Pro Controller, right-stick camera, map and item shortcuts |
+| **In-Game Menu** | Hold **L3 + R3** for graphics, controls, audio, and update settings |
+| **Updates** | Check for and install new releases directly from the in-game menu |
 
-## Important
+## What you need
 
-We do not condone piracy. This repository contains **no ROMs, no game files, no
-game code, no game assets, no firmware, no encryption keys, and no decryption
-tools**. All game-specific outputs — translated code (`sm3dl_title_aot.so`),
-game assets, the Homebrew Menu icon and title, and cached shaders — are
-generated locally on your own computer or console from your own decrypted copy
-of the game and are never distributed.
+- A modded Nintendo Switch running **[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere)** and the **[Homebrew Menu](https://github.com/switchbrew/nx-hbmenu)**
+- A **decrypted** dump of your own copy of *Super Mario 3D Land* (see [Making a decrypted dump](#making-a-decrypted-dump) below)
+- A Windows, macOS, or Linux computer
 
-You must supply a legally dumped, decrypted copy of your own game to set up and
-run this port. At the moment only the European release (v0) is supported; the
-setup tool and build kit check the version and tell you if yours is a different
-one.
+## Installation
 
-This is an independent community project. It is not affiliated with, sponsored by,
-or endorsed by Nintendo. *Super Mario 3D Land*, Nintendo 3DS, and Nintendo Switch
-are trademarks of Nintendo.
+1. **Download and extract**
+   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/sm3dl-switch/releases) and extract it to a folder.
 
-## Quick Setup (No Dependencies)
+2. **Run `sm3dl-switch-setup`**
+   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and double-click `sm3dl-switch-setup` (or drag your dump onto it).
+   - Or from a terminal: `./sm3dl-switch-setup "/path/to/your-game.3ds"`
 
-If a release archive with `sm3dl-switch-setup` and the dump-free Switch runtime
-(`sm3dl.nro`, containing zero game code or assets) is available on the Releases
-page, you do not need Docker, Podman, Python, or a compiler:
+3. **Copy to your SD card**
+   - Copy the generated `sd/switch` folder to the root of your Switch SD card and **merge** it with your existing `switch` folder.
 
-```bash
-sm3dl-switch-setup "/path/to/your game.3ds"   # or .cci, .cia, .cxi, or extracted folder
+4. **Launch with title override**
+   - Hold **R** while starting any installed Switch game to open the Homebrew Menu with full RAM, then launch **Super Mario 3D Land**.
+   - Do not launch from the **Album** (applet mode), as the port requires full memory.
+
+> [!NOTE]
+> On first run, your OS may warn that `sm3dl-switch-setup` is unsigned:
+> - **Windows:** click **More info**, then **Run anyway**.
+> - **macOS:** open **System Settings → Privacy & Security** and click **Open Anyway**.
+
+## SD card layout
+
+When installation is done, your SD card should look like this:
+
+```text
+sdmc:/
+└── switch/
+    └── sm3dl/
+        ├── sm3dl.nro
+        ├── resources.o2r
+        ├── version.txt
+        ├── config/
+        ├── game/
+        │   ├── code.bin
+        │   ├── exheader.bin
+        │   ├── icon.jpg
+        │   ├── romfs.bin
+        │   ├── sm3dl_native_process_manifest.json
+        │   └── sm3dl_title_aot.so
+        ├── savedata/
+        ├── shadercache/
+        └── logs/
 ```
 
-In about 1 second, `sm3dl-switch-setup` verifies your dump locally, compiles
-your native AArch64 title plugin (`sm3dl_title_aot.so`), and writes a ready-to-copy
-`switch/sm3dl/` folder (inside `sd/` by default). Copy `sd/switch` to the root
-of your Switch SD card (merging into `/switch/sm3dl/`) and launch from the
-Homebrew Menu using title override (hold **R** while starting any game) for full
-memory.
+## Making a decrypted dump
 
-To update later, open the in-game settings menu (hold **L3 + R3**) and choose
-**Check for updates** — when a compatible runtime update is available, one tap
-downloads, verifies, installs, and relaunches the game while keeping your saves,
-settings, shaders, and locally compiled title plugin untouched.
+On a 3DS with [GodMode9](https://github.com/d0k3/GodMode9) (hold **Start** while powering on):
 
-## Building from Source
+- **Cartridge:** open `[C:] GAMECART`, press **A** on `<TitleID>.trim.3ds`, and choose **Copy to 0:/gm9/out**. If `sm3dl-switch-setup` says the file is encrypted, press **A** on the copied file in `0:/gm9/out` and choose GodMode9's decrypt option.
+- **Installed copy:** press **Home**, choose **Title manager** → `[A:] SD CARD` → the game → **Manage Title...** → **Build CIA (standard)**. A standard CIA is decrypted.
 
-To build everything from source (or build a single static `.nro`), use the
-self-contained build kit in [`kit/`](kit/README.md) with your own decrypted dump
-(`.3ds`, `.cci`, `.cia`, `.cxi`, or an extracted folder with `code.bin`,
-`exheader.bin`, `romfs.bin`, and `exefs/`). Everything runs locally inside a
-container with devkitPro's Switch toolchain; nothing is uploaded.
+Copy the output file from `0:/gm9/out/` on your 3DS SD card to your computer and pass it to `sm3dl-switch-setup`.
 
-- **Linux, macOS, or Windows (WSL2)** with Podman or Docker:
+## Controls
 
-  ```bash
-  kit/build.sh "/path/to/your game.3ds"
-  ```
+| Input | Action |
+| --- | --- |
+| **Left Stick / D-Pad** | Move |
+| **Right Stick** | Camera |
+| **L / R** | Switch world tabs on the map |
+| **Minus / Plus** | Menu / Pause |
+| **Hold L3 + R3** | Open port settings &amp; updater |
 
-- **Windows** with Docker Desktop (WSL2 backend): double-click `kit\build.cmd`
-  (or drag your dump onto it), or run from Command Prompt / PowerShell:
+## Updating
 
-  ```bat
-  kit\build.cmd "C:\path\to\your game.3ds"
-  ```
+Open the in-game menu (**hold L3 + R3**) and select **Update game** to check for and install the latest `sm3dl.nro` directly on the Switch. Your saves (`savedata/`), settings (`config/`), shader cache (`shadercache/`), and compiled game module (`game/sm3dl_title_aot.so`) stay untouched.
 
-The default kit build takes under 10 seconds (see [`kit/README.md`](kit/README.md),
-"How long it takes"; the first run also prepares the toolchain). Copy
-`out/sd/switch` to your Switch SD card's `switch` folder and launch the port
-from the Homebrew Menu using title override (hold **R** while starting a game)
-for full memory. See [`kit/README.md`](kit/README.md) for full prerequisites,
-build options (`JOBS`, `NO_PREBUILT=1`, `PLUGIN_MODE=1`, `SEND_TO`), in-game
-settings, and troubleshooting.
+## Troubleshooting
 
-## Credits and Licences
+- **Exits right after launching:** launch the Homebrew Menu using **title override** (hold **R** while starting a game), not the Album.
+- **Setup says the dump is encrypted:** re-dump or decrypt the file in GodMode9 (see [Making a decrypted dump](#making-a-decrypted-dump)).
+- **Brief pauses in a new level:** shaders compile once the first time an area or effect is seen and are saved to `shadercache/`, so later runs are smooth.
+- **Black screen or graphics issues:** create a file named `sdmc:/switch/sm3dl/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with the files in `sdmc:/switch/sm3dl/logs/` and `sdmc:/switch/sm3dl/boot-status.txt`.
 
-This port is licensed under the GNU General Public License, version 3 or later
-([`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt)). Full third-party notices and
-component licences are collected in [`LICENSES/README.md`](LICENSES/README.md).
+<details>
+<summary>Building from source</summary>
 
-This codebase builds on the work of several upstream projects and authors:
+Needs [Podman](https://podman.io) or [Docker](https://www.docker.com), and [Rust](https://rustup.rs). See the [starboard-ctr kit README](https://github.com/starboard-nx/starboard-ctr/blob/main/kit/README.md) for options.
 
-- **coccofresco** and **Gustavo Henrique Rocha** — original 3DS static
-  recompilation runtime, PICA frontend, and Switch port foundation.
-- **Azahar** and **Citra** contributors (GPL-2.0-or-later) — PICA shader
-  decompiler, DSP audio HLE, Y2R service logic, input mapping adaptations, and
-  open-source replacement system archives.
-- **nihstro** (BSD-3-Clause) — PICA shader instruction definitions.
-- **libultraship** / **HarbourMasters** (MIT) — application host and graphics
-  framework foundation.
-- **devkitPro** and **switchbrew** — `devkitA64`, `libnx` (ISC), `deko3d` (zlib),
-  and `uam`.
-- **SDL2** & **SDL_GameControllerDB** (zlib), **Dear ImGui** (MIT),
-  **Zstandard** (BSD-3-Clause), **nlohmann/json** (MIT), and **sys-clk** IPC
-  definitions.
-- **SwitchWaker** (MPL-2.0) and **Chronicle** — Switch threading and guard-page
-  diagnostic techniques documented in [`LICENSES/README.md`](LICENSES/README.md).
+```bash
+git clone --recursive https://github.com/starboard-nx/sm3dl-switch.git
+cd sm3dl-switch
+kit/build.sh "/path/to/your-game.3ds"
+```
+
+On Windows with Docker Desktop, run `kit\build.cmd "C:\path\to\your-game.3ds"` or drag your dump onto `kit\build.cmd`.
+
+</details>
+
+---
+
+> [!NOTE]
+> Developed with assistance from Claude and Gemini.
+
+Licensed under [GPL-3.0-or-later](LICENSE) · [Third-party notices](LICENSES/README.md) · [Corresponding source](SOURCE_OFFER.md). Not affiliated with Nintendo.

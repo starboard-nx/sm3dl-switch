@@ -1,7 +1,6 @@
 #pragma once
 
 // Super Mario 3D Land title hook registration for starboard-ctr.
-// Moves directly into sm3dl-switch/src/ when extracting the thin game repo.
 
 #include "ctr_title_profile.h"
 #include "starboard_title_hooks.h"
@@ -25,6 +24,10 @@ namespace Sm3dlNativeGame {
         "https://github.com/starboard-nx/sm3dl-switch/releases/latest/download/sm3dl-switch-release.json";
     hooks.Identity.PcSetupToolName = "sm3dl-switch-setup";
     hooks.Identity.GameFontArchive = "LocalizedData/EuEnglish/LayoutData/Font.szs";
+    // North America (UsEnglish/UsFrench/UsSpanish) and Japan (JpJapanese) have
+    // the same font files under their own folders.
+    hooks.Identity.GameFontArchiveFallbacks = {"LocalizedData/UsEnglish/LayoutData/Font.szs",
+                                               "LocalizedData/JpJapanese/LayoutData/Font.szs", {}};
     hooks.Identity.TitleFontName = "MarioFont32.bcfnt";
     hooks.Identity.TextFontName = "MessageFont18.bcfnt";
     hooks.Identity.SmallFontName = "MessageFont14.bcfnt";

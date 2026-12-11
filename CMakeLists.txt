@@ -1,0 +1,42 @@
+# Super Mario 3D Land — Nintendo Switch Port (Thin Per-Game Repo)
+#
+# All generic 3DS HLE, PICA200/deko3d/Vulkan/GL rendering, audio, plugin
+# loader, and one-tap updater code lives in `deps/starboard-ctr`.
+# All ARM32 -> AArch64 AOT compilation and zero-dependency end-user Switch
+# setup tooling lives in `deps/starboard-recomp`.
+
+cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
+
+project(Sm3dlSwitch VERSION 0.1.0 LANGUAGES C CXX)
+
+# Pin title identity & Switch metadata before loading Starboard CTR.
+set(STARBOARD_TITLE_NAME "Super Mario 3D Land" CACHE STRING "" FORCE)
+set(STARBOARD_TITLE_SLUG "sm3dl" CACHE STRING "" FORCE)
+set(STARBOARD_SWITCH_ROOT_DIR "sdmc:/switch/sm3dl" CACHE STRING "" FORCE)
+set(STARBOARD_SWITCH_NRO_AUTHOR "Starboard" CACHE STRING "" FORCE)
+set(STARBOARD_SWITCH_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/res/switch/icon.jpg" CACHE FILEPATH "")
+set(STARBOARD_SWITCH_UPDATE_MANIFEST_URL
+    "https://github.com/starboard-nx/sm3dl-switch/releases/latest/download/sm3dl-switch-release.json"
+    CACHE STRING "")
+set(STARBOARD_RECOMP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-recomp" CACHE PATH "")
+
+# Default Switch release configuration: dump-free runtime NRO + in-console updater.
+if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+    option(SM3DL_DIRECT_AOT_PLUGIN "Build dump-free NRO that loads sm3dl_title_aot.so from SD" ON)
+    option(SM3DL_ENABLE_SWITCH_UPDATER "Enable opt-in Settings -> Update game" ON)
+endif()
+
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/CMakeLists.txt")
+    message(FATAL_ERROR
+        "deps/starboard-ctr is missing. Initialize submodules first:\n"
+        "  git submodule update --init --recursive")
+endif()
+
+add_subdirectory(deps/starboard-ctr "${CMAKE_BINARY_DIR}/starboard-ctr")
+
+# Attach SM3DL-specific title hooks header path if customized in-repo.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_title_hooks.h")
+    starboard_ctr_add_title_sources(
+        INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    )
+endif()

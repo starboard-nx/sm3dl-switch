@@ -1,33 +1,28 @@
 # Corresponding source
 
-This repository is the complete corresponding source of the port (GPL-3.0-or-later, full text in
-`LICENSES/GPL-3.0.txt`; third-party notices in `LICENSES/README.md`). Zero game files, game code,
-game assets, or keys are distributed with it: all translated game code is built locally on the
-player's own computer from the player's own decrypted copy of the game and stays on that computer.
+The Super Mario 3D Land port is built from [starboard-nx/sm3dl-switch](https://github.com/starboard-nx/sm3dl-switch)
+and its two submodules, at the commits this repository pins:
 
-Release assets published alongside this repository contain **only** this repository's open-source
-runtime, tooling, and third-party libraries named in `LICENSES/README.md` (zero game code or
-assets):
+| Program | Built from |
+| --- | --- |
+| `sm3dl.nro` (the Switch program; no game code) | this repository and [`deps/starboard-ctr`](https://github.com/starboard-nx/starboard-ctr) |
+| `sm3dl-switch-setup` | [`deps/starboard-recomp`](https://github.com/starboard-nx/starboard-recomp), with `kit/starboard-game.json` |
+| `sm3dl_title_aot.so` (the title plugin) | built on the player's computer from the player's own copy of the game |
 
-- **Dump-free Switch runtime executable (`sm3dl.nro`) & manifest (`sm3dl-switch-release.json`)**
-  for split-plugin setup (`sm3dl-switch-setup`) and opt-in in-game updates — audited at release
-  time (`starboard-kit-tools pack-switch-release-manifest --check-elf`) to contain zero generated
-  title code or assets.
-- **Standalone zero-dependency setup & AOT tools (`sm3dl-switch-setup`, `sm3dl-aot-gen`,
-  `starboard-kit-tools`)** — built from `tools/sm3dl/native_a32_runtime/rust_aot/` with
-  `kit/build-rust-aot.sh` (static Rust + musl notices in `LICENSES/third_party/`).
-- **Prebuilt Switch runtime archive (`kit/prebuilt.json`)** — static libraries of this repository's
-  code and third-party libraries (`LICENSES/` bundled inside), built from the commit named in its
-  `manifest.json` (`git_commit`) via `kit/build-prebuilt-runtime.sh`; `NO_PREBUILT=1 kit/build.sh`
-  compiles the runtime from source instead of downloading it.
-- **Optimisation profile (`kit/profile/profile.json`)** — optional GCC branch counters for
-  `WHOLE_AOT_ASM_MODE=none` source builds (no code or assets).
+All three repositories are licensed GPL-3.0-or-later (full text in
+[`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt)). The third-party components of `sm3dl.nro` and
+`sm3dl-switch-setup`, and their licence texts, are listed in [`LICENSES/README.md`](LICENSES/README.md).
 
-The GPL grant covers this repository's code only. A title plugin (`sm3dl_title_aot.so`) or static
-build produced locally by the user also contains code translated from the player's game; no licence
-in this repository covers that part. Anyone who distributes a program built from this source must
-offer its corresponding source as section 6 of the GPL requires; the commit a program was built
-from is part of its version (`0.2.0-<commit>`), which the Homebrew Menu and Settings menu show.
+No game files, game code, game assets or keys are distributed. The title plugin
+contains code translated from the player's game; no licence in these
+repositories covers that part, and it stays on the player's computer and SD card.
 
-This code descends from TriAevum by coccofresco and Gustavo Henrique Rocha
-(https://github.com/coccofresco/TriAevum), whose history and credits are kept.
+Each release names the commit it was built from (in its release notes and
+`sm3dl-switch-release.json`) and embeds the release version (shown in the
+Homebrew Menu and in the in-game settings menu). The release workflow
+(`kit/release-workflow.yml`) sets SOURCE_DATE_EPOCH to the commit's time, so
+building that commit again with the same kit image gives a byte-identical `sm3dl.nro`. Anyone who distributes a
+program built from this source must offer its corresponding source as section 6
+of the GPL requires.
+
+This code descends from [TriAevum](https://github.com/coccofresco/TriAevum) by [coccofresco](https://github.com/coccofresco) and [Gustavo Henrique Rocha](https://github.com/GustavoHenriqueRocha), whose history and credits are kept.

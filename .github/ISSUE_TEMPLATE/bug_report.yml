@@ -1,0 +1,87 @@
+name: Bug report
+description: Report a gameplay, audio, visual, stability, or setup problem
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue!
+        **Important:** Never attach or link to any game files, ROMs, dumps (`.3ds`/`.cci`/`.cia`/`.cxi`), `code.bin`, `romfs.bin`, `sm3dl_title_aot.so`, decryption keys, or copyrighted assets. Issues containing game files will be deleted.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the level/world/menu, what you did, and what went wrong.
+      placeholder: e.g. In World 6-1 near the waterfall, ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+      placeholder: e.g. Smooth 60 fps scrolling without ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Build version
+      description: Shown in the Homebrew Menu, in the port menu (hold L3 + R3 and select Update game), and in `sdmc:/switch/sm3dl/boot-status.txt`.
+      placeholder: e.g. 0.1.0-76d7d19
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install-method
+    attributes:
+      label: How did you install / update?
+      options:
+        - Prebuilt setup bundle (sm3dl-switch-setup)
+        - In-console updater (L3 + R3 menu -> Update game)
+        - Build kit from source (kit/build.sh or kit/build.cmd)
+        - Wi-Fi transfer (kit/send.sh)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: console
+    attributes:
+      label: Console & Display Mode
+      options:
+        - Switch (V1 / V2) — Handheld
+        - Switch (V1 / V2) — Docked
+        - Switch OLED — Handheld
+        - Switch OLED — Docked
+        - Switch Lite — Handheld
+        - Emulator (please specify below)
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Firmware, Atmosphère & Launch Mode
+      description: Include HOS version, Atmosphère version, and whether you launched via Title Override (recommended) or Album/Applet mode.
+      placeholder: e.g. HOS 19.0.1, Atmosphère 1.8.0, Title Override
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs & Diagnostics
+      description: |
+        Drag and drop `sdmc:/switch/sm3dl/boot-status.txt` and a zip of `sdmc:/switch/sm3dl/logs/` (includes `build-info.txt`, `perf.txt`, `deko3d.txt`, `hang.txt`).
+        If it crashed, also attach any matching file from `sdmc:/atmosphere/crash_reports/` (kit builds: also the output of `starboard-kit-tools hang-symbols`).
+      placeholder: Paste or drop logs here (no game files!)
+
+  - type: checkboxes
+    id: clean-confirm
+    attributes:
+      label: Confirmation
+      options:
+        - label: I confirm this report contains NO copyrighted game files, dumps, keys, or binaries.
+          required: true
