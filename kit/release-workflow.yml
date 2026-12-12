@@ -1,15 +1,14 @@
 name: Build Dump-Free Switch Release Bundles
 
 # Manual workflow_dispatch only (never runs on push, pull_request, or schedule).
-# Template for the split starboard-nx/sm3dl-switch repository:
-#   1. Builds the 100% dump-free Switch runtime NRO (SM3DL_DIRECT_AOT_PLUGIN=ON +
+#   1. Builds the dump-free Switch runtime NRO (SM3DL_DIRECT_AOT_PLUGIN=ON +
 #      SM3DL_ENABLE_SWITCH_UPDATER=ON), audits ELF for 0 title symbols / 0 FEAT_GCS /
 #      0 leaked host paths, and emits sm3dl-switch-release.json.
-#   2. Builds zero-dependency sm3dl-switch-setup binaries from deps/starboard-recomp
+#   2. Builds standalone sm3dl-switch-setup binaries from deps/starboard-recomp
 #      with STARBOARD_GAME_CONFIG=kit/starboard-game.json across Windows x64, macOS arm64,
 #      macOS x64, and Linux x64 (static musl).
 #   3. Packages per-OS release ZIPs containing sm3dl-switch-setup + sm3dl.nro +
-#      LICENSES/ + SOURCE_OFFER.md (GPL-3.0 compliant, zero game code or assets).
+#      LICENSES/ + SOURCE_OFFER.md (GPL-3.0 compliant, no game code or assets).
 on:
   workflow_dispatch:
     inputs:
@@ -67,6 +66,7 @@ jobs:
             -e APP_VERSION="$APP_VERSION" \
             -e MANIFEST_URL="$MANIFEST_URL" \
             -e JOBS="$(nproc)" \
+            -e SOURCE_DATE_EPOCH="$(git -C "$GITHUB_WORKSPACE" log -1 --format=%ct)" \
             sm3dl-kit:2 \
             bash -c '
               set -euo pipefail
@@ -140,7 +140,9 @@ jobs:
             --notes "$RELEASE_NOTES" \
             --write-sha256
           "$KT" pack-switch-release-manifest --nro "$NRO" --verify "$OUT_JSON"
-          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/" "/opt/sm3dl-deps"; do
+          # The container's own folders under /out, not a bare "/out/": the console shader compiler in the
+          # NRO has the GLSL message "duplicate in/out/inout qualifier", which a bare "/out/" matches.
+          for needle in "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "/repo/" "/out/build/" "/out/.work/" "/out/home/" "/opt/sm3dl-deps"; do
             [ -n "$needle" ] || continue
             if grep -F -a -q -- "$needle" "$NRO" "$ELF"; then
               echo "ERROR: leaked build path '$needle' found in sm3dl.nro or sm3dl.elf" >&2
@@ -200,6 +202,10 @@ jobs:
           export STARBOARD_GAME_CONFIG="$GITHUB_WORKSPACE/kit/starboard-game.json"
           export STARBOARD_DEFAULT_SHADER_GLSL="$GITHUB_WORKSPACE/deps/starboard-ctr/runtime/three_ds_recomp/src/fast/shaders/opengl/default.shader.glsl"
           export RUSTFLAGS="--remap-path-prefix=${HOME}/.rustup=/rustup --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
+          if [ "${{ matrix.slug }}" = "windows-x64" ]; then
+            # Static C runtime: the setup tool runs without the Visual C++ redistributable.
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
           TARGET_ARGS=()
           OUT_SUB="release"
           if [ -n "${{ matrix.target }}" ]; then
@@ -212,6 +218,16 @@ jobs:
           BIN="deps/starboard-recomp/target/${OUT_SUB}/sm3dl-switch-setup${{ matrix.ext }}"
           if [ "${{ matrix.slug }}" != "windows-x64" ] && command -v strip >/dev/null 2>&1; then
             strip "$BIN" || true
+          fi
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            # Apple silicon kills a program whose ad-hoc signature no longer
+            # matches its bytes, and strip edits them: sign again and check.
+            codesign --force --sign - "$BIN"
+            codesign --verify --strict "$BIN"
+          fi
+          if [ "${{ matrix.slug }}" != "macos-x64" ]; then
+            # Smoke test on the runner's own architecture: the binary starts.
+            "$BIN" --help < /dev/null > /dev/null 2>&1 || { echo "ERROR: $BIN does not run" >&2; exit 1; }
           fi
           if grep -F -a -q -- "$HOME" "$BIN"; then
             echo "ERROR: leaked \$HOME path found in $BIN" >&2
@@ -231,8 +247,10 @@ jobs:
     if: ${{ inputs.create_release }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository (for LICENSES & SOURCE_OFFER)
+      - name: Checkout repository with submodules (for LICENSES & SOURCE_OFFER)
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Download build artifacts
         uses: actions/download-artifact@v4
@@ -261,19 +279,32 @@ jobs:
             cp "release-artifacts/sm3dl-switch-setup-$slug/sm3dl-switch-setup-$slug$ext" "$stage/sm3dl-switch-setup$ext"
             chmod +x "$stage/sm3dl-switch-setup$ext" || true
             cp -a LICENSES/* "$stage/LICENSES/"
+            # The Switch program's and the setup tool's own notices (see LICENSES/README.md).
+            mkdir -p "$stage/LICENSES/starboard-ctr/third_party" "$stage/LICENSES/starboard-recomp"
+            cp -a deps/starboard-ctr/LICENSES/. "$stage/LICENSES/starboard-ctr/"
+            cp deps/starboard-ctr/runtime/three_ds_recomp/LICENSE \
+              "$stage/LICENSES/starboard-ctr/third_party/libultraship-LICENSE.txt"
+            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_audio/LICENSE.txt \
+              "$stage/LICENSES/starboard-ctr/third_party/azahar-LICENSE.txt"
+            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_pica/NIHSTRO_LICENSE.txt \
+              "$stage/LICENSES/starboard-ctr/third_party/nihstro-LICENSE.txt"
+            cp -a deps/starboard-recomp/LICENSES/. "$stage/LICENSES/starboard-recomp/"
             cp SOURCE_OFFER.md "$stage/SOURCE_OFFER.md"
             cat > "$stage/QUICKSTART.txt" <<'EOF'
-          STARBOARD [NX] - Super Mario 3D Land (Nintendo Switch)
-          ------------------------------------------------------
-          1. Run sm3dl-switch-setup with your own decrypted 3DS dump
-             (.3ds, .cci, .cia, .cxi, or extracted folder), or drop your
-             dump into this folder and run sm3dl-switch-setup.
-          2. Copy the generated sd/switch folder to the root of your
-             Nintendo Switch SD card (merging into /switch/sm3dl/).
-          3. Launch from Homebrew Menu using title override (hold R while
-             starting any installed game) for full memory.
-          4. To update later: open the in-game Settings menu (hold L3 + R3)
-             and tap "Check for updates".
+          STARBOARD - Super Mario 3D Land (Nintendo Switch)
+          -------------------------------------------------
+          1. Extract this archive to a folder.
+          2. Put your decrypted 3DS dump (.3ds, .cci, .cia, or .cxi) in that
+             folder and run sm3dl-switch-setup (or drag your dump onto it).
+          3. Copy the generated sd/switch folder to the root of your Switch
+             SD card and merge it with your existing switch folder.
+          4. Launch from the Homebrew Menu using title override (hold R while
+             starting any installed Switch game). Do not use Album/applet mode.
+          5. To update later: hold L3 + R3 in-game and select "Update game".
+
+          First run may warn that sm3dl-switch-setup is unsigned:
+          - Windows: click "More info", then "Run anyway".
+          - macOS: open System Settings > Privacy & Security > "Open Anyway".
 
           No game files, assets, or keys are included. Licensed under GPL-3.0.
           EOF
@@ -292,5 +323,5 @@ jobs:
               $DRAFT_FLAG \
               --target "$GITHUB_SHA" \
               --title "sm3dl-switch ${APP_VERSION} (${RELEASE_TAG})" \
-              --notes "Dump-free Switch runtime (\`sm3dl.nro\`), zero-dependency setup bundles (\`sm3dl-switch-setup\` + \`sm3dl.nro\` for Windows, macOS, and static Linux — no Docker, Podman, Python, or compiler required), and updater manifest (\`sm3dl-switch-release.json\`) built offline from commit \`${GITHUB_SHA}\`. Contains zero game files, game code, assets, or keys. Licensed under GPL-3.0-or-later."
+              --notes "Switch runtime (\`sm3dl.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`sm3dl-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
           fi
