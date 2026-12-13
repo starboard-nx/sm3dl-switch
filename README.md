@@ -22,7 +22,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 ## What you need
 
 - A modded Nintendo Switch running **[Atmosphère](https://github.com/Atmosphere-NX/Atmosphere)** and the **[Homebrew Menu](https://github.com/switchbrew/nx-hbmenu)**
-- A **decrypted** dump of your own copy of *Super Mario 3D Land* (see [Making a decrypted dump](#making-a-decrypted-dump) below)
+- A **decrypted** dump of your own copy of *Super Mario 3D Land* ([dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html))
 - A Windows, macOS, or Linux computer
 
 ## Installation
@@ -31,11 +31,10 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
    - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/sm3dl-switch/releases) and extract it to a folder.
 
 2. **Run `sm3dl-switch-setup`**
-   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and double-click `sm3dl-switch-setup` (or drag your dump onto it).
-   - Or from a terminal: `./sm3dl-switch-setup "/path/to/your-game.3ds"`
+   - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `sm3dl-switch-setup` (or drag your dump onto it).
 
 3. **Copy to your SD card**
-   - Copy the generated `sd/switch` folder to the root of your Switch SD card and **merge** it with your existing `switch` folder.
+   - Copy the generated `sd/switch` folder to the root of your Switch SD card and merge it with your existing `switch` folder.
 
 4. **Launch with title override**
    - Hold **R** while starting any installed Switch game to open the Homebrew Menu with full RAM, then launch **Super Mario 3D Land**.
@@ -44,7 +43,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 > [!NOTE]
 > On first run, your OS may warn that `sm3dl-switch-setup` is unsigned:
 > - **Windows:** click **More info**, then **Run anyway**.
-> - **macOS:** open **System Settings → Privacy & Security** and click **Open Anyway**.
+> - **macOS:** open **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ## SD card layout
 
@@ -70,35 +69,16 @@ sdmc:/
         └── logs/
 ```
 
-## Making a decrypted dump
-
-On a 3DS with [GodMode9](https://github.com/d0k3/GodMode9) (hold **Start** while powering on):
-
-- **Cartridge:** open `[C:] GAMECART`, press **A** on `<TitleID>.trim.3ds`, and choose **Copy to 0:/gm9/out**. If `sm3dl-switch-setup` says the file is encrypted, press **A** on the copied file in `0:/gm9/out` and choose GodMode9's decrypt option.
-- **Installed copy:** press **Home**, choose **Title manager** → `[A:] SD CARD` → the game → **Manage Title...** → **Build CIA (standard)**. A standard CIA is decrypted.
-
-Copy the output file from `0:/gm9/out/` on your 3DS SD card to your computer and pass it to `sm3dl-switch-setup`.
-
-## Controls
-
-| Input | Action |
-| --- | --- |
-| **Left Stick / D-Pad** | Move |
-| **Right Stick** | Camera |
-| **L / R** | Switch world tabs on the map |
-| **Minus / Plus** | Menu / Pause |
-| **Hold L3 + R3** | Open port settings &amp; updater |
-
 ## Updating
 
-Open the in-game menu (**hold L3 + R3**) and select **Update game** to check for and install the latest `sm3dl.nro` directly on the Switch. Your saves (`savedata/`), settings (`config/`), shader cache (`shadercache/`), and compiled game module (`game/sm3dl_title_aot.so`) stay untouched.
+Hold **L3 + R3** in-game and select **Update game** to download and install the latest `sm3dl.nro` directly on the Switch. Your saves, settings, shader cache, and compiled game module are kept.
 
 ## Troubleshooting
 
-- **Exits right after launching:** launch the Homebrew Menu using **title override** (hold **R** while starting a game), not the Album.
-- **Setup says the dump is encrypted:** re-dump or decrypt the file in GodMode9 (see [Making a decrypted dump](#making-a-decrypted-dump)).
-- **Brief pauses in a new level:** shaders compile once the first time an area or effect is seen and are saved to `shadercache/`, so later runs are smooth.
-- **Black screen or graphics issues:** create a file named `sdmc:/switch/sm3dl/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with the files in `sdmc:/switch/sm3dl/logs/` and `sdmc:/switch/sm3dl/boot-status.txt`.
+- **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
+- **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
+- **Brief pauses in new areas:** shaders compile on first use and are saved to `shadercache/`.
+- **Black screen or graphics issues:** create `sdmc:/switch/sm3dl/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/sm3dl/logs/` and `sdmc:/switch/sm3dl/boot-status.txt`.
 
 <details>
 <summary>Building from source</summary>
@@ -120,4 +100,4 @@ On Windows with Docker Desktop, run `kit\build.cmd "C:\path\to\your-game.3ds"` o
 > [!NOTE]
 > Developed with assistance from Claude and Gemini.
 
-Licensed under [GPL-3.0-or-later](LICENSE) · [Third-party notices](LICENSES/README.md) · [Corresponding source](SOURCE_OFFER.md). Not affiliated with Nintendo.
+Licensed under [GPL-3.0-or-later](LICENSE). See [LICENSES/README.md](LICENSES/README.md) for third-party notices and [SOURCE_OFFER.md](SOURCE_OFFER.md) for corresponding source. Not affiliated with Nintendo.
