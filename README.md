@@ -17,6 +17,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 | **Display** | 1080p60 docked, 720p60 handheld, widescreen, single-screen HUD |
 | **Controls** | Joy-Con and Pro Controller, right-stick camera, map and item shortcuts |
 | **In-Game Menu** | Hold **L3 + R3** for graphics, controls, audio, and update settings |
+| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/sm3dl/textures/` |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -77,7 +78,7 @@ Hold **L3 + R3** in-game and select **Update game** to download and install the 
 
 - **Exits right after launching:** open the Homebrew Menu using title override (hold **R** while starting a game), not the Album.
 - **Setup says the dump is encrypted:** decrypt your dump with [GodMode9](https://github.com/d0k3/GodMode9) following the [3DS dumping guide](https://3ds.hacks.guide/dumping-titles-and-game-cartridges.html).
-- **Brief pauses in new areas:** shaders compile on first use and are saved to `shadercache/`.
+- **First launch takes a moment:** shaders are precompiled once from your game files into `shadercache/` so levels play without stutter. You can close anytime and it resumes on the next launch.
 - **Black screen or graphics issues:** create `sdmc:/switch/sm3dl/config/renderer` containing `opengl` to fall back from [`deko3d`](https://github.com/devkitPro/deko3d), and open an issue with `sdmc:/switch/sm3dl/logs/` and `sdmc:/switch/sm3dl/boot-status.txt`.
 
 <details>
