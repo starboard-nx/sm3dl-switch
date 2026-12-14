@@ -30,7 +30,7 @@ body:
     attributes:
       label: Build version
       description: Shown in the Homebrew Menu, in the port menu (hold L3 + R3 and select Update game), and in `sdmc:/switch/sm3dl/boot-status.txt`.
-      placeholder: e.g. 0.1.0-76d7d19
+      placeholder: e.g. 0.1.0
     validations:
       required: true
 
@@ -51,11 +51,11 @@ body:
     attributes:
       label: Console & Display Mode
       options:
-        - Switch (V1 / V2) — Handheld
-        - Switch (V1 / V2) — Docked
-        - Switch OLED — Handheld
-        - Switch OLED — Docked
-        - Switch Lite — Handheld
+        - Switch (V1 / V2) - Handheld
+        - Switch (V1 / V2) - Docked
+        - Switch OLED - Handheld
+        - Switch OLED - Docked
+        - Switch Lite - Handheld
         - Emulator (please specify below)
     validations:
       required: true
