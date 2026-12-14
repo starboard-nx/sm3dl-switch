@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
 
-project(Sm3dlSwitch VERSION 0.1.1 LANGUAGES C CXX)
+project(Sm3dlSwitch VERSION 0.1.2 LANGUAGES C CXX)
 
 # Pin title identity & Switch metadata before loading Starboard CTR.
 set(STARBOARD_TITLE_NAME "Super Mario 3D Land" CACHE STRING "" FORCE)
