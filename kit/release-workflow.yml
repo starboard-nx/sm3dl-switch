@@ -271,9 +271,8 @@ jobs:
           set -euo pipefail
           NRO_DIR="release-artifacts/sm3dl-switch-nro-${RELEASE_TAG}"
           NRO="$NRO_DIR/sm3dl.nro"
-          SHA="$NRO_DIR/sm3dl.nro.sha256"
           JSON="$NRO_DIR/sm3dl-switch-release.json"
-          ASSETS=("$NRO" "$SHA" "$JSON")
+          ASSETS=("$NRO" "$JSON")
           for slug in windows-x64 macos-arm64 macos-x64 linux-x64; do
             ext=""
             [ "$slug" = "windows-x64" ] && ext=".exe"
@@ -326,6 +325,6 @@ jobs:
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               $DRAFT_FLAG \
               --target "$GITHUB_SHA" \
-              --title "sm3dl-switch ${APP_VERSION} (${RELEASE_TAG})" \
+              --title "sm3dl-switch ${RELEASE_TAG}" \
               --notes "Switch runtime (\`sm3dl.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`sm3dl-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
           fi
