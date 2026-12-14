@@ -77,7 +77,7 @@ jobs:
               mkdir -p "$W/deps"
               UAM_SOURCE_DIR="${DEPS}/uam" bash /repo/deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh "$W/uam-src"
               bash /repo/deps/starboard-ctr/tools/sm3dl/uam/build-uam-inside.sh "$W/uam-src" "$W/uam-build" "$W/uam"
-              cp -a "$DEPS/imgui" "$W/deps/imgui"
+              cp -r "$DEPS/imgui" "$W/deps/imgui"
               git -C "$W/deps/imgui" init -q
               git -C "$W/deps/imgui" apply /repo/deps/starboard-ctr/runtime/three_ds_recomp/cmake/dependencies/patches/imgui-fixes-and-config.patch
               rm -rf "$W/deps/imgui/.git"
@@ -201,7 +201,11 @@ jobs:
           set -euo pipefail
           export STARBOARD_GAME_CONFIG="$GITHUB_WORKSPACE/kit/starboard-game.json"
           export STARBOARD_DEFAULT_SHADER_GLSL="$GITHUB_WORKSPACE/deps/starboard-ctr/runtime/three_ds_recomp/src/fast/shaders/opengl/default.shader.glsl"
-          export RUSTFLAGS="--remap-path-prefix=${HOME}/.rustup=/rustup --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
+          HOME_NATIVE="$HOME"
+          if [ "${{ matrix.slug }}" = "windows-x64" ] && command -v cygpath >/dev/null 2>&1; then
+            HOME_NATIVE="$(cygpath -w "$HOME")"
+          fi
+          export RUSTFLAGS="--remap-path-prefix=${HOME}/.rustup=/rustup --remap-path-prefix=${HOME_NATIVE}/.rustup=/rustup --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
           if [ "${{ matrix.slug }}" = "windows-x64" ]; then
             # Static C runtime: the setup tool runs without the Visual C++ redistributable.
             export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
