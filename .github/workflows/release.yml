@@ -323,6 +323,7 @@ jobs:
 
   build-shader-pack:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: windows-latest
@@ -345,21 +346,22 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/host-uam-${{ matrix.slug }}
-          key: host-uam-${{ matrix.slug }}-${{ hashFiles('deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh', 'deps/starboard-ctr/tools/sm3dl/uam/uam-switch-library.patch', 'deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh') }}
+          key: host-uam-v2-${{ matrix.slug }}-${{ hashFiles('deps/starboard-ctr/tools/sm3dl/uam/fetch-uam.sh', 'deps/starboard-ctr/tools/sm3dl/uam/uam-switch-library.patch', 'deps/starboard-ctr/tools/sm3dl/uam/build-uam-host.sh') }}
 
-      - name: Set up MSYS2 MinGW-w64 toolchain (Windows)
+      - name: Set up MSYS2 UCRT64 toolchain (Windows)
         if: ${{ matrix.slug == 'windows-x64' }}
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-meson
-            mingw-w64-x86_64-python-mako
-            mingw-w64-x86_64-python-setuptools
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-python-mako
+            mingw-w64-ucrt-x86_64-python-setuptools
+            git
             bison
             flex
 
@@ -395,7 +397,7 @@ jobs:
         if: ${{ matrix.slug == 'windows-x64' }}
         shell: pwsh
         run: |
-          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'msys64|mingw' }) -join ';'
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'msys64|mingw|ucrt' }) -join ';'
           $out = & .\dist\starboard-shader-pack-windows-x64.exe --info
           if ($LASTEXITCODE -ne 0) { throw "starboard-shader-pack.exe exited with $LASTEXITCODE" }
           $out
