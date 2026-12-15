@@ -541,10 +541,17 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Download build artifacts
+      - name: Download NRO and setup artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          pattern: sm3dl-switch-*
+
+      - name: Download shader-pack artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: starboard-shader-pack-*
 
       - name: Package GPL-compliant per-OS release bundles and attach to GitHub Release
         env:
@@ -613,6 +620,6 @@ jobs:
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               $DRAFT_FLAG \
               --target "$GITHUB_SHA" \
-              --title "sm3dl-switch ${RELEASE_TAG}" \
+              --title "${RELEASE_TAG}" \
               --notes "Switch runtime (\`sm3dl.nro\`), setup bundles for Windows, macOS, and Linux, and updater manifest (\`sm3dl-switch-release.json\`) built from commit \`${GITHUB_SHA}\`. Contains no game files, assets, or keys. Licensed under GPL-3.0-or-later."
           fi
