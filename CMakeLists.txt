@@ -34,9 +34,9 @@ endif()
 
 add_subdirectory(deps/starboard-ctr "${CMAKE_BINARY_DIR}/starboard-ctr")
 
-# Attach SM3DL-specific title hooks header path if customized in-repo.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_title_hooks.h")
-    starboard_ctr_add_title_sources(
-        INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    )
-endif()
+# Attach SM3DL-specific title hooks header (overrides starboard-ctr's default).
+starboard_ctr_add_title_sources(
+    INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    HOOKS_HEADER "sm3dl_switch_hooks.h"
+    HOOKS_REGISTER "Sm3dlSwitch::RegisterTitleHooks"
+)
