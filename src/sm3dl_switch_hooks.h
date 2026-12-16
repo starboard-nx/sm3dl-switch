@@ -3,6 +3,7 @@
 // Super Mario 3D Land title hook registration for starboard-ctr.
 
 #include "ctr_title_profile.h"
+#include "sm3dl_cheats.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
@@ -107,11 +108,45 @@ static_assert([]() constexpr {
     hooks.Identity.TitleFontName = "MarioFont32.bcfnt";
     hooks.Identity.TextFontName = "MessageFont18.bcfnt";
     hooks.Identity.SmallFontName = "MessageFont14.bcfnt";
+    // Warm Sunshine Gold navigation rail + Ivory-Cream sheet with MarioFont32 glyphs.
+    hooks.MenuTheme.Dim = StarboardCtr::PackRgba32(18, 12, 4, 142);
+    hooks.MenuTheme.Shadow = StarboardCtr::PackRgba32(36, 16, 0, 122);
+    hooks.MenuTheme.Rim = StarboardCtr::PackRgba32(255, 255, 255, 248);
+    hooks.MenuTheme.Panel = StarboardCtr::PackRgba32(255, 252, 240, 253);
+    hooks.MenuTheme.PanelLight = StarboardCtr::PackRgba32(255, 246, 214, 255);
+    hooks.MenuTheme.Button = StarboardCtr::PackRgba32(255, 248, 224, 255);
+    hooks.MenuTheme.ButtonSelected = StarboardCtr::PackRgba32(255, 255, 255, 255);
+    hooks.MenuTheme.SelectRim = StarboardCtr::PackRgba32(232, 82, 24, 255);
+    hooks.MenuTheme.TitleText = StarboardCtr::PackRgba32(255, 255, 255, 255);
+    hooks.MenuTheme.Text = StarboardCtr::PackRgba32(58, 34, 14, 255);
+    hooks.MenuTheme.SelectedText = StarboardCtr::PackRgba32(42, 20, 6, 255);
+    hooks.MenuTheme.NoteText = StarboardCtr::PackRgba32(114, 76, 36, 255);
+    hooks.MenuTheme.AccentOn = StarboardCtr::PackRgba32(38, 166, 72, 255);
+    hooks.MenuTheme.AccentOff = StarboardCtr::PackRgba32(198, 186, 160, 255);
+    hooks.MenuTheme.AccentOther = StarboardCtr::PackRgba32(34, 114, 228, 255);
+    hooks.MenuTheme.TabInactive = StarboardCtr::PackRgba32(236, 178, 12, 225);
+    hooks.MenuTheme.TabInactiveText = StarboardCtr::PackRgba32(104, 52, 8, 235);
+    hooks.MenuTheme.Divider = StarboardCtr::PackRgba32(186, 152, 92, 92);
+    hooks.MenuTheme.Sidebar = StarboardCtr::PackRgba32(248, 198, 28, 255);
+    hooks.MenuTheme.SidebarActive = StarboardCtr::PackRgba32(255, 253, 245, 255);
+    hooks.MenuTheme.SidebarText = StarboardCtr::PackRgba32(94, 46, 6, 235);
+    hooks.MenuTheme.SidebarActiveText = StarboardCtr::PackRgba32(186, 52, 12, 255);
+    hooks.MenuTheme.FooterBg = StarboardCtr::PackRgba32(249, 241, 214, 255);
+    hooks.MenuTheme.ControlSurface = StarboardCtr::PackRgba32(240, 231, 204, 255);
+    hooks.MenuTheme.ControlSurfaceSelected = StarboardCtr::PackRgba32(255, 242, 226, 255);
+    hooks.MenuTheme.ControlText = StarboardCtr::PackRgba32(64, 36, 12, 255);
+    hooks.MenuTheme.BadgeBg = StarboardCtr::PackRgba32(255, 253, 248, 255);
+    hooks.MenuTheme.BadgeBorder = StarboardCtr::PackRgba32(66, 40, 18, 255);
+    hooks.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(255, 255, 255, 255);
+    hooks.MenuTheme.UseMarioFontIcons = true;
+    hooks.MenuTheme.UseGameTitleFont = true;
+    hooks.MenuTheme.BoldGameBodyFont = true;
+    hooks.MenuTheme.TitleDropShadow = false;
     hooks.SelectProfile = &Sm3dlNativeGame::SelectCtrTitleProfile;
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
-    hooks.EnableSm3dlCheats = true;
+    hooks.Cheats = MakeSm3dlCheatsProvider();
     hooks.DspHaptics = kSm3dlDspHaptics;
     return hooks;
 }
