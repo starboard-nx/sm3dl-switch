@@ -440,6 +440,13 @@ int main() {
                     std::bit_cast<float>(sim.Mem.GetU32(kPropBladesPose + 0x1CU)) == 0.92F,
                     "Propeller Box and blades are front-facing and scaled to 0.92");
 
+            // Regression test (0.2.0-rc.3): Update() while inCourse == 0 during stage load
+            // / course intro card must NOT wipe the newly initialised custom 3D icon parts.
+            sim.Mem.PutS32(sim.SceneState + 0x20U, 0);
+            customCheats.Update(sim.Mem, starCfg);
+            sim.Mem.PutS32(sim.SceneState + 0x20U, 1);
+            customCheats.Update(sim.Mem, starCfg);
+
             // Test ItemStockLayout persistent refill & live 3D Super Star / Propeller Box icon swap.
             const uint32_t kStockLayout = 0x09330000U;
             const uint32_t kNerveKeeper = 0x09330100U;
@@ -638,24 +645,33 @@ int main() {
         Require(unknown.Writes == 0U, "unknown build must never be written");
     }
 
-    // 6. TitleCheatsProvider bridge exposes 3 rows (no Infinite coins) and 3-option Freeze timer.
+    // 6. TitleCheatsProvider bridge exposes 4 rows (Always show coins under Display + 3 cheats).
     {
         const auto provider = MakeSm3dlCheatsProvider();
-        Require(provider.Rows.size() == 3U && provider.OnSettingChanged != nullptr &&
+        Require(provider.Rows.size() == 4U && provider.OnSettingChanged != nullptr &&
                 provider.ShouldUpdate != nullptr && provider.Update != nullptr &&
                 provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr,
-                "SM3DL cheats provider must expose 3 rows and hooks");
-        Require(provider.Rows[1].Key == "cheat_freeze_timer" &&
-                provider.Rows[1].Options.size() == 3U &&
-                provider.Rows[1].Options[2].Name == "Freeze + hide",
+                "SM3DL cheats provider must expose 4 rows and hooks");
+        Require(provider.Rows[0].Key == "always_show_coins" &&
+                provider.Rows[0].Category == "Display",
+                "Always show coins must be registered under Display");
+        Require(provider.Rows[2].Key == "cheat_freeze_timer" &&
+                provider.Rows[2].Options.size() == 3U &&
+                provider.Rows[2].Options[2].Name == "Freeze + hide",
                 "Freeze timer row must expose off / Freeze / Freeze + hide");
         provider.NoteStateRestored();
+        provider.OnSettingChanged("always_show_coins", 0);
         provider.OnSettingChanged("cheat_inf_lives", 0);
         provider.OnSettingChanged("cheat_freeze_timer", 0);
         provider.OnSettingChanged("cheat_reserve_item", 0);
-        Require(!provider.ShouldUpdate(), "provider must stay idle when all cheats are off");
+        Require(!provider.ShouldUpdate(), "provider must stay idle when all options are off");
 
         SyntheticSm3dl sim(0U);
+        sim.Mem.PutU32(0x003B7A68U, 0x00369C9CU); // CoinCounter NrvWait
+        sim.Mem.PutU32(0x003B7A78U, 0x00369C3CU); // CoinCounter NrvAppear
+        sim.Mem.PutU32(0x003B7A88U, 0x00369BB0U); // CoinCounter NrvHide
+        constexpr uint32_t kCoinCtrl = 0x11005000U;
+        sim.Mem.PutU32(kCoinCtrl, 0x003CE660U); // CoinCounterController vtable
         StarboardCtr::TitleCheatMemory mem{};
         mem.Context = &sim.Mem;
         mem.IsMappedFn = [](void* c, uint32_t a, size_t s) noexcept {
@@ -691,6 +707,57 @@ int main() {
         provider.OnSettingChanged("cheat_inf_lives", 0);
         provider.ResetIdleState();
         Require(!provider.ShouldUpdate(), "disabling Infinite lives returns provider to idle");
+
+        // Opt-in Always show coins: patches the 3 CoinCounterController nerve slots,
+        // wakes CounterCoin when hidden via NerveKeeper->mParent, keeps it visible in
+        // NrvWait without entering NrvForceShow, and restores original pointers when off.
+        constexpr uint32_t kCoinNk = 0x11005100U;
+        constexpr uint32_t kCounterCoin = 0x11005200U;
+        constexpr uint32_t kCounterCoinNk = 0x11005300U;
+        sim.Mem.PutU32(kCoinCtrl + 0x08U, kCounterCoin);
+        sim.Mem.PutU32(kCoinNk + 0x00U, kCoinCtrl);
+        sim.Mem.PutU32(kCoinNk + 0x04U, 0x003F17C8U); // CoinCounterNrvHide
+        sim.Mem.PutU32(kCoinNk + 0x08U, 0U);
+        sim.Mem.PutU32(kCounterCoin + 0x14U, kCounterCoinNk);
+        sim.Mem.PutU32(kCounterCoinNk + 0x04U, 0x003F17BCU); // CounterCoin NrvWaitHide
+        sim.Mem.PutU32(kCounterCoinNk + 0x08U, 0U);
+
+        provider.OnSettingChanged("always_show_coins", 1);
+        Require(provider.ShouldUpdate(), "enabling Always show coins activates provider");
+        provider.Update(mem);
+        Require(sim.Mem.GetU32(0x003B7A68U) == Sm3dlCheats::kCoinCounterKeepAlivePc &&
+                sim.Mem.GetU32(0x003B7A78U) == Sm3dlCheats::kCoinCounterKeepAlivePc &&
+                sim.Mem.GetU32(0x003B7A88U) == Sm3dlCheats::kCoinCounterKeepAlivePc,
+                "Always show coins must patch Appear/Wait/Hide nerve slots");
+        std::array<uint32_t, 16> regs{};
+        regs[1] = kCoinNk;
+        regs[14] = 0x00280123U;
+        StarboardCtr::TitleCheatGuestState gs{regs.data()};
+        uint32_t nextPc = 0U;
+        Require(provider.HandlesPc(Sm3dlCheats::kCoinCounterKeepAlivePc) &&
+                provider.ExecuteHook(Sm3dlCheats::kCoinCounterKeepAlivePc, gs, mem, &nextPc) &&
+                regs[0] == kCounterCoin && nextPc == 0x0012B924U &&
+                sim.Mem.GetU32(kCoinNk + 0x08U) == 0x003F17C4U,
+                "NrvHide hook must schedule NrvWait and tail-call CounterCoin::appear");
+
+        // Once visible in NrvWait, hook simply returns via lr so auto-hide is suppressed
+        // while staying ready to revert immediately when the setting is turned off.
+        sim.Mem.PutU32(kCoinNk + 0x04U, 0x003F17C4U); // CoinCounterNrvWait
+        sim.Mem.PutU32(kCoinNk + 0x08U, 0U);
+        sim.Mem.PutU32(kCounterCoinNk + 0x04U, 0x003F17B0U); // CounterCoin NrvAppear/visible
+        regs[0] = 0U;
+        nextPc = 0U;
+        Require(provider.ExecuteHook(Sm3dlCheats::kCoinCounterKeepAlivePc, gs, mem, &nextPc) &&
+                nextPc == 0x00280123U,
+                "NrvWait hook must keep CounterCoin visible by returning to lr");
+
+        provider.OnSettingChanged("always_show_coins", 0);
+        provider.Update(mem);
+        Require(sim.Mem.GetU32(0x003B7A68U) == 0x00369C9CU &&
+                sim.Mem.GetU32(0x003B7A78U) == 0x00369C3CU &&
+                sim.Mem.GetU32(0x003B7A88U) == 0x00369BB0U &&
+                !provider.ShouldUpdate(),
+                "disabling Always show coins must restore original nerve slots and go idle");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");
