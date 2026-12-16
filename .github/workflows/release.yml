@@ -637,7 +637,7 @@ jobs:
           write_prerelease_notes() {
             local out="$1"
             {
-              printf '%s\n\n' "Opt-in test pre-release (**v${APP_VERSION}**, commit \`${GITHUB_SHA:0:12}\`). Stable releases remain unaffected."
+              printf '%s\n\n' "Opt-in test pre-release (**v${APP_VERSION}**, commit \`${GITHUB_SHA:0:12}\`)."
               if [ -n "$RELEASE_NOTES" ]; then
                 printf '%s\n\n' "$RELEASE_NOTES"
               fi
