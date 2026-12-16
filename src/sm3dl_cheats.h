@@ -160,6 +160,7 @@ class Sm3dlCheats {
     static constexpr uint32_t kSfStrExecCat = 0xC0U;       // Shift-JIS executor category
     static constexpr uint32_t kSfStrWaitItem = 0xD8U;      // "WaitItem"
     static constexpr uint32_t kSfStrObjPropBlades = 0xE4U; // "ObjectData/BlockPropellerPropeller"
+    static constexpr uint32_t kSfStrStock = 0x108U;        // "Stock"
 
     struct BuildInfo {
         std::array<std::array<uint32_t, 2>, 8> Words{};
@@ -338,7 +339,8 @@ class Sm3dlCheats {
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
         return mStats.StageInitHookPatched || mStats.ReserveDropHookPatched ||
                mStats.TimerLayoutHookPatched || mStats.ItemStockLayoutHookPatched ||
-               mTimerHiddenActive || mStagePropellerBladesAlive;
+               mTimerHiddenActive || mStagePropellerBladesAlive ||
+               mLatchedCustomReserveItem != 0U;
     }
 
     void ResetTimerLatch() noexcept { mLatchedTimerTicks = 0; }
@@ -352,6 +354,7 @@ class Sm3dlCheats {
         mBuild = nullptr;
         mLatchedTimerTicks = 0;
         mActiveReserveItem = 0U;
+        mLatchedCustomReserveItem = 0U;
         mActiveHideTimer = false;
         mTimerHiddenActive = false;
         mStageTimerLayout = 0U;
@@ -402,7 +405,7 @@ class Sm3dlCheats {
         // Sync vtable hooks for custom reserve items, persistent HUD sync, and timer hiding.
         SyncRuntimeHooks(memory, clampedReserve, config.HideTimer);
 
-        if (!config.AnyEnabled()) {
+        if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U) {
             return;
         }
 
@@ -446,6 +449,18 @@ class Sm3dlCheats {
         if (hasScene && inCourse == 0) {
             mStageTimerLayout = 0U;
             mTimerHiddenActive = false;
+            const bool hadLatch = (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive);
+            mLatchedCustomReserveItem = 0U;
+            mStageSuperStarIconParts = 0U;
+            mStagePropellerIconParts = 0U;
+            mStagePropellerBladesIconParts = 0U;
+            mStagePropellerBladesAlive = false;
+            if (hadLatch) {
+                SyncRuntimeHooks(memory, clampedReserve, config.HideTimer);
+            }
+        }
+        if (!config.AnyEnabled()) {
+            return;
         }
 
         if (config.InfiniteLives && activeFile != 0U) {
@@ -533,8 +548,10 @@ class Sm3dlCheats {
         if (pc == kItemStockMovementPrePc) {
             const uint32_t layout = state.r[0];
             const uint32_t sp = state.r[13];
-            if ((mActiveReserveItem == 0U && !mStagePropellerBladesAlive) || mInItemStockSync ||
-                !IsValidHeapPtr(layout) || sp < 0x00100000U || (sp & 3U) != 0U) {
+            if ((mActiveReserveItem == 0U && mLatchedCustomReserveItem == 0U &&
+                 !mStagePropellerBladesAlive) ||
+                mInItemStockSync || !IsValidHeapPtr(layout) ||
+                sp < 0x00100000U || (sp & 3U) != 0U) {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
             uint32_t nk = 0U, curNerve = 0U, nextNerve = 0U, partsArr = 0U, curActive = 0U;
@@ -546,11 +563,33 @@ class Sm3dlCheats {
                 !ReadU32(memory, layout + 0x38U, curActive)) {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
+            const bool showingReserveItem =
+                (curNerve == mBuild->ItemStockNrvWait || curNerve == mBuild->ItemStockNrvInitStock);
+            if (curNerve == mBuild->ItemStockNrvNoItem) {
+                if (mActiveReserveItem == 0U) {
+                    mLatchedCustomReserveItem = 0U;
+                }
+            } else if (showingReserveItem) {
+                if (IsValidHeapPtr(mStageSuperStarIconParts) &&
+                    curActive == mStageSuperStarIconParts) {
+                    mLatchedCustomReserveItem = kReserveSuperStar;
+                } else if (IsValidHeapPtr(mStagePropellerIconParts) &&
+                           curActive == mStagePropellerIconParts) {
+                    mLatchedCustomReserveItem = kReservePropellerBox;
+                } else {
+                    mLatchedCustomReserveItem = 0U;
+                }
+            }
+            bool propBoxAlive = false;
+            if (IsValidHeapPtr(mStagePropellerIconParts)) {
+                uint32_t boxFlags = 0U;
+                propBoxAlive = ReadU32(memory, mStagePropellerIconParts + 0x54U, boxFlags) &&
+                               (boxFlags & 0xFFU) == 0U;
+            }
             const bool wantBladesAlive =
-                (mActiveReserveItem == kReservePropellerBox &&
-                 IsValidHeapPtr(mStagePropellerIconParts) &&
+                (IsValidHeapPtr(mStagePropellerIconParts) &&
                  curActive == mStagePropellerIconParts &&
-                 curNerve != mBuild->ItemStockNrvNoItem);
+                 propBoxAlive && showingReserveItem);
             if (IsValidHeapPtr(mStagePropellerBladesIconParts) &&
                 wantBladesAlive != mStagePropellerBladesAlive) {
                 const uint32_t frameSp = sp - kStockFrameBytes;
@@ -587,8 +626,7 @@ class Sm3dlCheats {
 
             const bool isEmpty = (curNerve == mBuild->ItemStockNrvNoItem);
             const bool wrongIcon =
-                ((curNerve == mBuild->ItemStockNrvWait || curNerve == mBuild->ItemStockNrvInitStock) &&
-                 IsValidHeapPtr(desiredParts) && curActive != desiredParts);
+                (showingReserveItem && IsValidHeapPtr(desiredParts) && curActive != desiredParts);
             if (!isEmpty && !wrongIcon) {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
@@ -609,6 +647,7 @@ class Sm3dlCheats {
             if (useCustomSlot0 && !memory.Write32(partsArr, desiredParts)) {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
+            mLatchedCustomReserveItem = useCustomSlot0 ? mActiveReserveItem : uint8_t{0U};
 
             mInItemStockSync = true;
             ++mStats.ReserveHudSyncs;
@@ -723,6 +762,7 @@ class Sm3dlCheats {
             mStagePropellerIconParts = 0U;
             mStagePropellerBladesIconParts = 0U;
             mStagePropellerBladesAlive = false;
+            mLatchedCustomReserveItem = 0U;
             mStageBlockPropellers = {};
             state.r[0] = 10U; // SceneObj 10 = ItemGenerator
             state.r[14] = kStageInitAfterGetGenPc;
@@ -838,6 +878,8 @@ class Sm3dlCheats {
                 'O','b','j','e','c','t','D','a','t','a','/',
                 'B','l','o','c','k','P','r','o','p','e','l','l','e','r',
                 'P','r','o','p','e','l','l','e','r','\0'};
+            static constexpr std::array<uint8_t, 6> kStockAnim{
+                'S','t','o','c','k','\0'};
             if (!memory.Read32(frameSp + kSfParentInitInfo, &parentInit) ||
                 !memory.Read32(parentInit + 0x04U, &p1) ||
                 !memory.Read32(parentInit + 0x08U, &p2) ||
@@ -856,6 +898,7 @@ class Sm3dlCheats {
                 !memory.WriteHostBytes(frameSp + kSfStrExecCat, kExecCat) ||
                 !memory.WriteHostBytes(frameSp + kSfStrWaitItem, kWaitItem) ||
                 !memory.WriteHostBytes(frameSp + kSfStrObjPropBlades, kObjPropBlades) ||
+                !memory.WriteHostBytes(frameSp + kSfStrStock, kStockAnim) ||
                 !memory.Write32(frameSp + kSfSafeStr, mBuild->SafeStringVtable) ||
                 !memory.Write32(frameSp + kSfSafeStr + 4U, frameSp + kSfStrObjKinoko)) {
                 ++mStats.StageCustomInits;
@@ -960,23 +1003,37 @@ class Sm3dlCheats {
                 ++mStats.StageCustomInits;
                 return finishStageInit();
             }
-            if (iconIdx == 1U || iconIdx == 2U) {
-                // Frame BlockPropeller (box) and BlockPropellerPropeller (spinning
-                // blades mounted at local Propeller bone y=90.96) cleanly inside the
-                // reserve circle.
+            if (iconIdx == 0U) {
+                // SuperStar's built-in "Stock" skeletal animation includes a constant
+                // +39.0 deg Y bone rotation; counter-rotate actor pose by -39.0 deg and
+                // pre-start "Stock" so Super Star faces dead-straight forward on every frame.
                 uint32_t posePtr = 0U;
                 if (ReadU32(memory, partsPtr + 0x14U, posePtr) && IsValidHeapPtr(posePtr)) {
-                    const float tx = (iconIdx == 1U) ? 0.0F : -7.77F;
-                    const float ty = (iconIdx == 1U) ? 12.0F : 70.83F;
-                    const float tz = (iconIdx == 1U) ? 0.0F : 17.46F;
+                    (void)memory.Write32(posePtr + 0x14U, std::bit_cast<uint32_t>(-39.0F));
+                }
+                state.r[0] = partsPtr;
+                state.r[1] = frameSp + kSfStrStock;
+                state.r[2] = 0U;
+                state.r[14] = kStageInitAfterAnimIconPc;
+                return branchTo(mBuild->TryStartSklAnimIfExistPc);
+            }
+            if (iconIdx == 1U || iconIdx == 2U) {
+                // Frame BlockPropeller (box) and BlockPropellerPropeller (spinning
+                // blades mounted at local Propeller bone y=90.96) front-facing and
+                // matched in size to the other 3D reserve icons.
+                uint32_t posePtr = 0U;
+                if (ReadU32(memory, partsPtr + 0x14U, posePtr) && IsValidHeapPtr(posePtr)) {
+                    const float tx = 0.0F;
+                    const float ty = (iconIdx == 1U) ? 14.0F : 95.85F;
+                    const float tz = (iconIdx == 1U) ? 0.0F : 17.40F;
                     (void)memory.Write32(posePtr + 0x04U, std::bit_cast<uint32_t>(tx));
                     (void)memory.Write32(posePtr + 0x08U, std::bit_cast<uint32_t>(ty));
                     (void)memory.Write32(posePtr + 0x0CU, std::bit_cast<uint32_t>(tz));
-                    (void)memory.Write32(posePtr + 0x10U, std::bit_cast<uint32_t>(18.0F));  // rot.x
-                    (void)memory.Write32(posePtr + 0x14U, std::bit_cast<uint32_t>(-24.0F)); // rot.y
-                    (void)memory.Write32(posePtr + 0x1CU, std::bit_cast<uint32_t>(0.68F));  // scale.x
-                    (void)memory.Write32(posePtr + 0x20U, std::bit_cast<uint32_t>(0.68F));  // scale.y
-                    (void)memory.Write32(posePtr + 0x24U, std::bit_cast<uint32_t>(0.68F));  // scale.z
+                    (void)memory.Write32(posePtr + 0x10U, std::bit_cast<uint32_t>(12.0F)); // rot.x
+                    (void)memory.Write32(posePtr + 0x14U, std::bit_cast<uint32_t>(0.0F));  // rot.y
+                    (void)memory.Write32(posePtr + 0x1CU, std::bit_cast<uint32_t>(0.92F)); // scale.x
+                    (void)memory.Write32(posePtr + 0x20U, std::bit_cast<uint32_t>(0.92F)); // scale.y
+                    (void)memory.Write32(posePtr + 0x24U, std::bit_cast<uint32_t>(0.92F)); // scale.z
                 }
                 if (iconIdx == 2U) {
                     state.r[0] = partsPtr;
@@ -1054,8 +1111,10 @@ class Sm3dlCheats {
         if (pc == kReserveDropPrePc) {
             const uint32_t sp = state.r[13];
             const bool fromUseStockItem = (state.r[14] == mBuild->UseStockItemAfterMushroomPc);
-            const bool wantStar = (mActiveReserveItem == kReserveSuperStar);
-            const bool wantProp = (mActiveReserveItem == kReservePropellerBox);
+            const uint8_t effectiveReserve =
+                (mActiveReserveItem != 0U) ? mActiveReserveItem : mLatchedCustomReserveItem;
+            const bool wantStar = (effectiveReserve == kReserveSuperStar);
+            const bool wantProp = (effectiveReserve == kReservePropellerBox);
             if (!fromUseStockItem || (!wantStar && !wantProp) ||
                 sp < 0x00100000U || (sp & 3U) != 0U) {
                 return branchTo(mBuild->KinokoAppearFromStockPc);
@@ -1070,6 +1129,9 @@ class Sm3dlCheats {
             }
 
             if (wantStar) {
+                if (mActiveReserveItem == 0U) {
+                    mLatchedCustomReserveItem = 0U;
+                }
                 const uint32_t itemStock = state.r[5];
                 if (mStageSuperStarReady && IsValidHeapPtr(itemStock) && itemStock == mStageItemStock) {
                     // Drop a genuine 3D Super Star at the exact ItemStock drop pose.
@@ -1091,7 +1153,13 @@ class Sm3dlCheats {
             // wantProp: select a dead or idle BlockPropeller from our 2-actor pool.
             const uint32_t prop = SelectReadyBlockPropeller(memory);
             if (prop == 0U) {
+                if (mActiveReserveItem == 0U) {
+                    mLatchedCustomReserveItem = 0U;
+                }
                 return branchTo(mBuild->KinokoAppearFromStockPc);
+            }
+            if (mActiveReserveItem == 0U) {
+                mLatchedCustomReserveItem = 0U;
             }
 
             // Copy ItemStock's drop position (Head + (0, +50, 0)) into our stack
@@ -1306,9 +1374,12 @@ class Sm3dlCheats {
     void SyncRuntimeHooks(Memory& memory, uint8_t reserveItem, bool hideTimer) noexcept {
         const bool wantStageHook = (reserveItem != 0U);
         const bool wantDropHook =
-            (reserveItem == kReserveSuperStar || reserveItem == kReservePropellerBox);
+            (reserveItem == kReserveSuperStar || reserveItem == kReservePropellerBox ||
+             mLatchedCustomReserveItem == kReserveSuperStar ||
+             mLatchedCustomReserveItem == kReservePropellerBox);
         const bool wantTimerHook = hideTimer;
-        const bool wantItemStockHook = (reserveItem != 0U || mStagePropellerBladesAlive);
+        const bool wantItemStockHook =
+            (reserveItem != 0U || mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive);
 
         PatchSlotIfMatched(memory, mBuild->PartsMakeActorDeadSlot, mBuild->PartsMakeActorDeadPc,
                            kStageInitPrePc, wantStageHook, mStats.StageInitHookPatched);
@@ -1428,6 +1499,7 @@ class Sm3dlCheats {
     Stats mStats{};
     int32_t mLatchedTimerTicks = 0;
     uint8_t mActiveReserveItem = 0U;
+    uint8_t mLatchedCustomReserveItem = 0U;
     bool mActiveHideTimer = false;
     bool mTimerHiddenActive = false;
     bool mInStageInitHook = false;
