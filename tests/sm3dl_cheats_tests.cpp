@@ -131,6 +131,12 @@ struct FakeMemory {
         std::memcpy(&v, b, sizeof(v));
         return v;
     }
+    uint32_t GetU32(uint32_t addr) const {
+        uint8_t b[4]{Bytes.at(addr), Bytes.at(addr + 1U), Bytes.at(addr + 2U), Bytes.at(addr + 3U)};
+        uint32_t v = 0;
+        std::memcpy(&v, b, sizeof(v));
+        return v;
+    }
     uint8_t GetU8(uint32_t addr) const { return Bytes.at(addr); }
 };
 
@@ -163,13 +169,11 @@ struct SyntheticSm3dl {
         Mem.MapRange(SceneState, 0x40U);
 
         // Initial gameplay state inside a course.
-        Mem.PutS16(FileSlot1 + 0x3EU, 5);   // 5 lives
-        Mem.PutU8(FileSlot1 + 0x04U, 12U);  // 12 file coins
-        Mem.PutU8(FileSlot1 + 0x08U, 0U);   // no reserve item
-        Mem.PutS32(SceneState + 0x00U, 12); // 12 course coins
-        Mem.PutS32(SceneState + 0x08U, 0);  // no course reserve item
+        Mem.PutS16(FileSlot1 + 0x3EU, 5);     // 5 lives
+        Mem.PutU8(FileSlot1 + 0x08U, 0U);     // no reserve item
+        Mem.PutS32(SceneState + 0x08U, 0);    // no course reserve item
         Mem.PutS32(SceneState + 0x18U, 4400); // 200 seconds remaining (22 ticks/s)
-        Mem.PutS32(SceneState + 0x20U, 1);  // in course
+        Mem.PutS32(SceneState + 0x20U, 1);    // in course
     }
 };
 
@@ -195,15 +199,12 @@ int main() {
         Sm3dlCheats cheats;
         Sm3dlCheatConfig cfg{};
         cfg.InfiniteLives = true;
-        cfg.InfiniteCoins = true;
         cfg.FreezeTimer = true;
         cfg.ReserveItem = 3U; // Super Leaf
 
         cheats.Update(sim.Mem, cfg);
         Require(cheats.GetStats().SignatureMatches, "known build must match signature");
         Require(sim.Mem.GetS16(sim.FileSlot1 + 0x3EU) == 99, "infinite lives must raise 5 -> 99");
-        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x04U) == 99U, "infinite coins must set file coins to 99");
-        Require(sim.Mem.GetS32(sim.SceneState + 0x00U) == 99, "infinite coins must set course coins to 99");
         Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == 3U, "reserve item must set file reserve item");
         Require(sim.Mem.GetS32(sim.SceneState + 0x08U) == 3, "reserve item must set course reserve item");
         Require(sim.Mem.GetS32(sim.SceneState + 0x18U) == 4400, "first timer observation latches 4400");
@@ -233,13 +234,61 @@ int main() {
         sim.Mem.PutS32(sim.SceneState + 0x18U, 2200);
         cheats.Update(sim.Mem, cfg);
         Require(sim.Mem.GetS32(sim.SceneState + 0x18U) == 2200, "new course latches fresh timer 2200");
-        // 4. Custom reserve items (Super Star = 6, Propeller Box = 7) patch vtables,
-        //    use native slot 1, route stage init & drops cleanly, and restore on off.
+
+        // 3. Freeze + hide patches CounterTimeLimit::vtable[3], clears mRootPane +0xB7 bit 0,
+        //    and restores visibility + vtable cleanly when turned off.
+        {
+            const auto& info = Sm3dlCheats::kKnownBuilds[build];
+            sim.Mem.PutU32(info.CounterTimeLimitMovementSlot, info.LayoutActorMovementPc);
+
+            const uint32_t kTimerActor = 0x09010000U;
+            const uint32_t kLayoutKeeper = 0x09010100U;
+            const uint32_t kLayout = 0x09010200U;
+            const uint32_t kRootPane = 0x09010300U;
+            sim.Mem.PutU32(kTimerActor, info.CounterTimeLimitVtable);
+            sim.Mem.PutU32(kTimerActor + 0x18U, kLayoutKeeper);
+            sim.Mem.PutU32(kLayoutKeeper + 0x0CU, kLayout);
+            sim.Mem.PutU32(kLayout + 0x10U, kRootPane);
+            sim.Mem.MapRange(kRootPane, 0xC0U);
+            sim.Mem.PutU8(kRootPane + 0xB7U, 0x05U); // visible + other flag bit
+
+            Sm3dlCheats timerCheats;
+            Sm3dlCheatConfig hideCfg{};
+            hideCfg.FreezeTimer = true;
+            hideCfg.HideTimer = true;
+            timerCheats.Update(sim.Mem, hideCfg);
+            Require(sim.Mem.GetU32(info.CounterTimeLimitMovementSlot) == Sm3dlCheats::kTimerLayoutMovementPc,
+                    "Freeze + hide must redirect CounterTimeLimit::vtable[3]");
+
+            struct FakeState { std::array<uint32_t, 16> r{}; };
+            FakeState st{};
+            st.r[0] = kTimerActor;
+            uint32_t next = 0U;
+            Require(timerCheats.ExecuteHook(Sm3dlCheats::kTimerLayoutMovementPc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc,
+                    "timer hide hook tail-branches to LayoutActor::movement");
+            Require(sim.Mem.GetU8(kRootPane + 0xB7U) == 0x04U,
+                    "timer hide hook clears only bit 0 of mRootPane + 0xB7");
+
+            // Turning HideTimer off restores visibility immediately and unpatches vtable.
+            Sm3dlCheatConfig freezeOnlyCfg{};
+            freezeOnlyCfg.FreezeTimer = true;
+            freezeOnlyCfg.HideTimer = false;
+            timerCheats.Update(sim.Mem, freezeOnlyCfg);
+            Require(sim.Mem.GetU8(kRootPane + 0xB7U) == 0x05U,
+                    "disabling HideTimer restores mRootPane + 0xB7 bit 0");
+            Require(sim.Mem.GetU32(info.CounterTimeLimitMovementSlot) == info.LayoutActorMovementPc,
+                    "disabling HideTimer unpatches CounterTimeLimit::vtable[3]");
+        }
+
+        // 4. Custom reserve items (Super Star = 6, Propeller Box = 7) patch vtables, build
+        //    3D HUD PartsModel icons, keep ItemStockLayout persistently refilled & live-swapped,
+        //    route drops cleanly, and restore all vtables on off.
         {
             const auto& info = Sm3dlCheats::kKnownBuilds[build];
             sim.Mem.PutU32(info.PartsMakeActorDeadSlot, info.PartsMakeActorDeadPc);
             sim.Mem.PutU32(info.KinokoAppearFromStockSlot, info.KinokoAppearFromStockPc);
-            sim.Mem.PutU32(info.ItemStockModelTableSlot0, info.KinokoSuperStr);
+            sim.Mem.PutU32(info.ItemStockLayoutMovementSlot, info.LayoutActorMovementPc);
 
             Sm3dlCheats customCheats;
             Sm3dlCheatConfig starCfg{};
@@ -249,31 +298,47 @@ int main() {
                     "Super Star must ride native slot 1 in active file");
             Require(sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kReserveMushroom,
                     "Super Star must ride native slot 1 in scene state");
-            uint32_t partsSlot = 0U, kinokoSlot = 0U;
-            sim.Mem.Read32(info.PartsMakeActorDeadSlot, &partsSlot);
-            sim.Mem.Read32(info.KinokoAppearFromStockSlot, &kinokoSlot);
-            Require(partsSlot == Sm3dlCheats::kStageInitPrePc,
+            Require(sim.Mem.GetU32(info.PartsMakeActorDeadSlot) == Sm3dlCheats::kStageInitPrePc,
                     "PartsModel::makeActorDead slot must redirect to kStageInitPrePc");
-            Require(kinokoSlot == Sm3dlCheats::kReserveDropPrePc,
+            Require(sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == Sm3dlCheats::kReserveDropPrePc,
                     "KinokoSuper::appearFromStock slot must redirect to kReserveDropPrePc");
+            Require(sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == Sm3dlCheats::kItemStockMovementPrePc,
+                    "ItemStockLayout::movement slot must redirect to kItemStockMovementPrePc");
 
             struct FakeState { std::array<uint32_t, 16> r{}; };
             FakeState st{};
             const uint32_t kStack = 0x0FFFF800U;
-            sim.Mem.MapRange(kStack - 0x100U, 0x100U);
+            sim.Mem.MapRange(kStack - 0x200U, 0x200U);
             const uint32_t kInitInfo = 0x09100000U;
+            sim.Mem.MapRange(kInitInfo, 0x20U);
+            sim.Mem.PutU32(kInitInfo + 0x04U, 0x09101000U);
+            sim.Mem.PutU32(kInitInfo + 0x08U, 0x09102000U);
+            sim.Mem.PutU32(kInitInfo + 0x10U, 0x09103000U);
+            sim.Mem.PutU32(kInitInfo + 0x14U, 0x09104000U);
+
             const uint32_t kItemGen = 0x09200000U;
             const uint32_t kItemStockRaw = 0x09201008U;
             const uint32_t kProp0 = 0x09300000U;
             const uint32_t kProp1 = 0x09300200U;
+            const uint32_t kKinokoRes = 0x09310000U;
+            const uint32_t kStockByml = 0x09311000U;
+            const uint32_t kStarIcon = 0x09320000U;
+            const uint32_t kPropIcon = 0x09320200U;
+            const uint32_t kPropBladesIcon = 0x09320400U;
             sim.Mem.MapRange(kProp0, 0x80U);
             sim.Mem.MapRange(kProp1, 0x80U);
             sim.Mem.PutU32(kProp0, info.BlockPropellerVtable);
             sim.Mem.PutU32(kProp0 + 0x54U, 1U); // dead
             sim.Mem.PutU32(kProp1, info.BlockPropellerVtable);
             sim.Mem.PutU32(kProp1 + 0x54U, 1U); // dead
+            sim.Mem.MapRange(kStarIcon, 0x60U);
+            sim.Mem.MapRange(kPropIcon, 0x60U);
+            sim.Mem.MapRange(kPropBladesIcon, 0x60U);
+            sim.Mem.PutU32(kStarIcon + 0x28U, 0x09321000U);       // mModelKeeper != nullptr
+            sim.Mem.PutU32(kPropIcon + 0x28U, 0x09322000U);       // mModelKeeper != nullptr
+            sim.Mem.PutU32(kPropBladesIcon + 0x28U, 0x09323000U); // mModelKeeper != nullptr
 
-            // Drive stage-init trampoline end-to-end.
+            // Drive stage-init trampoline end-to-end (BlockPropeller pool + 2 3D HUD icons).
             st.r[13] = kStack;
             st.r[14] = info.ItemStockLayoutPartsDeadRetPc;
             st.r[4] = 0U;
@@ -305,9 +370,103 @@ int main() {
                     next == info.BlockPropellerCtorPc, "constructs second BlockPropeller");
             Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterCtorPropPc, st, sim.Mem, &next) &&
                     next == info.InitActorPc, "initialises second BlockPropeller");
+            // Transitions to building 3D HUD icons.
             Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterInitPropPc, st, sim.Mem, &next) &&
-                    next == info.ItemStockLayoutPartsDeadRetPc && st.r[13] == kStack,
-                    "stage init restores stack and returns to ItemStockLayout::ctor");
+                    next == info.FindOrCreateResourcePc, "finds KinokoSuper resource for icon BYML");
+            st.r[0] = kKinokoRes;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterFindKinokoResPc, st, sim.Mem, &next) &&
+                    next == info.TryGetBymlFromArcNamePc && st.r[0] == kKinokoRes,
+                    "loads InitActor_ItemStock BYML");
+            st.r[0] = kStockByml;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterGetItemStockBymlPc, st, sim.Mem, &next) &&
+                    next == info.ByamlIterCtorPc && st.r[1] == kStockByml,
+                    "constructs ByamlIter for InitActor_ItemStock");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterBymlIterPc, st, sim.Mem, &next) &&
+                    next == info.OperatorNewPc && st.r[0] == Sm3dlCheats::kPartsModelSize,
+                    "allocates SuperStar 3D HUD PartsModel");
+            for (int iconIdx = 0; iconIdx < 3; ++iconIdx) {
+                const uint32_t iconPtr =
+                    (iconIdx == 0) ? kStarIcon : ((iconIdx == 1) ? kPropIcon : kPropBladesIcon);
+                st.r[0] = iconPtr;
+                Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterNewIconPc, st, sim.Mem, &next) &&
+                        next == info.PartsModelCtorPc && st.r[0] == iconPtr,
+                        "constructs custom icon PartsModel");
+                Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterCtorIconPc, st, sim.Mem, &next) &&
+                        next == info.InitActorPoseTrsvPc && st.r[0] == iconPtr,
+                        "initialises custom icon pose");
+                Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterPoseIconPc, st, sim.Mem, &next) &&
+                        next == info.InitActorModelKeeperPc && st.r[0] == iconPtr,
+                        "initialises custom icon 3D model");
+                if (iconIdx == 2) {
+                    Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterModelIconPc, st, sim.Mem, &next) &&
+                            next == info.TryStartSklAnimIfExistPc && st.r[0] == iconPtr,
+                            "starts WaitItem skeletal animation on Propeller blades icon");
+                    Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterAnimIconPc, st, sim.Mem, &next) &&
+                            next == info.RegisterExecutorPc && st.r[0] == iconPtr,
+                            "registers Propeller blades icon in ItemStock executor");
+                } else {
+                    Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterModelIconPc, st, sim.Mem, &next) &&
+                            next == info.RegisterExecutorPc && st.r[0] == iconPtr,
+                            "registers custom icon in ItemStock executor");
+                }
+                Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterExecIconPc, st, sim.Mem, &next) &&
+                        next == info.PartsMakeActorDeadPc && st.r[0] == iconPtr,
+                        "sets custom icon dead initially");
+                Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterDeadIconPc, st, sim.Mem, &next),
+                        "advances custom icon loop");
+                if (iconIdx < 2) {
+                    Require(next == info.OperatorNewPc && st.r[0] == Sm3dlCheats::kPartsModelSize,
+                            "allocates next custom 3D HUD PartsModel");
+                } else {
+                    Require(next == info.ItemStockLayoutPartsDeadRetPc && st.r[13] == kStack,
+                            "stage init restores stack and returns to ItemStockLayout::ctor");
+                }
+            }
+            Require(customCheats.GetStats().StageCustomIconInits == 3U,
+                    "all three 3D HUD icon parts must be initialised");
+
+            // Test ItemStockLayout persistent refill & live 3D Super Star / Propeller Box icon swap.
+            const uint32_t kStockLayout = 0x09330000U;
+            const uint32_t kNerveKeeper = 0x09330100U;
+            const uint32_t kPartsArr = 0x09330200U;
+            const uint32_t kMushroomParts = 0x09330300U;
+            const uint32_t kLeafParts = 0x09330340U;
+            sim.Mem.PutU32(kStockLayout + 0x14U, kNerveKeeper);
+            sim.Mem.PutU32(kStockLayout + 0x34U, kPartsArr);
+            sim.Mem.PutU32(kStockLayout + 0x38U, kMushroomParts); // currently showing Mushroom
+            sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait);
+            sim.Mem.PutU32(kNerveKeeper + 0x08U, 0U);
+            sim.Mem.PutU32(kPartsArr + 0x00U, kMushroomParts);
+            sim.Mem.PutU32(kPartsArr + 0x08U, kLeafParts);
+
+            st.r[0] = kStockLayout;
+            st.r[13] = kStack;
+            st.r[14] = 0x00222222U;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.ItemStockLayoutSetItemPc && st.r[0] == kStockLayout && st.r[1] == 1U,
+                    "live Super Star icon swap calls ItemStockLayout::setItem");
+            Require(sim.Mem.GetU32(kPartsArr) == kStarIcon,
+                    "slot 0 temporarily holds 3D Super Star icon during setItem");
+            sim.Mem.PutU32(kStockLayout + 0x38U, sim.Mem.GetU32(kPartsArr)); // simulate setItem
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc && st.r[13] == kStack && st.r[14] == 0x00222222U,
+                    "after setItem restores stack and tail-branches to LayoutActor::movement");
+            Require(sim.Mem.GetU32(kPartsArr) == kMushroomParts,
+                    "slot 0 is immediately restored back to native KinokoSuper");
+            // When already displaying kStarIcon in NrvWait, no redundant setItem call.
+            st.r[0] = kStockLayout;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc,
+                    "steady NrvWait with matching icon skips setItem");
+            // After using reserve item (NrvNoItem), immediately refills continuously!
+            sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvNoItem);
+            st.r[0] = kStockLayout;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.ItemStockLayoutSetItemPc && sim.Mem.GetU32(kPartsArr) == kStarIcon,
+                    "NrvNoItem triggers continuous persistent refill with Super Star icon");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc && sim.Mem.GetU32(kPartsArr) == kMushroomParts,
+                    "persistent refill cleans up slot 0 cleanly");
 
             // Drop Super Star.
             st.r[13] = kStack;
@@ -319,17 +478,37 @@ int main() {
                     next == info.UseStockItemAfterMushroomPc && st.r[13] == kStack,
                     "Super Star drop restores stack and returns");
 
-            // Switch to Propeller Box and drop it.
+            // Switch to Propeller Box: HUD swaps live to 3D Propeller Box icon, and drop equips it.
             Sm3dlCheatConfig propCfg{};
             propCfg.ReserveItem = Sm3dlCheats::kReservePropellerBox;
             customCheats.Update(sim.Mem, propCfg);
+            sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait);
+            st.r[0] = kStockLayout;
+            st.r[13] = kStack;
+            st.r[14] = 0x00222222U;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.ItemStockLayoutSetItemPc && sim.Mem.GetU32(kPartsArr) == kPropIcon,
+                    "switching to Propeller Box swaps live to 3D Propeller Box icon");
+            sim.Mem.PutU32(kStockLayout + 0x38U, kPropIcon);
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                    sim.Mem.GetU32(kPartsArr) == kMushroomParts,
+                    "Propeller Box icon swap restores slot 0");
+            // Next movement tick brings the companion propeller blades icon alive.
+            st.r[0] = kStockLayout;
+            st.r[13] = kStack;
+            st.r[14] = 0x00222222U;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.PartsMakeActorAlivePc && st.r[0] == kPropBladesIcon,
+                    "Propeller Box icon brings companion blades alive");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterBladesPc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc && st.r[13] == kStack,
+                    "after blades alive restores stack and enters LayoutActor::movement");
+
             const uint32_t kPosAddr = 0x09400000U;
             sim.Mem.PutU32(kPosAddr + 0U, std::bit_cast<uint32_t>(10.0F));
             sim.Mem.PutU32(kPosAddr + 4U, std::bit_cast<uint32_t>(200.0F));
             sim.Mem.PutU32(kPosAddr + 8U, std::bit_cast<uint32_t>(30.0F));
 
-            // Wire minimal HitSensorKeepers on PlayerActor and kProp0 so instant-equip
-            // via BlockPropeller::receiveMsg(prop, 3, playerSensor, propBodySensor) is exercised.
             const uint32_t kPlayer = 0x09500000U;
             const uint32_t kPlayerKeeper = 0x09500100U;
             const uint32_t kPlayerArr = 0x09500120U;
@@ -342,7 +521,7 @@ int main() {
             sim.Mem.PutU32(kPlayerKeeper + 0x04U, 1U);
             sim.Mem.PutU32(kPlayerKeeper + 0x08U, kPlayerArr);
             sim.Mem.PutU32(kPlayerArr, kPlayerSensor);
-            sim.Mem.PutU32(kPlayerSensor + 0x04U, 1U); // al::isSensorPlayer == true
+            sim.Mem.PutU32(kPlayerSensor + 0x04U, 1U);
             sim.Mem.PutU32(kProp0 + 0x30U, kPropKeeper);
             sim.Mem.PutU32(kPropKeeper + 0x04U, 1U);
             sim.Mem.PutU32(kPropKeeper + 0x08U, kPropArr);
@@ -377,17 +556,27 @@ int main() {
                     next == info.UseStockItemAfterMushroomPc && st.r[13] == kStack,
                     "Propeller drop restores stack and returns");
 
-            // Turning cheats off cleanly restores both original vtable pointers.
+            // Turning cheats off hides companion blades cleanly on next tick, then restores all vtables.
             Sm3dlCheatConfig offCfg{};
             customCheats.Update(sim.Mem, offCfg);
-            sim.Mem.Read32(info.PartsMakeActorDeadSlot, &partsSlot);
-            sim.Mem.Read32(info.KinokoAppearFromStockSlot, &kinokoSlot);
-            Require(partsSlot == info.PartsMakeActorDeadPc && kinokoSlot == info.KinokoAppearFromStockPc,
-                    "disabling reserve cheat restores original vtable entries");
+            st.r[0] = kStockLayout;
+            st.r[13] = kStack;
+            st.r[14] = 0x00222222U;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.PartsMakeActorDeadPc && st.r[0] == kPropBladesIcon,
+                    "disabling Propeller Box hides companion blades cleanly");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterBladesPc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc,
+                    "blades hide finishes cleanly");
+            customCheats.Update(sim.Mem, offCfg);
+            Require(sim.Mem.GetU32(info.PartsMakeActorDeadSlot) == info.PartsMakeActorDeadPc &&
+                    sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == info.KinokoAppearFromStockPc &&
+                    sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == info.LayoutActorMovementPc,
+                    "disabling reserve cheat restores all original vtable entries");
         }
     }
 
-    // 3. Unknown build fails signature check and never writes guest memory.
+    // 5. Unknown build fails signature check and never writes guest memory.
     {
         FakeMemory unknown;
         unknown.PutU32(Sm3dlCheats::kAppGlobalPtr, 0x08100000U);
@@ -400,17 +589,20 @@ int main() {
         Require(unknown.Writes == 0U, "unknown build must never be written");
     }
 
-    // 4. TitleCheatsProvider bridge works end-to-end with zero reads/writes when off.
+    // 6. TitleCheatsProvider bridge exposes 3 rows (no Infinite coins) and 3-option Freeze timer.
     {
         const auto provider = MakeSm3dlCheatsProvider();
-        Require(provider.Rows.size() == 4U && provider.OnSettingChanged != nullptr &&
+        Require(provider.Rows.size() == 3U && provider.OnSettingChanged != nullptr &&
                 provider.ShouldUpdate != nullptr && provider.Update != nullptr &&
                 provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr,
-                "SM3DL cheats provider must expose all 4 rows and hooks");
+                "SM3DL cheats provider must expose 3 rows and hooks");
+        Require(provider.Rows[1].Key == "cheat_freeze_timer" &&
+                provider.Rows[1].Options.size() == 3U &&
+                provider.Rows[1].Options[2].Name == "Freeze + hide",
+                "Freeze timer row must expose off / Freeze / Freeze + hide");
         provider.NoteStateRestored();
         provider.OnSettingChanged("cheat_inf_lives", 0);
         provider.OnSettingChanged("cheat_freeze_timer", 0);
-        provider.OnSettingChanged("cheat_inf_coins", 0);
         provider.OnSettingChanged("cheat_reserve_item", 0);
         Require(!provider.ShouldUpdate(), "provider must stay idle when all cheats are off");
 
