@@ -62,12 +62,16 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Build kit container image
         uses: docker/build-push-action@v6
         with:
           context: deps/starboard-ctr/kit
           file: deps/starboard-ctr/kit/Containerfile
+          build-args: |
+            BASE_IMAGE=mirror.gcr.io/devkitpro/devkita64@sha256:82575ea78651b530b2e232bb3799cfd1fe331514e053d5f724bb4b28191fb79d
           load: true
           tags: sm3dl-kit:2
           cache-from: type=gha,scope=starboard-kit
