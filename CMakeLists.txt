@@ -40,3 +40,13 @@ starboard_ctr_add_title_sources(
     HOOKS_HEADER "sm3dl_switch_hooks.h"
     HOOKS_REGISTER "Sm3dlSwitch::RegisterTitleHooks"
 )
+
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+    add_executable(sm3dl_cheats_tests EXCLUDE_FROM_ALL
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/sm3dl_cheats_tests.cpp")
+    target_include_directories(sm3dl_cheats_tests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime")
+    target_compile_features(sm3dl_cheats_tests PRIVATE cxx_std_20)
+    add_test(NAME sm3dl_cheats_tests COMMAND sm3dl_cheats_tests)
+endif()
