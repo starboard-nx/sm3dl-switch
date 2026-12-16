@@ -325,6 +325,9 @@ int main() {
             const uint32_t kStarIcon = 0x09320000U;
             const uint32_t kPropIcon = 0x09320200U;
             const uint32_t kPropBladesIcon = 0x09320400U;
+            const uint32_t kStarPose = 0x09320600U;
+            const uint32_t kPropPose = 0x09320640U;
+            const uint32_t kPropBladesPose = 0x09320680U;
             sim.Mem.MapRange(kProp0, 0x80U);
             sim.Mem.MapRange(kProp1, 0x80U);
             sim.Mem.PutU32(kProp0, info.BlockPropellerVtable);
@@ -334,6 +337,12 @@ int main() {
             sim.Mem.MapRange(kStarIcon, 0x60U);
             sim.Mem.MapRange(kPropIcon, 0x60U);
             sim.Mem.MapRange(kPropBladesIcon, 0x60U);
+            sim.Mem.MapRange(kStarPose, 0x30U);
+            sim.Mem.MapRange(kPropPose, 0x30U);
+            sim.Mem.MapRange(kPropBladesPose, 0x30U);
+            sim.Mem.PutU32(kStarIcon + 0x14U, kStarPose);
+            sim.Mem.PutU32(kPropIcon + 0x14U, kPropPose);
+            sim.Mem.PutU32(kPropBladesIcon + 0x14U, kPropBladesPose);
             sim.Mem.PutU32(kStarIcon + 0x28U, 0x09321000U);       // mModelKeeper != nullptr
             sim.Mem.PutU32(kPropIcon + 0x28U, 0x09322000U);       // mModelKeeper != nullptr
             sim.Mem.PutU32(kPropBladesIcon + 0x28U, 0x09323000U); // mModelKeeper != nullptr
@@ -397,17 +406,17 @@ int main() {
                 Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterPoseIconPc, st, sim.Mem, &next) &&
                         next == info.InitActorModelKeeperPc && st.r[0] == iconPtr,
                         "initialises custom icon 3D model");
-                if (iconIdx == 2) {
+                if (iconIdx == 0 || iconIdx == 2) {
                     Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterModelIconPc, st, sim.Mem, &next) &&
                             next == info.TryStartSklAnimIfExistPc && st.r[0] == iconPtr,
-                            "starts WaitItem skeletal animation on Propeller blades icon");
+                            "starts skeletal animation on Super Star and Propeller blades icons");
                     Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterAnimIconPc, st, sim.Mem, &next) &&
                             next == info.RegisterExecutorPc && st.r[0] == iconPtr,
-                            "registers Propeller blades icon in ItemStock executor");
+                            "registers animated custom icon in ItemStock executor");
                 } else {
                     Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterModelIconPc, st, sim.Mem, &next) &&
                             next == info.RegisterExecutorPc && st.r[0] == iconPtr,
-                            "registers custom icon in ItemStock executor");
+                            "registers Propeller Box icon in ItemStock executor");
                 }
                 Require(customCheats.ExecuteHook(Sm3dlCheats::kStageInitAfterExecIconPc, st, sim.Mem, &next) &&
                         next == info.PartsMakeActorDeadPc && st.r[0] == iconPtr,
@@ -424,6 +433,12 @@ int main() {
             }
             Require(customCheats.GetStats().StageCustomIconInits == 3U,
                     "all three 3D HUD icon parts must be initialised");
+            Require(std::bit_cast<float>(sim.Mem.GetU32(kStarPose + 0x14U)) == -39.0F,
+                    "Super Star icon pose counter-rotates Stock anim by -39 deg Y");
+            Require(std::bit_cast<float>(sim.Mem.GetU32(kPropPose + 0x14U)) == 0.0F &&
+                    std::bit_cast<float>(sim.Mem.GetU32(kPropPose + 0x1CU)) == 0.92F &&
+                    std::bit_cast<float>(sim.Mem.GetU32(kPropBladesPose + 0x1CU)) == 0.92F,
+                    "Propeller Box and blades are front-facing and scaled to 0.92");
 
             // Test ItemStockLayout persistent refill & live 3D Super Star / Propeller Box icon swap.
             const uint32_t kStockLayout = 0x09330000U;
@@ -556,23 +571,57 @@ int main() {
                     next == info.UseStockItemAfterMushroomPc && st.r[13] == kStack,
                     "Propeller drop restores stack and returns");
 
-            // Turning cheats off hides companion blades cleanly on next tick, then restores all vtables.
+            // Turning Reserve item OFF while Propeller Box is still sitting in the slot keeps
+            // it latched so using it still equips the shown Propeller Box once (not a Mushroom),
+            // hides the companion blades immediately on NrvUseItem, never refills, and restores
+            // all original vtable entries once consumed.
             Sm3dlCheatConfig offCfg{};
             customCheats.Update(sim.Mem, offCfg);
+            Require(sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == Sm3dlCheats::kReserveDropPrePc &&
+                    sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == Sm3dlCheats::kItemStockMovementPrePc,
+                    "turning Reserve item off keeps drop + HUD hooks armed while custom item is stored");
+            // While still in NrvWait with live Propeller Box, blades remain alive.
+            st.r[0] = kStockLayout;
+            st.r[13] = kStack;
+            st.r[14] = 0x00222222U;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                    next == info.LayoutActorMovementPc,
+                    "stored Propeller Box keeps blades alive in NrvWait even after cheat toggled off");
+            // Using the stored Propeller Box after toggle-off still equips a Propeller Box!
+            st.r[13] = kStack;
+            st.r[14] = info.UseStockItemAfterMushroomPc;
+            st.r[1] = kPosAddr;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropPrePc, st, sim.Mem, &next) &&
+                    next == info.SetTransPc && st.r[0] == kProp0,
+                    "stored Propeller Box still drops BlockPropeller once after cheat toggled off");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropAfterSetTransPc, st, sim.Mem, &next) &&
+                    next == info.BlockPropellerAppearPc, "latched Propeller Box calls appear");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropAfterPropAppearPc, st, sim.Mem, &next) &&
+                    next == info.GetPlayerActorPc, "latched Propeller Box queries PlayerActor");
+            st.r[0] = kPlayer;
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropAfterPropPlayerPc, st, sim.Mem, &next) &&
+                    next == info.BlockPropellerReceiveMsgPc, "latched Propeller Box delivers PlayerTouch");
+            Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropPostPc, st, sim.Mem, &next) &&
+                    next == info.UseStockItemAfterMushroomPc && st.r[13] == kStack,
+                    "latched Propeller Box drop returns cleanly");
+            // On NrvUseItem (0x3F10D8), blades vanish immediately before NrvNoItem!
+            sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10D8U);
             st.r[0] = kStockLayout;
             st.r[13] = kStack;
             st.r[14] = 0x00222222U;
             Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
                     next == info.PartsMakeActorDeadPc && st.r[0] == kPropBladesIcon,
-                    "disabling Propeller Box hides companion blades cleanly");
+                    "Propeller blades hide immediately on NrvUseItem when box is dropped");
             Require(customCheats.ExecuteHook(Sm3dlCheats::kItemStockAfterBladesPc, st, sim.Mem, &next) &&
                     next == info.LayoutActorMovementPc,
                     "blades hide finishes cleanly");
+            // Next Update restores every original vtable entry and returns HasPatchedHooks to false.
             customCheats.Update(sim.Mem, offCfg);
-            Require(sim.Mem.GetU32(info.PartsMakeActorDeadSlot) == info.PartsMakeActorDeadPc &&
+            Require(!customCheats.HasPatchedHooks() &&
+                    sim.Mem.GetU32(info.PartsMakeActorDeadSlot) == info.PartsMakeActorDeadPc &&
                     sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == info.KinokoAppearFromStockPc &&
                     sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == info.LayoutActorMovementPc,
-                    "disabling reserve cheat restores all original vtable entries");
+                    "once stored custom item is dropped and blades hidden, all vtables restore cleanly");
         }
     }
 
