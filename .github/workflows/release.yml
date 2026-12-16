@@ -37,6 +37,16 @@ on:
         required: false
         default: true
         type: boolean
+      prerelease:
+        description: "Publish as a GitHub pre-release (e.g. rolling tag 'prerelease' for opt-in OTA testing)"
+        required: false
+        default: false
+        type: boolean
+      nro_only:
+        description: "Build and attach only sm3dl.nro and the manifest (fast OTA test build; skips PC zips)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -205,6 +215,7 @@ jobs:
             ${{ runner.temp }}/switch-nro-out/sm3dl-switch-release.json
 
   build-setup-binaries:
+    if: ${{ !inputs.nro_only }}
     strategy:
       matrix:
         include:
@@ -322,6 +333,7 @@ jobs:
           path: dist/sm3dl-switch-setup-macos-x64
 
   build-shader-pack:
+    if: ${{ !inputs.nro_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -533,7 +545,7 @@ jobs:
 
   publish-release:
     needs: [build-switch-nro, build-setup-binaries, build-shader-pack]
-    if: ${{ inputs.create_release }}
+    if: ${{ !cancelled() && inputs.create_release && needs.build-switch-nro.result == 'success' && (inputs.nro_only || (needs.build-setup-binaries.result == 'success' && needs.build-shader-pack.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with submodules (for LICENSES & SOURCE_OFFER)
@@ -548,46 +560,51 @@ jobs:
           pattern: sm3dl-switch-*
 
       - name: Download shader-pack artifacts
+        if: ${{ !inputs.nro_only }}
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           pattern: starboard-shader-pack-*
 
-      - name: Package GPL-compliant per-OS release bundles and attach to GitHub Release
+      - name: Package GPL-compliant release assets and attach to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           APP_VERSION: ${{ inputs.version }}
+          RELEASE_NOTES: ${{ inputs.notes }}
           IS_DRAFT: ${{ inputs.draft }}
+          IS_PRERELEASE: ${{ inputs.prerelease }}
+          NRO_ONLY: ${{ inputs.nro_only }}
         run: |
           set -euo pipefail
           NRO_DIR="release-artifacts/sm3dl-switch-nro-${RELEASE_TAG}"
           NRO="$NRO_DIR/sm3dl.nro"
           JSON="$NRO_DIR/sm3dl-switch-release.json"
           ASSETS=("$NRO" "$JSON")
-          for slug in windows-x64 macos-arm64 macos-x64 linux-x64; do
-            ext=""
-            [ "$slug" = "windows-x64" ] && ext=".exe"
-            stage="release-artifacts/stage-$slug"
-            mkdir -p "$stage/LICENSES" "$stage/tools"
-            cp "$NRO" "$stage/sm3dl.nro"
-            cp "release-artifacts/sm3dl-switch-setup-$slug/sm3dl-switch-setup-$slug$ext" "$stage/sm3dl-switch-setup$ext"
-            chmod +x "$stage/sm3dl-switch-setup$ext" || true
-            cp "release-artifacts/starboard-shader-pack-$slug/starboard-shader-pack-$slug$ext" "$stage/tools/starboard-shader-pack$ext"
-            chmod +x "$stage/tools/starboard-shader-pack$ext" || true
-            cp -a LICENSES/* "$stage/LICENSES/"
-            # The Switch program's and the setup tool's own notices (see LICENSES/README.md).
-            mkdir -p "$stage/LICENSES/starboard-ctr/third_party" "$stage/LICENSES/starboard-recomp"
-            cp -a deps/starboard-ctr/LICENSES/. "$stage/LICENSES/starboard-ctr/"
-            cp deps/starboard-ctr/runtime/three_ds_recomp/LICENSE \
-              "$stage/LICENSES/starboard-ctr/third_party/libultraship-LICENSE.txt"
-            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_audio/LICENSE.txt \
-              "$stage/LICENSES/starboard-ctr/third_party/azahar-LICENSE.txt"
-            cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_pica/NIHSTRO_LICENSE.txt \
-              "$stage/LICENSES/starboard-ctr/third_party/nihstro-LICENSE.txt"
-            cp -a deps/starboard-recomp/LICENSES/. "$stage/LICENSES/starboard-recomp/"
-            cp SOURCE_OFFER.md "$stage/SOURCE_OFFER.md"
-            cat > "$stage/QUICKSTART.txt" <<'EOF'
+          if [ "$NRO_ONLY" != "true" ]; then
+            for slug in windows-x64 macos-arm64 macos-x64 linux-x64; do
+              ext=""
+              [ "$slug" = "windows-x64" ] && ext=".exe"
+              stage="release-artifacts/stage-$slug"
+              mkdir -p "$stage/LICENSES" "$stage/tools"
+              cp "$NRO" "$stage/sm3dl.nro"
+              cp "release-artifacts/sm3dl-switch-setup-$slug/sm3dl-switch-setup-$slug$ext" "$stage/sm3dl-switch-setup$ext"
+              chmod +x "$stage/sm3dl-switch-setup$ext" || true
+              cp "release-artifacts/starboard-shader-pack-$slug/starboard-shader-pack-$slug$ext" "$stage/tools/starboard-shader-pack$ext"
+              chmod +x "$stage/tools/starboard-shader-pack$ext" || true
+              cp -a LICENSES/* "$stage/LICENSES/"
+              # The Switch program's and the setup tool's own notices (see LICENSES/README.md).
+              mkdir -p "$stage/LICENSES/starboard-ctr/third_party" "$stage/LICENSES/starboard-recomp"
+              cp -a deps/starboard-ctr/LICENSES/. "$stage/LICENSES/starboard-ctr/"
+              cp deps/starboard-ctr/runtime/three_ds_recomp/LICENSE \
+                "$stage/LICENSES/starboard-ctr/third_party/libultraship-LICENSE.txt"
+              cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_audio/LICENSE.txt \
+                "$stage/LICENSES/starboard-ctr/third_party/azahar-LICENSE.txt"
+              cp deps/starboard-ctr/tools/sm3dl/third_party/azahar_pica/NIHSTRO_LICENSE.txt \
+                "$stage/LICENSES/starboard-ctr/third_party/nihstro-LICENSE.txt"
+              cp -a deps/starboard-recomp/LICENSES/. "$stage/LICENSES/starboard-recomp/"
+              cp SOURCE_OFFER.md "$stage/SOURCE_OFFER.md"
+              cat > "$stage/QUICKSTART.txt" <<'EOF'
           STARBOARD - Super Mario 3D Land (Nintendo Switch)
           -------------------------------------------------
           1. Extract this archive to a folder.
@@ -606,51 +623,93 @@ jobs:
 
           No game files, assets, or keys are included. Licensed under GPL-3.0.
           EOF
-            zip_out="release-artifacts/sm3dl-switch-${APP_VERSION}-${slug}.zip"
-            (cd "$stage" && zip -q -r "../$(basename "$zip_out")" .)
-            ASSETS+=("$zip_out")
-          done
-          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
-          else
-            DRAFT_FLAG=""
-            if [ "$IS_DRAFT" = "true" ]; then
-              DRAFT_FLAG="--draft"
-            fi
-            REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
-            DL_BASE="${REPO_URL}/releases/download/${RELEASE_TAG}"
-            PREV_TAG="$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)"
-            NOTES_FILE="$(mktemp)"
+              zip_out="release-artifacts/sm3dl-switch-${APP_VERSION}-${slug}.zip"
+              (cd "$stage" && zip -q -r "../$(basename "$zip_out")" .)
+              ASSETS+=("$zip_out")
+            done
+          fi
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}"
+          DL_BASE="${REPO_URL}/releases/download/${RELEASE_TAG}"
+          write_prerelease_notes() {
+            local out="$1"
             {
-              printf '%s\n' "<!-- Replace with a one-sentence summary of this release. -->"
-              printf '\n'
-              printf '%s\n' "> [!TIP]"
-              printf '%s\n' "> **Already installed?** Hold **L3 + R3** in-game and select **Update game**.<br>"
-              printf '%s\n' "> **First time?** Grab your OS bundle below and follow the [Installation guide](${REPO_URL}#installation)."
-              printf '\n'
-              printf '%s\n' "| Windows (x64) | macOS (Apple Silicon) | macOS (Intel) | Linux (x64) |"
-              printf '%s\n' "| :---: | :---: | :---: | :---: |"
-              printf '%s\n' "| [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-windows-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-arm64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-linux-x64.zip) |"
-              printf '\n'
-              printf '%s\n' "### Added"
-              printf '%s\n' "- <!-- **Feature name:** Description. -->"
-              printf '\n'
-              printf '%s\n' "### Changed"
-              printf '%s\n' "- <!-- **Change name:** Description. -->"
-              printf '\n'
-              printf '%s\n' "### Fixed"
-              printf '%s\n' "- <!-- **Fix name:** Description. -->"
-              printf '\n'
-              if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
-                printf '%s\n\n' "**Full Changelog:** [\`${PREV_TAG}...${RELEASE_TAG}\`](${REPO_URL}/compare/${PREV_TAG}...${RELEASE_TAG})"
+              printf '%s\n\n' "Opt-in test pre-release (**v${APP_VERSION}**, commit \`${GITHUB_SHA:0:12}\`). Stable releases remain unaffected."
+              if [ -n "$RELEASE_NOTES" ]; then
+                printf '%s\n\n' "$RELEASE_NOTES"
+              fi
+              if [ "$NRO_ONLY" != "true" ]; then
+                printf '%s\n' "| Windows (x64) | macOS (Apple Silicon) | macOS (Intel) | Linux (x64) |"
+                printf '%s\n' "| :---: | :---: | :---: | :---: |"
+                printf '%s\n\n' "| [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-windows-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-arm64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-linux-x64.zip) |"
               fi
               printf '%s\n' "> [!IMPORTANT]"
               printf '%s\n' "> No game files, assets, firmware, or keys are included. Licensed under [GPL-3.0-or-later](${REPO_URL}/blob/main/LICENSE)."
-            } > "$NOTES_FILE"
+            } > "$out"
+          }
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              # Move the rolling pre-release tag to the tested commit before replacing assets.
+              git push --force origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
+              gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+              NOTES_FILE="$(mktemp)"
+              write_prerelease_notes "$NOTES_FILE"
+              gh release edit "$RELEASE_TAG" \
+                --prerelease \
+                --draft="$IS_DRAFT" \
+                --title "sm3dl-switch Pre-release (${APP_VERSION})" \
+                --notes-file "$NOTES_FILE"
+              rm -f "$NOTES_FILE"
+            else
+              gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            fi
+          else
+            CREATE_FLAGS=()
+            if [ "$IS_DRAFT" = "true" ]; then
+              CREATE_FLAGS+=(--draft)
+            fi
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              CREATE_FLAGS+=(--prerelease)
+            fi
+            NOTES_FILE="$(mktemp)"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              TITLE="sm3dl-switch Pre-release (${APP_VERSION})"
+              write_prerelease_notes "$NOTES_FILE"
+            else
+              TITLE="sm3dl-switch ${RELEASE_TAG}"
+              PREV_TAG="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // empty' 2>/dev/null || true)"
+              {
+                printf '%s\n' "<!-- Replace with a one-sentence summary of this release. -->"
+                printf '\n'
+                printf '%s\n' "> [!TIP]"
+                printf '%s\n' "> **Already installed?** Hold **L3 + R3** in-game and select **Update game**.<br>"
+                printf '%s\n' "> **First time?** Grab your OS bundle below and follow the [Installation guide](${REPO_URL}#installation)."
+                printf '\n'
+                if [ "$NRO_ONLY" != "true" ]; then
+                  printf '%s\n' "| Windows (x64) | macOS (Apple Silicon) | macOS (Intel) | Linux (x64) |"
+                  printf '%s\n' "| :---: | :---: | :---: | :---: |"
+                  printf '%s\n' "| [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-windows-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-arm64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-macos-x64.zip) | [Download \`.zip\`](${DL_BASE}/sm3dl-switch-${APP_VERSION}-linux-x64.zip) |"
+                  printf '\n'
+                fi
+                printf '%s\n' "### Added"
+                printf '%s\n' "- <!-- **Feature name:** Description. -->"
+                printf '\n'
+                printf '%s\n' "### Changed"
+                printf '%s\n' "- <!-- **Change name:** Description. -->"
+                printf '\n'
+                printf '%s\n' "### Fixed"
+                printf '%s\n' "- <!-- **Fix name:** Description. -->"
+                printf '\n'
+                if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$RELEASE_TAG" ]; then
+                  printf '%s\n\n' "**Full Changelog:** [\`${PREV_TAG}...${RELEASE_TAG}\`](${REPO_URL}/compare/${PREV_TAG}...${RELEASE_TAG})"
+                fi
+                printf '%s\n' "> [!IMPORTANT]"
+                printf '%s\n' "> No game files, assets, firmware, or keys are included. Licensed under [GPL-3.0-or-later](${REPO_URL}/blob/main/LICENSE)."
+              } > "$NOTES_FILE"
+            fi
             gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
-              $DRAFT_FLAG \
+              "${CREATE_FLAGS[@]}" \
               --target "$GITHUB_SHA" \
-              --title "sm3dl-switch ${RELEASE_TAG}" \
+              --title "$TITLE" \
               --notes-file "$NOTES_FILE"
             rm -f "$NOTES_FILE"
           fi
