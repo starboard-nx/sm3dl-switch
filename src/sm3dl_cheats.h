@@ -68,9 +68,12 @@ struct Sm3dlCheatConfig {
     bool HideTimer = false;
     // 0 = off; 1..5 = native reserve item IDs; 6 = Super Star; 7 = Propeller Box.
     uint8_t ReserveItem = 0U;
+    // Optional Display setting (off by default): keeps the course coin counter
+    // visible during gameplay instead of fading out between coin pickups.
+    bool AlwaysShowCoins = false;
 
     [[nodiscard]] constexpr bool AnyEnabled() const noexcept {
-        return InfiniteLives || FreezeTimer || HideTimer || ReserveItem != 0U;
+        return InfiniteLives || FreezeTimer || HideTimer || ReserveItem != 0U || AlwaysShowCoins;
     }
 };
 
@@ -125,6 +128,7 @@ class Sm3dlCheats {
     static constexpr uint32_t kItemStockMovementPrePc = 0xFFFF0264U;
     static constexpr uint32_t kItemStockAfterSetItemPc = 0xFFFF0268U;
     static constexpr uint32_t kItemStockAfterBladesPc = 0xFFFF026CU;
+    static constexpr uint32_t kCoinCounterKeepAlivePc = 0xFFFF0270U;
 
     static constexpr uint32_t kStageFrameMagic = 0x53425349U; // "SBSI"
     static constexpr uint32_t kStageFrameBytes = 320U;
@@ -204,6 +208,18 @@ class Sm3dlCheats {
         uint32_t InitActorModelKeeperPc = 0U;
         uint32_t TryStartSklAnimIfExistPc = 0U;
         uint32_t RegisterExecutorPc = 0U;
+        // CoinCounterController nerve vtable[0] (execute) slots + CounterCoin::appear().
+        uint32_t CoinCounterNrvWaitSlot = 0U;
+        uint32_t CoinCounterNrvWaitPc = 0U;
+        uint32_t CoinCounterNrvAppearSlot = 0U;
+        uint32_t CoinCounterNrvAppearPc = 0U;
+        uint32_t CoinCounterNrvHideSlot = 0U;
+        uint32_t CoinCounterNrvHidePc = 0U;
+        uint32_t CoinCounterCtrlVtable = 0U;
+        uint32_t CoinCounterNrvWait = 0U;
+        uint32_t CoinCounterNrvHide = 0U;
+        uint32_t CounterCoinNrvWaitHide = 0U;
+        uint32_t CounterCoinAppearPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 2> kKnownBuilds{{
@@ -259,6 +275,17 @@ class Sm3dlCheats {
             0x001E7F7CU, // al::initActorModelKeeper
             0x0024FD4CU, // al::tryStartSklAnimIfExist
             0x002627A4U, // al::registerExecutor
+            0x003B7A68U, // CoinCounterController NrvAppear::vtable[0] (execute)
+            0x00369C9CU, // CoinCounterController::exeAppear thunk (120-frame coin pickup hold)
+            0x003B7A78U, // CoinCounterController NrvWait::vtable[0] (execute)
+            0x00369C3CU, // CoinCounterController::exeWait thunk (idle show)
+            0x003B7A88U, // CoinCounterController NrvHide::vtable[0] (execute)
+            0x00369BB0U, // CoinCounterController::exeHide thunk
+            0x003CE660U, // CoinCounterController primary vtable
+            0x003F17C4U, // CoinCounterController NrvWait singleton
+            0x003F17C8U, // CoinCounterController NrvHide singleton
+            0x003F17BCU, // CounterCoin NrvWaitHide singleton
+            0x0012B924U, // CounterCoin::appear
         },
         // North America v0.3.0 (CTR-P-AREE): code 8 bytes lower, identical globals/vtables.
         {
@@ -312,6 +339,17 @@ class Sm3dlCheats {
             0x001E7F74U,
             0x0024FD44U,
             0x0026279CU,
+            0x003B7A68U,
+            0x00369C94U,
+            0x003B7A78U,
+            0x00369C34U,
+            0x003B7A88U,
+            0x00369BA8U,
+            0x003CE660U,
+            0x003F17C4U,
+            0x003F17C8U,
+            0x003F17BCU,
+            0x0012B91CU,
         },
     }};
 
@@ -322,6 +360,7 @@ class Sm3dlCheats {
         bool ReserveDropHookPatched = false;
         bool TimerLayoutHookPatched = false;
         bool ItemStockLayoutHookPatched = false;
+        bool CoinCounterHookPatched = false;
         uint64_t LivesWrites = 0;
         uint64_t TimerWrites = 0;
         uint64_t TimerHideToggles = 0;
@@ -339,6 +378,7 @@ class Sm3dlCheats {
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
         return mStats.StageInitHookPatched || mStats.ReserveDropHookPatched ||
                mStats.TimerLayoutHookPatched || mStats.ItemStockLayoutHookPatched ||
+               mStats.CoinCounterHookPatched ||
                mTimerHiddenActive || mStagePropellerBladesAlive ||
                mLatchedCustomReserveItem != 0U;
     }
@@ -351,6 +391,7 @@ class Sm3dlCheats {
         mStats.ReserveDropHookPatched = false;
         mStats.TimerLayoutHookPatched = false;
         mStats.ItemStockLayoutHookPatched = false;
+        mStats.CoinCounterHookPatched = false;
         mBuild = nullptr;
         mLatchedTimerTicks = 0;
         mActiveReserveItem = 0U;
@@ -359,6 +400,7 @@ class Sm3dlCheats {
         mTimerHiddenActive = false;
         mStageTimerLayout = 0U;
         mStageItemStock = 0U;
+        mSeenInCourse = false;
         mStageSuperStarReady = false;
         mStageSuperStarIconParts = 0U;
         mStagePropellerIconParts = 0U;
@@ -370,7 +412,7 @@ class Sm3dlCheats {
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kItemStockAfterBladesPc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kCoinCounterKeepAlivePc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -402,8 +444,8 @@ class Sm3dlCheats {
             mTimerHiddenActive = false;
         }
 
-        // Sync vtable hooks for custom reserve items, persistent HUD sync, and timer hiding.
-        SyncRuntimeHooks(memory, clampedReserve, config.HideTimer);
+        // Sync vtable hooks for custom reserve items, persistent HUD sync, timer hiding, and always-visible coins.
+        SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
 
         if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U) {
             return;
@@ -446,17 +488,26 @@ class Sm3dlCheats {
         if (hasScene && memory.IsMapped(sceneState, 0x28U)) {
             ReadS32(memory, sceneState + 0x20U, inCourse);
         }
-        if (hasScene && inCourse == 0) {
+        if (hasScene && inCourse != 0) {
+            mSeenInCourse = true;
+        } else if (hasScene && inCourse == 0 && mSeenInCourse) {
+            // Only clear stage-scoped actors when actually exiting a course
+            // (1 -> 0); during stage load / intro cards inCourse is still 0
+            // after StageInit has already built the custom reserve icons.
+            mSeenInCourse = false;
             mStageTimerLayout = 0U;
             mTimerHiddenActive = false;
             const bool hadLatch = (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive);
             mLatchedCustomReserveItem = 0U;
+            mStageItemStock = 0U;
+            mStageSuperStarReady = false;
             mStageSuperStarIconParts = 0U;
             mStagePropellerIconParts = 0U;
             mStagePropellerBladesIconParts = 0U;
             mStagePropellerBladesAlive = false;
+            mStageBlockPropellers = {};
             if (hadLatch) {
-                SyncRuntimeHooks(memory, clampedReserve, config.HideTimer);
+                SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
             }
         }
         if (!config.AnyEnabled()) {
@@ -531,6 +582,45 @@ class Sm3dlCheats {
             if (nextPc != nullptr) *nextPc = target;
             return true;
         };
+
+        // --- CoinCounterController NrvAppear/NrvWait/NrvHide::execute ---
+        // Nerve::execute(this, al::NerveKeeper* r1): [r1+0] is the parent
+        // CoinCounterController*. While "Always show coins" is enabled, wake
+        // CounterCoin whenever it is hidden and suppress movement auto-hide,
+        // leaving NrvForceHide intact so Telescope, cutscenes, and the
+        // goalpost still hide Coins, and leaving NrvForceShow untouched so
+        // disabling the option mid-course restores auto-hide immediately.
+        if (pc == kCoinCounterKeepAlivePc) {
+            const uint32_t nk = state.r[1];
+            uint32_t controller = 0U, vt = 0U, curNerve = 0U;
+            if (IsValidHeapPtr(nk) &&
+                ReadU32(memory, nk + 0x00U, controller) && IsValidHeapPtr(controller) &&
+                ReadU32(memory, controller, vt) && vt == mBuild->CoinCounterCtrlVtable &&
+                ReadU32(memory, nk + 0x04U, curNerve)) {
+                uint32_t counterCoin = 0U;
+                bool coinHidden = (curNerve == mBuild->CoinCounterNrvHide);
+                if (ReadU32(memory, controller + 0x08U, counterCoin) &&
+                    IsValidHeapPtr(counterCoin)) {
+                    uint32_t coinNk = 0U, coinCur = 0U, coinNext = 0U;
+                    if (!coinHidden &&
+                        ReadU32(memory, counterCoin + 0x14U, coinNk) && IsValidHeapPtr(coinNk) &&
+                        ReadU32(memory, coinNk + 0x04U, coinCur) &&
+                        ReadU32(memory, coinNk + 0x08U, coinNext) &&
+                        coinCur == mBuild->CounterCoinNrvWaitHide && coinNext == 0U) {
+                        coinHidden = true;
+                    }
+                    if (coinHidden) {
+                        if (curNerve != mBuild->CoinCounterNrvWait) {
+                            (void)WriteHostU32(memory, nk + 0x08U, mBuild->CoinCounterNrvWait);
+                        }
+                        state.r[0] = counterCoin;
+                        return branchTo(mBuild->CounterCoinAppearPc);
+                    }
+                }
+                return branchTo(state.r[14]);
+            }
+            return branchTo(mBuild->CoinCounterNrvWaitPc);
+        }
 
         // --- CounterTimeLimit::vtable[3] (hide/show course timer) ---
         if (pc == kTimerLayoutMovementPc) {
@@ -732,6 +822,7 @@ class Sm3dlCheats {
             }
 
             mInStageInitHook = true;
+            mSeenInCourse = false;
             state.r[13] = frameSp;
             state.r[14] = kStageInitAfterDeadPc;
             return branchTo(mBuild->PartsMakeActorDeadPc);
@@ -1371,7 +1462,8 @@ class Sm3dlCheats {
     }
 
     template <typename Memory>
-    void SyncRuntimeHooks(Memory& memory, uint8_t reserveItem, bool hideTimer) noexcept {
+    void SyncRuntimeHooks(Memory& memory, uint8_t reserveItem, bool hideTimer,
+                          bool alwaysShowCoins) noexcept {
         const bool wantStageHook = (reserveItem != 0U);
         const bool wantDropHook =
             (reserveItem == kReserveSuperStar || reserveItem == kReservePropellerBox ||
@@ -1389,6 +1481,16 @@ class Sm3dlCheats {
                            kTimerLayoutMovementPc, wantTimerHook, mStats.TimerLayoutHookPatched);
         PatchSlotIfMatched(memory, mBuild->ItemStockLayoutMovementSlot, mBuild->LayoutActorMovementPc,
                            kItemStockMovementPrePc, wantItemStockHook, mStats.ItemStockLayoutHookPatched);
+        bool waitPatched = mStats.CoinCounterHookPatched;
+        bool appearPatched = mStats.CoinCounterHookPatched;
+        bool hidePatched = mStats.CoinCounterHookPatched;
+        PatchSlotIfMatched(memory, mBuild->CoinCounterNrvWaitSlot, mBuild->CoinCounterNrvWaitPc,
+                           kCoinCounterKeepAlivePc, alwaysShowCoins, waitPatched);
+        PatchSlotIfMatched(memory, mBuild->CoinCounterNrvAppearSlot, mBuild->CoinCounterNrvAppearPc,
+                           kCoinCounterKeepAlivePc, alwaysShowCoins, appearPatched);
+        PatchSlotIfMatched(memory, mBuild->CoinCounterNrvHideSlot, mBuild->CoinCounterNrvHidePc,
+                           kCoinCounterKeepAlivePc, alwaysShowCoins, hidePatched);
+        mStats.CoinCounterHookPatched = waitPatched || appearPatched || hidePatched;
     }
 
     template <typename Memory>
@@ -1506,6 +1608,7 @@ class Sm3dlCheats {
     bool mInItemStockSync = false;
     uint32_t mStageTimerLayout = 0U;
     uint32_t mStageItemStock = 0U;
+    bool mSeenInCourse = false;
     bool mStageSuperStarReady = false;
     uint32_t mStageSuperStarIconParts = 0U;
     uint32_t mStagePropellerIconParts = 0U;
@@ -1531,7 +1634,9 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 8> kSm3dlReserveItem
     {"Propeller Box", std::string_view("7")},
 }};
 
-inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 3> kSm3dlCheatRows{{
+inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 4> kSm3dlCheatRows{{
+    {"always_show_coins", "always_show_coins", "SM3DL_ALWAYS_SHOW_COINS", "Always show coins",
+     "Keep the coin counter visible in courses", {}, "Display"},
     {"cheat_inf_lives", "cheat_inf_lives", "SM3DL_CHEAT_INF_LIVES", "Infinite lives",
      "Keep your lives at 99", {}},
     {"cheat_freeze_timer", "cheat_freeze_timer", "SM3DL_CHEAT_FREEZE_TIMER", "Freeze timer",
@@ -1559,7 +1664,9 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
     provider.Rows = kSm3dlCheatRows;
     provider.OnSettingChanged = [](std::string_view key, int valueIndex) noexcept {
         auto& cfg = detail::CheatsState().Config;
-        if (key == "cheat_inf_lives") {
+        if (key == "always_show_coins") {
+            cfg.AlwaysShowCoins = (valueIndex == 1);
+        } else if (key == "cheat_inf_lives") {
             cfg.InfiniteLives = (valueIndex == 1);
         } else if (key == "cheat_freeze_timer") {
             cfg.FreezeTimer = (valueIndex >= 1);
