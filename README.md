@@ -14,10 +14,10 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, widescreen, single-screen HUD, built-in 2D UI upscaling |
-| **Controls** | Joy-Con and Pro Controller, right-stick camera, six-axis gyro, map and item shortcuts |
-| **In-Game Menu** | Hold **L3 + R3** for graphics, controls, audio, and update settings |
-| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/sm3dl/textures/` |
+| **Display** | 1080p60 docked, 720p60 handheld, widescreen, single-screen HUD, built-in 2D UI upscaling, optional FXAA |
+| **Controls** | Joy-Con and Pro Controller, HD Rumble, right-stick camera zoom and tilt, six-axis gyro, map and item shortcuts |
+| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, optional Cheats, Switch Mii selection, and System settings |
+| **HD Textures** | Drop any [Azahar](https://github.com/azahar-emu/azahar) or Citra texture pack into `sdmc:/switch/sm3dl/textures/` (toggle live in Settings) |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need

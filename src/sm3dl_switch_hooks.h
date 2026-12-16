@@ -111,6 +111,7 @@ static_assert([]() constexpr {
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
+    hooks.EnableSm3dlCheats = true;
     hooks.DspHaptics = kSm3dlDspHaptics;
     return hooks;
 }
