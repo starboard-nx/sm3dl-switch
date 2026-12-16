@@ -29,7 +29,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 ## Installation
 
 1. **Download and extract**
-   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/sm3dl-switch/releases) and extract it to a folder.
+   - Grab the latest archive for your OS from [Releases](https://github.com/starboard-nx/sm3dl-switch/releases/latest) and extract it to a folder.
 
 2. **Run `sm3dl-switch-setup`**
    - Place your decrypted `.3ds`, `.cci`, `.cia`, or `.cxi` file in that folder and run `sm3dl-switch-setup` (or drag your dump onto it).
