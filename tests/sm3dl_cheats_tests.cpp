@@ -119,6 +119,12 @@ struct FakeMemory {
     void PutU8(uint32_t addr, uint8_t v) {
         Bytes[addr] = v;
     }
+    void PutCString(uint32_t addr, const char* s) {
+        for (size_t i = 0U;; ++i) {
+            Bytes[addr + static_cast<uint32_t>(i)] = static_cast<uint8_t>(s[i]);
+            if (s[i] == '\0') break;
+        }
+    }
     int16_t GetS16(uint32_t addr) const {
         uint8_t b[2]{Bytes.at(addr), Bytes.at(addr + 1U)};
         int16_t v = 0;
@@ -142,6 +148,7 @@ struct FakeMemory {
 
 struct SyntheticSm3dl {
     FakeMemory Mem;
+    uint32_t GameSys = 0x08500000U;
     uint32_t FileSlot1 = 0x09001000U + 1U * Sm3dlCheats::kFileStride;
     uint32_t SceneState = 0x09002000U;
 
@@ -156,11 +163,12 @@ struct SyntheticSm3dl {
         Mem.PutU32(build.BlockPropellerAttackSensorSlot, build.BlockPropellerAttackSensorPc);
         Mem.PutU32(build.BlockPropellerReceiveMsgSlot, build.BlockPropellerReceiveMsgPc);
         Mem.PutU32(build.ItemStockLayoutMovementSlot, build.LayoutActorMovementPc);
+        Mem.PutU32(build.PlayerNoDamageIsNoDamageSlot, build.PlayerNoDamageIsNoDamageOrigPc);
         const uint32_t app = 0x08100000U;
         const uint32_t a1 = 0x08200000U;
         const uint32_t a2 = 0x08300000U;
         const uint32_t a3 = 0x08400000U;
-        const uint32_t gameSys = 0x08500000U;
+        const uint32_t gameSys = GameSys;
         const uint32_t holder = 0x08600000U;
         const uint32_t fileArray = 0x09001000U;
         Mem.PutU32(Sm3dlCheats::kAppGlobalPtr, app);
@@ -181,6 +189,22 @@ struct SyntheticSm3dl {
         Mem.PutS32(SceneState + 0x08U, 0);    // no course reserve item
         Mem.PutS32(SceneState + 0x18U, 4400); // 200 seconds remaining (22 ticks/s)
         Mem.PutS32(SceneState + 0x20U, 1);    // in course
+    }
+
+    void InstallWorldList(std::span<const uint32_t> stageCounts,
+                          uint32_t worldListAddr = 0x09600000U,
+                          uint32_t hdrAddr = 0x09600100U,
+                          uint32_t ptrsAddr = 0x09600200U,
+                          uint32_t entriesBase = 0x09601000U) {
+        Mem.PutU32(GameSys + 0x28U, worldListAddr);
+        Mem.PutU32(worldListAddr + 0x00U, hdrAddr);
+        Mem.PutU32(hdrAddr + 0x00U, ptrsAddr);
+        Mem.PutU32(hdrAddr + 0x04U, static_cast<uint32_t>(stageCounts.size()));
+        for (size_t w = 0U; w < stageCounts.size(); ++w) {
+            const uint32_t entry = entriesBase + static_cast<uint32_t>(w) * 0x20U;
+            Mem.PutU32(ptrsAddr + static_cast<uint32_t>(w) * 4U, entry);
+            Mem.PutU32(entry + 0x04U, stageCounts[w]);
+        }
     }
 };
 
@@ -746,13 +770,13 @@ int main() {
         Require(unknown.Writes == 0U, "unknown build must never be written");
     }
 
-    // 6. TitleCheatsProvider bridge exposes 4 rows (Always show coins under Display + 3 cheats).
+    // 6. TitleCheatsProvider bridge exposes 5 rows (Always show coins under Display + 4 cheats).
     {
         const auto provider = MakeSm3dlCheatsProvider();
-        Require(provider.Rows.size() == 4U && provider.OnSettingChanged != nullptr &&
+        Require(provider.Rows.size() == 5U && provider.OnSettingChanged != nullptr &&
                 provider.ShouldUpdate != nullptr && provider.Update != nullptr &&
                 provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr,
-                "SM3DL cheats provider must expose 4 rows and hooks");
+                "SM3DL cheats provider must expose 5 rows and hooks");
         Require(provider.Rows[0].Key == "always_show_coins" &&
                 provider.Rows[0].Category == "Display",
                 "Always show coins must be registered under Display");
@@ -760,11 +784,19 @@ int main() {
                 provider.Rows[2].Options.size() == 3U &&
                 provider.Rows[2].Options[2].Name == "Freeze + hide",
                 "Freeze timer row must expose off / Freeze / Freeze + hide");
+        Require(provider.Rows[4].Key == "cheat_invincible" &&
+                provider.Rows[4].File == "cheat_invincible" &&
+                provider.Rows[4].EnvVar == "SM3DL_CHEAT_INVINCIBLE" &&
+                provider.Rows[4].Label == "Invincible" &&
+                provider.Rows[4].Options.empty() &&
+                provider.Rows[4].Category.empty(),
+                "Invincible row must be registered under Cheats with expected metadata");
         provider.NoteStateRestored();
         provider.OnSettingChanged("always_show_coins", 0);
         provider.OnSettingChanged("cheat_inf_lives", 0);
         provider.OnSettingChanged("cheat_freeze_timer", 0);
         provider.OnSettingChanged("cheat_reserve_item", 0);
+        provider.OnSettingChanged("cheat_invincible", 0);
         Require(provider.ShouldUpdate(), "provider runs once on boot to arm StageInit hook");
 
         SyntheticSm3dl sim(0U);
@@ -911,6 +943,267 @@ int main() {
                 sim.Mem.GetU32(b0.KinokoAppearFromStockSlot) == b0.KinokoAppearFromStockPc &&
                 !provider.ShouldUpdate(),
                 "exiting course after disabling Reserve item must unpatch vtables and return idle");
+
+        // Invincible toggle via TitleCheatsProvider: patches 0x003D095C, handles hook,
+        // restores original PC when disabled, and returns provider to idle.
+        provider.OnSettingChanged("cheat_invincible", 1);
+        Require(provider.ShouldUpdate(), "enabling Invincible activates provider");
+        provider.Update(mem);
+        Require(sim.Mem.GetU32(b0.PlayerNoDamageIsNoDamageSlot) ==
+                    Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc &&
+                provider.HandlesPc(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc),
+                "provider Invincible toggle must patch PlayerNoDamage::vtable[7]");
+        regs = {};
+        regs[0] = 0x09123450U;
+        regs[14] = 0x00190040U;
+        nextPc = 0U;
+        Require(provider.ExecuteHook(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc, gs, mem, &nextPc) &&
+                regs[0] == 1U && nextPc == 0x00190040U,
+                "provider Invincible hook must return r0=1 to damage caller");
+        provider.OnSettingChanged("cheat_invincible", 0);
+        provider.Update(mem);
+        Require(sim.Mem.GetU32(b0.PlayerNoDamageIsNoDamageSlot) ==
+                    b0.PlayerNoDamageIsNoDamageOrigPc &&
+                !provider.ShouldUpdate(),
+                "disabling Invincible must unpatch PlayerNoDamage::vtable[7] and go idle");
+
+        // Low-frequency passive stage polling while all cheats are off: stays idle for
+        // 14 ticks, wakes once on the 15th idle tick to observe stage transitions with
+        // zero writes, then returns immediately to idle.
+        constexpr std::array<uint32_t, 2> kSmallWorlds{6U, 6U};
+        sim.InstallWorldList(kSmallWorlds);
+        constexpr uint32_t kStageStr = 0x09610000U;
+        sim.Mem.PutCString(kStageStr, "GrassStage");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kStageStr);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 0);
+        const uint64_t writesBeforeIdlePoll = sim.Mem.Writes;
+        for (uint32_t tick = 0U; tick + 1U < Sm3dlCheats::kStagePollIntervalTicks; ++tick) {
+            provider.ResetIdleState();
+            Require(!provider.ShouldUpdate(), "provider must remain idle between stage polls");
+        }
+        provider.ResetIdleState();
+        Require(provider.ShouldUpdate(), "15th idle tick must trigger passive stage poll");
+        provider.Update(mem);
+        Require(!provider.ShouldUpdate() && sim.Mem.Writes == writesBeforeIdlePoll,
+                "passive stage poll must perform zero guest writes and return to idle");
+    }
+
+    // 7. Invincible cheat across BOTH EU/JP (build 0) and NA (build 1):
+    //    - Patches PlayerNoDamage::vtable[7] (0x003D095C)
+    //    - Damage caller gets r0=1 and returns to lr
+    //    - PlayerBlink caller (0x00181F34 EU/JP, 0x00181F2C NA) tail-branches to real isNoDamage()
+    //    - Disabling or NoteStateRestored restores exact original PC cleanly
+    for (size_t build = 0U; build < 2U; ++build) {
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        const uint32_t expectedOrigPc = (build == 0U) ? 0x0032E3B0U : 0x0032E3A8U;
+        const uint32_t expectedBlinkRet = (build == 0U) ? 0x00181F34U : 0x00181F2CU;
+        Require(info.PlayerNoDamageIsNoDamageSlot == 0x003D095CU &&
+                info.PlayerNoDamageIsNoDamageOrigPc == expectedOrigPc &&
+                info.PlayerBlinkIsNoDamageRetPc == expectedBlinkRet,
+                "Invincible build table must match verified EU/JP and NA addresses");
+
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig invCfg{};
+        invCfg.Invincible = true;
+        cheats.Update(sim.Mem, invCfg);
+        Require(cheats.GetStats().SignatureMatches &&
+                cheats.GetStats().InvincibleHookPatched &&
+                cheats.HasActiveGameplayHooks() &&
+                cheats.HandlesPc(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc) &&
+                sim.Mem.GetU32(0x003D095CU) == Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "Invincible must patch PlayerNoDamage::vtable[7] at 0x003D095C");
+
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        FakeState st{};
+        uint32_t next = 0U;
+
+        // Generic damage / knockback / enemy-attack caller -> r0 = 1, return to lr.
+        st.r[0] = 0x09112230U;
+        st.r[14] = 0x001A4400U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc, st, sim.Mem, &next) &&
+                st.r[0] == 1U && next == 0x001A4400U && st.r[15] == 0x001A4400U,
+                "Invincible damage caller must receive r0=1 and return to lr");
+
+        // PlayerBlink caller -> tail-branch to real PlayerNoDamage::isNoDamage() with r0 preserved.
+        st.r[0] = 0x09112230U;
+        st.r[14] = expectedBlinkRet;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc, st, sim.Mem, &next) &&
+                st.r[0] == 0x09112230U && next == expectedOrigPc && st.r[15] == expectedOrigPc,
+                "PlayerBlink caller must tail-branch to real isNoDamage() so Mario does not blink");
+
+        // Disabling restores original vtable slot cleanly.
+        Sm3dlCheatConfig offCfg{};
+        cheats.Update(sim.Mem, offCfg);
+        Require(!cheats.GetStats().InvincibleHookPatched &&
+                !cheats.HasActiveGameplayHooks() &&
+                sim.Mem.GetU32(0x003D095CU) == expectedOrigPc,
+                "disabling Invincible must restore original PlayerNoDamage::vtable[7] PC");
+
+        // Calling the hook while disabled still falls through cleanly to real isNoDamage().
+        st.r[0] = 0x09112230U;
+        st.r[14] = 0x001A4400U;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc, st, sim.Mem, &next) &&
+                st.r[0] == 0x09112230U && next == expectedOrigPc,
+                "disabled Invincible hook must tail-branch to real isNoDamage()");
+
+        // Savestate restore (NoteStateRestored) with stale patched slot in RAM restores origPc when off.
+        sim.Mem.PutU32(0x003D095CU, Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc);
+        cheats.NoteStateRestored();
+        cheats.Update(sim.Mem, offCfg);
+        Require(!cheats.GetStats().InvincibleHookPatched &&
+                sim.Mem.GetU32(0x003D095CU) == expectedOrigPc,
+                "NoteStateRestored with Invincible off must restore original vtable slot");
+    }
+
+    // 8. Passive Stage & World transition resolution across BOTH EU/JP and NA builds:
+    //    TitleStage (W1 idx=0 course=0), FirstStage (W1 idx=1 course=1, never mislabeled W1-2),
+    //    S1, S8, mStageName read (heap + unaligned .rodata), deduplicated enter/exit,
+    //    and safe null/corrupt pointer handling.
+    for (size_t build = 0U; build < 2U; ++build) {
+        SyntheticSm3dl sim(build);
+        constexpr std::array<uint32_t, 16> kWorlds{
+            6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, // W1..W8 (48 courses: 0..47)
+            6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, // S1..S8 (48 courses: 48..95)
+        };
+        sim.InstallWorldList(kWorlds);
+
+        constexpr uint32_t kTitleStageName = 0x09620000U;
+        constexpr uint32_t kFirstStageName = 0x09620040U;
+        constexpr uint32_t kRodataStageName = 0x003DC101U; // intentionally unaligned .rodata string
+        constexpr uint32_t kCrownStageName = 0x09620100U;
+        sim.Mem.PutCString(kTitleStageName, "TitleStage");
+        sim.Mem.PutCString(kFirstStageName, "FirstStage");
+        sim.Mem.PutCString(kRodataStageName, "Special1GrassStage");
+        sim.Mem.PutCString(kCrownStageName, "Special8CrownStage");
+
+        Sm3dlCheats cheats;
+        // Outside course initially: no transition logged.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0U);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 0);
+        Require(!cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 0U,
+                "outside course initially must not emit stage transition");
+
+        // Enter TitleStage (course 0 -> world=W1 idx=0).
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kTitleStageName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 0);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 1U &&
+                cheats.GetLastStageInfo().InCourse &&
+                cheats.GetLastStageInfo().HasWorldStage &&
+                cheats.GetLastStageInfo().WorldIndex == 0 &&
+                cheats.GetLastStageInfo().StageIndex == 0 &&
+                cheats.GetLastStageInfo().CourseIndex == 0 &&
+                std::string_view(cheats.GetLastStageInfo().Label.data()) == "W1" &&
+                std::string_view(cheats.GetLastStageInfo().StageName.data()) == "TitleStage",
+                "course 0 must resolve to world W1 idx 0 with TitleStage name");
+
+        // Enter W1-1 FirstStage (course 1 -> world=W1 idx=1, never mislabeled as W1-2).
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kFirstStageName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 1);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 2U &&
+                cheats.GetLastStageInfo().InCourse &&
+                cheats.GetLastStageInfo().HasWorldStage &&
+                cheats.GetLastStageInfo().WorldIndex == 0 &&
+                cheats.GetLastStageInfo().StageIndex == 1 &&
+                cheats.GetLastStageInfo().CourseIndex == 1 &&
+                std::string_view(cheats.GetLastStageInfo().Label.data()) == "W1" &&
+                std::string_view(cheats.GetLastStageInfo().StageName.data()) == "FirstStage",
+                "course 1 must resolve to world W1 idx 1 with FirstStage name");
+        // Steady in same stage must not log duplicates.
+        Require(!cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 2U,
+                "steady in-stage observation must not emit duplicate log");
+
+        // Enter S1 (course 48) with unaligned .rodata mStageName pointer.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kRodataStageName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 48);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 3U &&
+                cheats.GetLastStageInfo().HasWorldStage &&
+                cheats.GetLastStageInfo().WorldIndex == 8 &&
+                cheats.GetLastStageInfo().StageIndex == 0 &&
+                std::string_view(cheats.GetLastStageInfo().Label.data()) == "S1" &&
+                std::string_view(cheats.GetLastStageInfo().StageName.data()) == "Special1GrassStage",
+                "course 48 must resolve to world S1 idx 0 with unaligned .rodata stage name");
+
+        // Enter S8 (course 95).
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kCrownStageName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 95);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 4U &&
+                cheats.GetLastStageInfo().WorldIndex == 15 &&
+                cheats.GetLastStageInfo().StageIndex == 5 &&
+                std::string_view(cheats.GetLastStageInfo().Label.data()) == "S8",
+                "course 95 must resolve to world S8 idx 5");
+
+        // Exit course (mStageName = 0) logs once, repeated exit is silent.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0U);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                !cheats.GetLastStageInfo().InCourse &&
+                cheats.GetStats().StageTransitions == 5U,
+                "exiting course must emit one exit transition");
+        Require(!cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.GetStats().StageTransitions == 5U,
+                "repeated out-of-course observation must not duplicate exit");
+
+        // Safe null / corrupt pointer handling.
+        Sm3dlCheats::StageInfo info{};
+        // 1. Corrupt worldCount (> 32).
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kFirstStageName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 1);
+        sim.Mem.PutU32(0x09600100U + 0x04U, 9999U);
+        Require(cheats.ReadStageInfo(sim.Mem, info) &&
+                info.InCourse && !info.HasWorldStage &&
+                std::string_view(info.Label.data()) == "?" &&
+                std::string_view(info.StageName.data()) == "FirstStage",
+                "corrupt worldCount > 32 must degrade cleanly to '?' label");
+
+        // 2. Corrupt stageCount (> 32) and corrupt world entry pointer.
+        sim.Mem.PutU32(0x09600100U + 0x04U, 16U);
+        sim.Mem.PutU32(0x09601000U + 0x04U, 500U);
+        Require(cheats.ReadStageInfo(sim.Mem, info) && !info.HasWorldStage,
+                "corrupt stageCount > 32 must fail world resolution safely");
+        sim.Mem.PutU32(0x09600200U, 0xDEADBEEFU);
+        Require(cheats.ReadStageInfo(sim.Mem, info) && !info.HasWorldStage,
+                "corrupt worldPtr entry must fail world resolution safely");
+
+        // 3. Negative and out-of-bounds courseIndex + null worldList.
+        sim.InstallWorldList(kWorlds);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, -1);
+        Require(cheats.ReadStageInfo(sim.Mem, info) && !info.HasWorldStage,
+                "negative courseIndex must not underflow world resolution");
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 500);
+        Require(cheats.ReadStageInfo(sim.Mem, info) && !info.HasWorldStage,
+                "out-of-range courseIndex must fail world resolution safely");
+        sim.Mem.PutU32(sim.GameSys + 0x28U, 0U);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 0);
+        Require(cheats.ReadStageInfo(sim.Mem, info) && !info.HasWorldStage,
+                "null worldList must fail world resolution safely");
+
+        // 4. Corrupt mStageName pointer (unmapped / non-printable bytes).
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0xDEADBEEFU);
+        Require(cheats.ReadStageInfo(sim.Mem, info) &&
+                info.InCourse && info.StageName[0] == '\0',
+                "corrupt mStageName pointer must safely produce empty string");
+        constexpr uint32_t kBadAscii = 0x09620200U;
+        sim.Mem.PutU8(kBadAscii + 0U, 0x01U);
+        sim.Mem.PutU8(kBadAscii + 1U, 0x02U);
+        sim.Mem.PutU8(kBadAscii + 2U, 0x00U);
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kBadAscii);
+        Require(cheats.ReadStageInfo(sim.Mem, info) &&
+                info.InCourse && info.StageName[0] == '\0',
+                "non-printable stage name bytes must be rejected safely");
+
+        // 5. Null kAppGlobalPtr fails cleanly without spurious exit.
+        sim.Mem.PutU32(Sm3dlCheats::kAppGlobalPtr, 0U);
+        Require(!cheats.ReadStageInfo(sim.Mem, info) &&
+                !cheats.ObserveStageTransition(sim.Mem),
+                "null app pointer must fail stage observation safely");
     }
 
     // North America v0.3.0 (CTR-P-AREE) buildIndex = 1 verification:
