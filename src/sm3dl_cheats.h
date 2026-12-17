@@ -508,7 +508,8 @@ class Sm3dlCheats {
         // Sync vtable hooks for custom reserve items, persistent HUD sync, timer hiding, and always-visible coins.
         SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
 
-        if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U && !mTimerRestorePending) {
+        if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U &&
+            !mTimerRestorePending && !mSeenInCourse && !HasActiveGameplayHooks()) {
             return;
         }
 
@@ -565,7 +566,8 @@ class Sm3dlCheats {
             mTimerHiddenActive = false;
             mTimerRestorePending = false;
             const bool hadLatch =
-                (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive || HasInFlightPropeller());
+                (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive ||
+                 HasInFlightPropeller() || mStats.PropellerEquipHookPatched);
             mLatchedCustomReserveItem = 0U;
             mStageItemStock = 0U;
             mStageSuperStarReady = false;

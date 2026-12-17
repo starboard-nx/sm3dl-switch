@@ -14,10 +14,10 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, widescreen, single-screen HUD, built-in 2D UI upscaling, optional FXAA |
-| **Controls & Audio** | Joy-Con and Pro Controller, HD Rumble, right-stick camera zoom and tilt, six-axis gyro, separate Master, Music, and SFX volume sliders |
-| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, Cheats (built-in toggles, custom reserve items including Super Star and Propeller Box), Mii selection, and System settings |
-| **HD Textures & Cheats** | Drop [Azahar](https://github.com/azahar-emu/azahar)/Citra HD packs into `textures/` (toggle live in Settings) and 3DS Gateway/Action Replay `.txt` files into `cheats/` (`<TitleID>.txt` or `cheats.txt`) |
+| **Display** | 1080p60 docked, 720p60 handheld, widescreen, 3D World-style HUD, 2D UI upscaling, optional FXAA |
+| **Controls & Audio** | Joy-Con and Pro Controller, HD Rumble, right-stick camera, gyro, volume sliders |
+| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, Cheats, Mii, and System settings |
+| **Mods & Cheats** | [Azahar](https://github.com/azahar-emu/azahar)/Citra HD texture packs in `textures/` and 3DS `.txt` cheats in `cheats/` |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -59,8 +59,8 @@ sdmc:/
         ├── version.txt
         ├── boot-status.txt
         ├── config/
-        ├── cheats/          (optional: Gateway/Action Replay .txt files)
-        ├── textures/        (optional: HD texture packs)
+        ├── cheats/
+        ├── textures/
         ├── game/
         │   ├── code.bin
         │   ├── exheader.bin

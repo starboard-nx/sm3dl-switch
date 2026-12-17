@@ -892,6 +892,25 @@ int main() {
         provider.Update(mem);
         Require(sim.Mem.GetU32(0x003CCB1CU) == 0x001BE04CU && !provider.ShouldUpdate(),
                 "timer movement hook must disarm and return idle once visibility is restored");
+
+        // Regression: enabling Reserve Propeller Box, turning Reserve item off
+        // mid-course, and then exiting the course (inCourse 1 -> 0) must still run stage
+        // cleanup so BlockPropeller/ItemStockLayout vtables are restored and Update() goes idle.
+        const auto& b0 = Sm3dlCheats::kKnownBuilds[0];
+        sim.Mem.PutS32(sim.SceneState + 0x20U, 1);
+        provider.OnSettingChanged("cheat_reserve_item", 7); // Propeller Box
+        provider.Update(mem);
+        Require(sim.Mem.GetU32(b0.ItemStockLayoutMovementSlot) == Sm3dlCheats::kItemStockMovementPrePc,
+                "Propeller Box in course must arm ItemStockLayout movement hook");
+        provider.OnSettingChanged("cheat_reserve_item", 0);
+        provider.Update(mem); // Still inCourse == 1 (Reserve latch stays active until course exit)
+        sim.Mem.PutS32(sim.SceneState + 0x20U, 0);
+        provider.Update(mem); // inCourse 1 -> 0 cleanup
+        Require(sim.Mem.GetU32(b0.ItemStockLayoutMovementSlot) == b0.LayoutActorMovementPc &&
+                sim.Mem.GetU32(b0.BlockPropellerAttackSensorSlot) == b0.BlockPropellerAttackSensorPc &&
+                sim.Mem.GetU32(b0.KinokoAppearFromStockSlot) == b0.KinokoAppearFromStockPc &&
+                !provider.ShouldUpdate(),
+                "exiting course after disabling Reserve item must unpatch vtables and return idle");
     }
 
     // North America v0.3.0 (CTR-P-AREE) buildIndex = 1 verification:
