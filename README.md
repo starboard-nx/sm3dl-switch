@@ -57,7 +57,10 @@ sdmc:/
         ├── sm3dl.nro
         ├── resources.o2r
         ├── version.txt
+        ├── boot-status.txt
         ├── config/
+        ├── cheats/          (optional: Gateway/Action Replay .txt files)
+        ├── textures/        (optional: HD texture packs)
         ├── game/
         │   ├── code.bin
         │   ├── exheader.bin

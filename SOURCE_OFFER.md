@@ -7,6 +7,7 @@ and its two submodules, at the commits this repository pins:
 | --- | --- |
 | `sm3dl.nro` (the Switch program; no game code) | this repository and [`deps/starboard-ctr`](https://github.com/starboard-nx/starboard-ctr) |
 | `sm3dl-switch-setup` | [`deps/starboard-recomp`](https://github.com/starboard-nx/starboard-recomp), with `kit/starboard-game.json` |
+| `starboard-shader-pack` (host shader precompiler bundled in setup archives) | [`deps/starboard-ctr`](https://github.com/starboard-nx/starboard-ctr) (`tools/starboard-shader-pack`) |
 | `sm3dl_title_aot.so` (the title plugin) | built on the player's computer from the player's own copy of the game |
 
 All three repositories are licensed GPL-3.0-or-later (full text in
@@ -20,7 +21,7 @@ repositories covers that part, and it stays on the player's computer and SD card
 Each release names the commit it was built from (in its release notes and
 `sm3dl-switch-release.json`) and embeds the release version (shown in the
 Homebrew Menu and in the in-game settings menu). The release workflow
-(`kit/release-workflow.yml`) sets SOURCE_DATE_EPOCH to the commit's time, so
+(`.github/workflows/release.yml`) sets SOURCE_DATE_EPOCH to the commit's time, so
 building that commit again with the same kit image gives a byte-identical `sm3dl.nro`. Anyone who distributes a
 program built from this source must offer its corresponding source as section 6
 of the GPL requires.

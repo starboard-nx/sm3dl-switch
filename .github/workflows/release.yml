@@ -60,6 +60,15 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Run SM3DL cheats unit tests
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
+            -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
+            -I src \
+            tests/sm3dl_cheats_tests.cpp \
+            -o "$RUNNER_TEMP/sm3dl_cheats_tests"
+          "$RUNNER_TEMP/sm3dl_cheats_tests"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
         with:
@@ -637,7 +646,12 @@ jobs:
           write_prerelease_notes() {
             local out="$1"
             {
-              printf '%s\n\n' "Opt-in test pre-release (**v${APP_VERSION}**, commit \`${GITHUB_SHA:0:12}\`)."
+              printf '%s\n' "> [!WARNING]"
+              if [ "$NRO_ONLY" = "true" ]; then
+                printf '%s\n\n' "> **Test build for the in-game updater only** (commit \`${GITHUB_SHA:0:12}\`). Most users should download the [latest stable release](${REPO_URL}/releases/latest) instead."
+              else
+                printf '%s\n\n' "> **Test build** (commit \`${GITHUB_SHA:0:12}\`). Most users should download the [latest stable release](${REPO_URL}/releases/latest) instead."
+              fi
               if [ -n "$RELEASE_NOTES" ]; then
                 printf '%s\n\n' "$RELEASE_NOTES"
               fi
@@ -652,6 +666,14 @@ jobs:
           }
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             if [ "$IS_PRERELEASE" = "true" ]; then
+              # Refuse to force-move a stable release tag if someone passes prerelease=true by mistake.
+              case "$RELEASE_TAG" in
+                prerelease|*-rc*|*-pre*|*-alpha*|*-beta*|*-test*) ;;
+                *)
+                  echo "::error::Refusing to force-push stable tag '$RELEASE_TAG' as a pre-release." >&2
+                  exit 1
+                  ;;
+              esac
               # Move the rolling pre-release tag to the tested commit before replacing assets.
               git push --force origin "$GITHUB_SHA:refs/tags/$RELEASE_TAG"
               gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
@@ -660,7 +682,7 @@ jobs:
               gh release edit "$RELEASE_TAG" \
                 --prerelease \
                 --draft="$IS_DRAFT" \
-                --title "sm3dl-switch Pre-release (${APP_VERSION})" \
+                --title "v${APP_VERSION} (Test Build)" \
                 --notes-file "$NOTES_FILE"
               rm -f "$NOTES_FILE"
             else
@@ -676,7 +698,7 @@ jobs:
             fi
             NOTES_FILE="$(mktemp)"
             if [ "$IS_PRERELEASE" = "true" ]; then
-              TITLE="sm3dl-switch Pre-release (${APP_VERSION})"
+              TITLE="v${APP_VERSION} (Test Build)"
               write_prerelease_notes "$NOTES_FILE"
             else
               TITLE="sm3dl-switch ${RELEASE_TAG}"
