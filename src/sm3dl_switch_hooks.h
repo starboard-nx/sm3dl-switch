@@ -14,142 +14,141 @@ namespace Sm3dlSwitch {
 // Region-independent 64-bit DSP waveform fingerprints mapped to Switch LRA
 // HD Rumble presets. Sorted strictly ascending by WaveformHash for O(log N)
 // binary lookup with zero audio-thread overhead.
-inline constexpr std::array<StarboardCtr::DspHapticRule, 135> kSm3dlDspHaptics{{
-    {0x0397ee678512f203ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.84F,  80U}, // SeOjWarpCubeGoOutEnd
-    {0x08df6b80c8830c5bULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.82F,  65U}, // SeOjTrampleSwitchOff / PatanBoardStarterOn / WarpDoorOpen
-    {0x08f56fa977169806ULL, StarboardCtr::HdRumblePreset::GoalFanfare , 1.00F, 180U}, // SeSyGoalPoleFlagChangeBig (top of flagpole)
+inline constexpr std::array<StarboardCtr::DspHapticRule, 134> kSm3dlDspHaptics{{
+    {0x0397ee678512f203ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.56F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjWarpCubeGoOutEnd
+    {0x08df6b80c8830c5bULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.52F,  75U}, // SeOjTrampleSwitchOff / PatanBoardStarterOn / WarpDoorOpen
+    {0x08f56fa977169806ULL, StarboardCtr::HdRumblePreset::GoalFanfare , 0.88F, 180U}, // SeSyGoalPoleFlagChangeBig (top of flagpole)
     {0x0aeaad23e2830b7cULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtMetalHeavy (suppressor)
-    {0x0b47ab070f921785ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 1.00F,  90U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmLandHipDrop / LandHeavy / LauncherHitWall / SwimHipDrop
-    {0x139d15998837ce79ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.95F, 150U}, // SeSyPowerUpInRoom
-    {0x181805265d568623ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.84F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandS / Soil / Lawn / InWater
-    {0x191e74f48a8a865cULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.82F,  65U}, // SeSyCoinBoxPopCoin / EquipItem / TimerClockGet / PresentBoxOpen
-    {0x1ad27be2b9fd2fa4ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.58F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpTurnAdd / JumpTurnAdd2 (side somersault)
-    {0x1b7b0ab07158ea14ULL, StarboardCtr::HdRumblePreset::WallClink   , 0.82F,  65U}, // SeOjPatanPanelOpen
-    {0x1c488b5b18747cb0ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.90F,  70U}, // SeEmKuriboTailBigTailBlowDown
-    {0x1cedd20a3e8160beULL, StarboardCtr::HdRumblePreset::LightTap    , 0.80F,  60U}, // SePmFireBound
-    {0x1d30609055037224ULL, StarboardCtr::HdRumblePreset::CoinSparkle , 0.90F,  45U}, // SeSyRedCoin / RedCoinStarterComplete
-    {0x1dc45c22b5ae0b48ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.95F,  85U}, // SeBmBunbunStomped / BmPunpunPressDown / EmTogeMetboAttack
-    {0x223985305a44bcd5ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.84F,  65U}, // SePmBoomerangHit / Catch / SeOjBlockNoteBoundBig
-    {0x277b214986914647ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.56F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmRollingJumpLong2 / Long3 / LongMini
-    {0x2782a128b87408b5ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.86F,  65U}, // SeEmSamboBodyBlow / HeadBlow
-    {0x2caa205350a7f090ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [3]
-    {0x2f88f67668d4a40eULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.98F, 160U}, // SeSy1Up / GetCollectCoinEmpty
-    {0x2fb0954effd6f7aaULL, StarboardCtr::HdRumblePreset::LightTap    , 0.80F,  65U}, // SePmFireVanish / FireBound / FireBallBreak
-    {0x326d8a56f71f2404ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.48F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtSnow
-    {0x329b7f1730f5317cULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.95F,  90U}, // SeBvBunbunDiePressDown0
-    {0x332e5afa5369cba3ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.95F,  70U}, // SS_OJ_S_BLOCK_BREAK / BlockBreakWater / KabeheiBreak
-    {0x3407534d88817712ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.58F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJump3rdAdd (triple jump)
-    {0x34dc5c98f6365395ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.86F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmStompedS / StompedS2 / BunbunStomped / PunpunPressDown
-    {0x34fac77b28269449ULL, StarboardCtr::HdRumblePreset::DamageHit   , 1.00F, 160U}, // SePmDieOverAtDamageFire / DieOverAtPoison
-    {0x37858f9a798930afULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.85F,  65U}, // SeEmPukupukuSwimTrample
-    {0x38344a6c9533c3b9ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.92F, 150U}, // SeSyPowerUp (layer 2)
-    {0x38b63f2989f6a775ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.98F, 100U}, // SeBvBunbunDiePressDown2
-    {0x3ce9e156c508d582ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.78F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtSand / Beach
+    {0x0b47ab070f921785ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.86F,  90U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmLandHipDrop / LandHeavy / LauncherHitWall / SwimHipDrop
+    {0x139d15998837ce79ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.80F, 150U}, // SeSyPowerUpInRoom
+    {0x181805265d568623ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.54F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandS / Soil / Lawn / InWater
+    {0x191e74f48a8a865cULL, StarboardCtr::HdRumblePreset::LightTap    , 0.48F,  75U}, // SeSyCoinBoxPopCoin / EquipItem / TimerClockGet / PresentBoxOpen
+    {0x1ad27be2b9fd2fa4ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.44F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpTurnAdd / JumpTurnAdd2 (side somersault)
+    {0x1b7b0ab07158ea14ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.42F,  35U}, // SeOjPatanPanelOpen
+    {0x1c488b5b18747cb0ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.72F,  75U}, // SeEmKuriboTailBigTailBlowDown
+    {0x1d30609055037224ULL, StarboardCtr::HdRumblePreset::CoinSparkle , 0.62F,  55U}, // SeSyRedCoin / RedCoinStarterComplete
+    {0x1dc45c22b5ae0b48ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.82F,  85U}, // SeBmBunbunStomped / BmPunpunPressDown / EmTogeMetboAttack
+    {0x223985305a44bcd5ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.62F,  70U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmBoomerangHit / Catch / SeOjBlockNoteBoundBig
+    {0x277b214986914647ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.42F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmRollingJumpLong2 / Long3 / LongMini
+    {0x2782a128b87408b5ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.68F,  70U}, // SeEmSamboBodyBlow / HeadBlow
+    {0x2caa205350a7f090ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [3]
+    {0x2f88f67668d4a40eULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.84F, 160U}, // SeSy1Up / GetCollectCoinEmpty
+    {0x326d8a56f71f2404ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.30F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtSnow
+    {0x329b7f1730f5317cULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.84F,  90U}, // SeBvBunbunDiePressDown0
+    {0x332e5afa5369cba3ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.78F,  70U}, // SS_OJ_S_BLOCK_BREAK / BlockBreakWater / KabeheiBreak
+    {0x3407534d88817712ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.46F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJump3rdAdd (triple jump)
+    {0x34dc5c98f6365395ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.68F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmStompedS / StompedS2 / BunbunStomped / PunpunPressDown
+    {0x34fac77b28269449ULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.90F, 160U}, // SePmDieOverAtDamageFire / DieOverAtPoison
+    {0x37858f9a798930afULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.64F,  70U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmPukupukuSwimTrample
+    {0x38344a6c9533c3b9ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.78F, 150U}, // SeSyPowerUp (layer 2)
+    {0x38b63f2989f6a775ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.88F, 100U}, // SeBvBunbunDiePressDown2
+    {0x3ce9e156c508d582ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.50F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtSand / Beach
     {0x3e16d8ecc48dbaeaULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtWoodThick (suppressor)
-    {0x3e30c2eb81cfd1d0ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.90F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMetal
-    {0x419fa8b0d93c1ed9ULL, StarboardCtr::HdRumblePreset::Explosion   , 1.02F, 100U}, // SeEmBombHeiExplode / KillerMagnumExplode / MagnumFire
-    {0x438469ab5b8ba449ULL, StarboardCtr::HdRumblePreset::Explosion   , 1.02F, 110U}, // SeBmKoopaLastRumble / FloorBroken / FallAttack
-    {0x43efd8623b5fd9c3ULL, StarboardCtr::HdRumblePreset::GoalFanfare , 0.98F, 180U}, // SePmGrabPole / GrabPoleTop / GrabPoleRotate
-    {0x462d955dcf49a81aULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.95F,  70U}, // SeOjWoodBoxBreak / BoardBreak / PukupukuBreakBridgeBreak
-    {0x46533803934cba89ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.86F,  65U}, // SeOjTrampleSwitchOn
-    {0x469ad3cbd6538077ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.80F,  65U}, // SeEmCommonDie / CommonDieL / CommonDieWater
-    {0x4713dc7e233e4a1aULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.85F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjBlockNoteBound / BoundBig / TrampolineBound
+    {0x3e30c2eb81cfd1d0ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.62F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMetal
+    {0x419fa8b0d93c1ed9ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.90F, 100U}, // SeEmBombHeiExplode / KillerMagnumExplode / MagnumFire
+    {0x438469ab5b8ba449ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.92F, 110U}, // SeBmKoopaLastRumble / FloorBroken / FallAttack
+    {0x43efd8623b5fd9c3ULL, StarboardCtr::HdRumblePreset::GoalFanfare , 0.86F, 180U}, // SePmGrabPole / GrabPoleTop / GrabPoleRotate
+    {0x462d955dcf49a81aULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.78F,  70U}, // SeOjWoodBoxBreak / BoardBreak / PukupukuBreakBridgeBreak
+    {0x46533803934cba89ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.58F,  70U}, // SeOjTrampleSwitchOn
+    {0x469ad3cbd6538077ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.58F,  70U}, // SeEmCommonDie / CommonDieL / CommonDieWater
+    {0x4713dc7e233e4a1aULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.60F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjBlockNoteBound / BoundBig / TrampolineBound
     {0x476985ce90e66e2cULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtWoodThin (suppressor)
-    {0x4825dab3a6486477ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.86F, 200U}, // SePmLvSlidePole (flagpole slide)
+    {0x4825dab3a6486477ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.58F, 200U}, // SePmLvSlidePole (flagpole slide)
     {0x4828bd04543f6881ULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteR (Soil/Lawn/InWater suppressor)
-    {0x48b8c58f26ef91fdULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.88F,  70U}, // SeOjKickStoneBreak / KickStoneBound
-    {0x48cf418ee62ce607ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.84F,  65U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmPooStomped / JumpFlipBoardFlipEd
-    {0x49e6468b8100d366ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.98F, 100U}, // SeBvPunpunDiePressDown2
+    {0x48b8c58f26ef91fdULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.70F,  75U}, // SeOjKickStoneBreak / KickStoneBound
+    {0x48cf418ee62ce607ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.62F,  70U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmPooStomped / JumpFlipBoardFlipEd
+    {0x49e6468b8100d366ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.88F, 100U}, // SeBvPunpunDiePressDown2
     {0x4cef2a91fe598974ULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtShallow / InWater (suppressor)
-    {0x4d8f352d9c61d3d1ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [0]
-    {0x5211288b4724a751ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [1]
-    {0x553b967f89f2bdc9ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.98F,  90U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmLandHipDrop / SwimHipDrop (layer 2)
-    {0x55b280779d6ad990ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.98F,  95U}, // SeOjKoopaSwitchPressed / Heavy Metal Lift Stop
-    {0x598dce29daf2d608ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.80F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtShallow / InWater
+    {0x4d8f352d9c61d3d1ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [0]
+    {0x5211288b4724a751ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [1]
+    {0x553b967f89f2bdc9ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.82F,  90U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmLandHipDrop / SwimHipDrop (layer 2)
+    {0x55b280779d6ad990ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.60F, 120U}, // SeOjKoopaSwitchPressed / Heavy Metal Lift Stop
+    {0x598dce29daf2d608ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.52F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtShallow / InWater
     {0x59a05f1435bddf14ULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtSand / Beach (suppressor)
-    {0x59b668f5c7f179deULL, StarboardCtr::HdRumblePreset::LightTap    , 0.82F,  80U}, // SeOjWarpDoorKinopioOpen
-    {0x5c38c28fbf397b81ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.86F,  80U}, // SeSyGoalPoleFlagChange / SeOjItemLand
-    {0x5cb6e55ba8070e53ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 1.00F, 160U}, // SeSySuperStarGet
-    {0x5d74eb67e533eef4ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.88F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpHigh / NoteBlockJumpHighNote
-    {0x5e1eb638e4983446ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.92F, 220U}, // SeSyDokanIn / DokanOut / DokanOrg (warp pipes)
-    {0x5eaa5519826a214cULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [9]
-    {0x673e953d98843eb4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.54F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtStone
-    {0x6afa09a1792dd4edULL, StarboardCtr::HdRumblePreset::LightTap    , 0.52F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJump2ndAdd (double jump)
-    {0x6afccaec82273f3fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [4]
-    {0x70512ba72bdcdffcULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.48F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtShallow / InWater
-    {0x70ca7957354f8e88ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.92F,  95U}, // SeOjCourseClearCracker / CrackerLast
+    {0x59b668f5c7f179deULL, StarboardCtr::HdRumblePreset::LightTap    , 0.46F,  85U}, // SeOjWarpDoorKinopioOpen
+    {0x5c38c28fbf397b81ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.50F,  90U}, // SeSyGoalPoleFlagChange / SeOjItemLand
+    {0x5cb6e55ba8070e53ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.88F, 160U}, // SeSySuperStarGet
+    {0x5d74eb67e533eef4ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.62F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpHigh / NoteBlockJumpHighNote
+    {0x5e1eb638e4983446ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.66F, 220U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyDokanIn / DokanOut / DokanOrg (warp pipes)
+    {0x5eaa5519826a214cULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [9]
+    {0x673e953d98843eb4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.34F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtStone
+    {0x6afa09a1792dd4edULL, StarboardCtr::HdRumblePreset::LightTap    , 0.40F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJump2ndAdd (double jump)
+    {0x6afccaec82273f3fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [4]
+    {0x70512ba72bdcdffcULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.30F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtShallow / InWater
+    {0x70ca7957354f8e88ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.68F,  95U}, // SeOjCourseClearCracker / CrackerLast
     {0x712434ae4d67cb0aULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtCarpet (suppressor)
-    {0x73810665376a9924ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.98F, 160U}, // SeSy1000Up / KinoGiftBoxOpenGold
-    {0x738c446326b61953ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.82F,  80U}, // SeOjWarpDoorOpen
-    {0x75085a79704d7830ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.88F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtStone
+    {0x73810665376a9924ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.84F, 160U}, // SeSy1000Up / KinoGiftBoxOpenGold
+    {0x738c446326b61953ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.46F,  85U}, // SeOjWarpDoorOpen
+    {0x75085a79704d7830ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.58F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtStone
+    {0x7966a9d989024a40ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.48F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtCarpet (shares wave with FootNoteL/JumpS)
     {0x7ab346df431f45aaULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtSnow (suppressor)
-    {0x7c7675658ef66924ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.82F,  65U}, // SePmShootFire / ThrowBoomerang / FireVanish
-    {0x7de09beffa4ccd78ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.85F,  60U}, // SePmTailAttack / TailAttackSquat
-    {0x7f0aed2cce17d820ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.92F,  85U}, // SeBmBunbunChangeShellLand / EmIndyHitDamage / LiftMoveEnd
-    {0x8144f819507c7432ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.95F, 100U}, // SeOjGyroLauncherFire / SeEmKillerFire / KillerMagnumFire
-    {0x85fac00d51d41264ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.60F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmTwistStartGroundJump
-    {0x8663026e18901c43ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [2]
-    {0x86e910e0235d0393ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [7]
-    {0x87dfe5763d92f7d4ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.90F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockSuperJumpNormal / High
+    {0x7c7675658ef66924ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.44F,  85U}, // SePmShootFire / ThrowBoomerang
+    {0x7de09beffa4ccd78ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.46F,  85U}, // SePmTailAttack / TailAttackSquat
+    {0x7f0aed2cce17d820ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.56F, 110U}, // SeBmBunbunChangeShellLand / EmIndyHitDamage / LiftMoveEnd
+    {0x8144f819507c7432ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.62F, 120U}, // SeOjGyroLauncherFire / SeEmKillerFire / KillerMagnumFire
+    {0x85fac00d51d41264ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.46F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmTwistStartGroundJump
+    {0x8663026e18901c43ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [2]
+    {0x86e910e0235d0393ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [7]
+    {0x87dfe5763d92f7d4ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.68F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockSuperJumpNormal / High
     {0x88826474d71df0ccULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtCloud (suppressor)
-    {0x8af7e562bb077f19ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.88F,  70U}, // SeOjBalanceTruckBreak / NeedleBlockBreak / JumpFlipBoardFlipSt
-    {0x8e428d7ea0ec61d0ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [8]
-    {0x916ca476f2080eddULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjTrampolineBoundHigh / WarpCubeEnterEnd / WarpPorterBoxInEnd
-    {0x95e05166931b0d93ULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.98F, 120U}, // SePmDamageS / DamageSWater / WallHit / RemovedItem
-    {0x9c71c13772735d8fULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.56F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtMetal
-    {0x9db8e9fa1cace952ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.92F,  95U}, // SeOjCourseClearFirework / FireworksBreak
-    {0x9dea47d96d0dace5ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.88F, 140U}, // SeSyPropellerBlockAppear
-    {0xa1c84c423563431bULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.80F,  70U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmRopeLand (tightrope landing)
-    {0xa3b55494e404f0faULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.88F,  70U}, // SeOjGeneratorEnemyBroken / NoteObjComplete / RedCoinStarterComplete
-    {0xa96e2ca179e94c17ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.52F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpS / Soil / Lawn / InWater / SePmWallJump
-    {0xadb6aba93451828fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [6]
-    {0xadcd9ababc88615bULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.78F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtSnow
-    {0xae1b209ac8ef18a2ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.52F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtWoodThin
-    {0xae7e03320befab17ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.98F,  95U}, // SeDmKoopaDownRockHit / KoopaLastGateBlockMove
-    {0xb1b1b1a488d91792ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.80F,  65U}, // SePmBoomerangSwing1 / Swing2
-    {0xb21021481ee55153ULL, StarboardCtr::HdRumblePreset::CoinSparkle , 0.85F,  42U}, // SeSyCoin / CoinThree / CoinFive / CoinMany / CoinSequential
-    {0xb2f3b7fa65f5767eULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.92F, 150U}, // SeSyWarpPorterStart / WarpPorterEnd
-    {0xb3c355776a580046ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.95F, 150U}, // SeSyPowerUp (layer 1)
-    {0xb5060cd4a4e8ea75ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.84F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtWoodThin
-    {0xb61a5b92a63de095ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.88F,  65U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjTrampolineBound / EmIndyBlowHit / BmBunbunBlowDamage / PunpunTailDown
+    {0x8af7e562bb077f19ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.62F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjBalanceTruckBreak / NeedleBlockBreak / JumpFlipBoardFlipSt
+    {0x8e428d7ea0ec61d0ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [8]
+    {0x916ca476f2080eddULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.62F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjTrampolineBoundHigh / WarpCubeEnterEnd / WarpPorterBoxInEnd
+    {0x95e05166931b0d93ULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.82F, 120U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmDamageS / DamageSWater / WallHit / RemovedItem
+    {0x9c71c13772735d8fULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.36F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtMetal
+    {0x9db8e9fa1cace952ULL, StarboardCtr::HdRumblePreset::Explosion   , 0.68F,  95U}, // SeOjCourseClearFirework / FireworksBreak
+    {0x9dea47d96d0dace5ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.74F, 140U}, // SeSyPropellerBlockAppear
+    {0xa1c84c423563431bULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.52F,  70U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmRopeLand (tightrope landing)
+    {0xa3b55494e404f0faULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.68F,  75U}, // SeOjGeneratorEnemyBroken / NoteObjComplete / RedCoinStarterComplete
+    {0xa96e2ca179e94c17ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.32F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpS / Soil / Lawn / InWater / SePmWallJump
+    {0xadb6aba93451828fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [6]
+    {0xadcd9ababc88615bULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.50F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtSnow
+    {0xae1b209ac8ef18a2ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.32F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtWoodThin
+    {0xae7e03320befab17ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.80F, 105U}, // SeDmKoopaDownRockHit / KoopaLastGateBlockMove
+    {0xb21021481ee55153ULL, StarboardCtr::HdRumblePreset::CoinSparkle , 0.46F,  60U}, // SeSyCoin / CoinThree / CoinFive / CoinMany / CoinSequential
+    {0xb2f3b7fa65f5767eULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.64F, 150U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyWarpPorterStart / WarpPorterEnd
+    {0xb3c355776a580046ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.80F, 150U}, // SeSyPowerUp (layer 1)
+    {0xb5060cd4a4e8ea75ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.54F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtWoodThin
+    {0xb61a5b92a63de095ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.66F,  70U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjTrampolineBound / EmIndyBlowHit / BmBunbunBlowDamage / PunpunTailDown
     {0xb79e05885c02ebfaULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtMarble / Glass (suppressor)
-    {0xb834cf362012edceULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [10]
-    {0xb9d6a72465f33e20ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.98F,  95U}, // SeBmBunbunLastDamage / PunpunLastDamage / BossBlowDamage
-    {0xbabb8c988927196bULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.96F, 140U}, // SePmDamageFallDown (pit fall)
-    {0xbd88fc3a6330c3caULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.88F,  65U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmKuriboTailBigTailStomped / PukupukuSwimTrample / DossunTailTrample
-    {0xbdf521a58c5d6a2dULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.85F,  80U}, // SeOjWarpPorterBoxOutEnd / PlayerStageIn
-    {0xbf8508d60469f18bULL, StarboardCtr::HdRumblePreset::LightTap    , 0.82F,  80U}, // SeOjWarpDoorKinopioClose
-    {0xc2548720ebe3d00fULL, StarboardCtr::HdRumblePreset::Explosion   , 0.92F,  95U}, // SeOjCourseClearFirework / FireworksBreak (layer 2)
-    {0xc2c10cd4c92376a8ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.92F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMetalHeavy
-    {0xc2d016175fc5b838ULL, StarboardCtr::HdRumblePreset::DamageHit   , 1.02F, 180U}, // SeSyPlayerDec (lose a life)
-    {0xc39e277ec068a72eULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.90F,  70U}, // SeOjNeedlePlantBreak / BurnBreak
-    {0xc7083b04661f784eULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.86F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtWoodThick
+    {0xb834cf362012edceULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [10]
+    {0xb9d6a72465f33e20ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.88F,  95U}, // SeBmBunbunLastDamage / PunpunLastDamage / BossBlowDamage
+    {0xbabb8c988927196bULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.86F, 140U}, // SePmDamageFallDown (pit fall)
+    {0xbd88fc3a6330c3caULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.66F,  70U, StarboardCtr::kDspHapticFlagArmLanding}, // SeEmKuriboTailBigTailStomped / PukupukuSwimTrample / DossunTailTrample
+    {0xbdf521a58c5d6a2dULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.56F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjWarpPorterBoxOutEnd / PlayerStageIn
+    {0xbf8508d60469f18bULL, StarboardCtr::HdRumblePreset::LightTap    , 0.44F,  85U}, // SeOjWarpDoorKinopioClose
+    {0xc2548720ebe3d00fULL, StarboardCtr::HdRumblePreset::Explosion   , 0.68F,  95U}, // SeOjCourseClearFirework / FireworksBreak (layer 2)
+    {0xc2c10cd4c92376a8ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.64F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMetalHeavy
+    {0xc2d016175fc5b838ULL, StarboardCtr::HdRumblePreset::DamageHit   , 0.92F, 180U}, // SeSyPlayerDec (lose a life)
+    {0xc39e277ec068a72eULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.72F,  75U}, // SeOjNeedlePlantBreak / BurnBreak
+    {0xc7083b04661f784eULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.56F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtWoodThick
     {0xc7b0c85284828201ULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtStone (suppressor)
-    {0xc8a0d528c8cdea07ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.92F,  70U}, // SeOjKickKouraBreak
-    {0xcca3883cd3956e92ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.84F,  75U}, // SeOjBlockHittedHead / Solid / UpperPunched / SeEmBlowHitCommon / KickKouraKicked
-    {0xcf45abd503628ffdULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.88F,  65U}, // SeEmUtsuboDead / Attack
-    {0xd00d313e1b0590e6ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.58F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtMetalHeavy
-    {0xd08905ea30fbc56aULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [5]
-    {0xd1773a592325a620ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.60F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSquatHigh / RollingJumpLong / RollingJumpShort
-    {0xd25934fec25f8445ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [11]
-    {0xd31881d179196eceULL, StarboardCtr::HdRumblePreset::Explosion   , 1.00F, 100U}, // SeEmKillerExplode / KillerMagnumExplode
-    {0xd3c09061c184e1aeULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.90F, 150U}, // SeOjWarpCubeEnter / WarpPorterEnter / SeSyItemGet
+    {0xc8a0d528c8cdea07ULL, StarboardCtr::HdRumblePreset::BreakShatter, 0.74F,  75U}, // SeOjKickKouraBreak
+    {0xcca3883cd3956e92ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.62F,  75U}, // SeOjBlockHittedHead / Solid / UpperPunched / SeEmBlowHitCommon / KickKouraKicked
+    {0xcf45abd503628ffdULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.70F,  75U}, // SeEmUtsuboDead / Attack
+    {0xd00d313e1b0590e6ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.38F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtMetalHeavy
+    {0xd08905ea30fbc56aULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [5]
+    {0xd1773a592325a620ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.46F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSquatHigh / RollingJumpLong / RollingJumpShort
+    {0xd25934fec25f8445ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [11]
+    {0xd31881d179196eceULL, StarboardCtr::HdRumblePreset::Explosion   , 0.86F, 100U}, // SeEmKillerExplode / KillerMagnumExplode
+    {0xd3c09061c184e1aeULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.60F, 150U}, // SeOjWarpCubeEnter / WarpPorterEnter / SeSyItemGet
     {0xd64de93ad5a44994ULL, StarboardCtr::HdRumblePreset::None        , 0.00F,   0U, StarboardCtr::kDspHapticFlagDisarmLanding}, // SePmFootNoteRAtMetal (suppressor)
-    {0xd9335e19b8708db8ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.80F,  80U}, // SeOjWarpDoorClose / DoorOpenClose
-    {0xdc4b28a6eacd4196ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.88F, 140U}, // SeSyEquipItem / EquipCoinBox / PatapataWingWarp
-    {0xdfc96e24e775bab4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.48F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtSand / Beach
-    {0xe17e6ba8633b53a4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.52F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtWoodThick
-    {0xe1dd9bedcacaf140ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.58F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpBackAdd / JumpTurnAdd3 (backflip)
-    {0xeaa711a2d7fa0f16ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.92F, 150U}, // SeSyGetCollectCoin / CollectCoinComplete / RestartFlagGet
-    {0xead244c1793b020aULL, StarboardCtr::HdRumblePreset::WallClink   , 0.85F,  65U}, // SePmBoomerangHitInvalid / WoodFallBoardHitWall
-    {0xec594efc8534a854ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.95F,  90U}, // SeBvBunbunDiePressDown1
-    {0xf055ec30897a0d57ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.88F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [12]
-    {0xf39e69373cf3bb33ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.88F, 160U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmPropellerFlyStart
-    {0xf4093a415597044fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.85F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjRopeJump / RestartFlagShake
-    {0xf74452dd6ed3faa0ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.88F,  65U}, // SeEmReactionFire / BmBunbunFireDamage / BmPunpunFireDamage
-    {0xf87e50c85541c112ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.54F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtGlass / Marble
-    {0xfe4a913597b72aa3ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.88F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMarble / Glass
-    {0xfe55111a5517224bULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.82F,  65U}, // SePmRollingLong / RollingShort
+    {0xd72de40eb098b06fULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.46F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtCloud (shares wave with FootNoteL/JumpS)
+    {0xd9335e19b8708db8ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.48F,  85U}, // SeOjWarpDoorClose / DoorOpenClose
+    {0xdc4b28a6eacd4196ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.74F, 140U}, // SeSyEquipItem / EquipCoinBox / PatapataWingWarp
+    {0xdfc96e24e775bab4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.30F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtSand / Beach
+    {0xe17e6ba8633b53a4ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.32F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtWoodThick
+    {0xe1dd9bedcacaf140ULL, StarboardCtr::HdRumblePreset::CrispSnap   , 0.46F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpBackAdd / JumpTurnAdd3 (backflip)
+    {0xeaa711a2d7fa0f16ULL, StarboardCtr::HdRumblePreset::PowerUpSweep, 0.78F, 150U}, // SeSyGetCollectCoin / CollectCoinComplete / RestartFlagGet
+    {0xead244c1793b020aULL, StarboardCtr::HdRumblePreset::WallClink   , 0.48F,  80U}, // SePmBoomerangHitInvalid / WoodFallBoardHitWall
+    {0xec594efc8534a854ULL, StarboardCtr::HdRumblePreset::HeavyThud   , 0.84F,  90U}, // SeBvBunbunDiePressDown1
+    {0xf055ec30897a0d57ULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  75U, StarboardCtr::kDspHapticFlagArmLanding}, // SeSyNoteBlockJumpNormal [12]
+    {0xf39e69373cf3bb33ULL, StarboardCtr::HdRumblePreset::WarpShimmer , 0.62F, 160U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmPropellerFlyStart
+    {0xf4093a415597044fULL, StarboardCtr::HdRumblePreset::LightTap    , 0.54F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SeOjRopeJump / RestartFlagShake
+    {0xf74452dd6ed3faa0ULL, StarboardCtr::HdRumblePreset::MediumImpact, 0.68F,  75U}, // SeEmReactionFire / BmBunbunFireDamage / BmPunpunFireDamage
+    {0xf87e50c85541c112ULL, StarboardCtr::HdRumblePreset::MicroTick   , 0.34F,  80U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmJumpSAtGlass / Marble
+    {0xfe4a913597b72aa3ULL, StarboardCtr::HdRumblePreset::SoftLand    , 0.58F,  70U, StarboardCtr::kDspHapticFlagConsumeLanding}, // SePmLandSAtMarble / Glass
+    {0xfe55111a5517224bULL, StarboardCtr::HdRumblePreset::LightTap    , 0.46F,  85U, StarboardCtr::kDspHapticFlagArmLanding}, // SePmRollingLong / RollingShort
 }};
 
 static_assert([]() constexpr {
@@ -189,6 +188,10 @@ static_assert([]() constexpr {
     }
     return true;
 }(), "kSm3dlDspMusicWaveHashes must be strictly sorted ascending");
+
+[[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
+    return IsSm3dlGameplayHapticsSuppressed();
+}
 
 [[nodiscard]] inline StarboardCtr::TitleHooks MakeSm3dlTitleHooks() noexcept {
     StarboardCtr::TitleHooks hooks{};
@@ -255,6 +258,7 @@ static_assert([]() constexpr {
     hooks.UseNw4cViewMatrixUniforms = true;
     hooks.Cheats = MakeSm3dlCheatsProvider();
     hooks.DspHaptics = kSm3dlDspHaptics;
+    hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;
     return hooks;
 }

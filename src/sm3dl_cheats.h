@@ -52,6 +52,13 @@
 //      Returns 1 for enemy/spike/knockback callers while Invincible is active,
 //      tail-branching to the original isNoDamage() for PlayerBlink so Mario
 //      does not blink continuously (pits, lava, and poison bypass natively).
+//   6. StageResult NrvAppear/NrvCountDown/NrvEnd::vtable[0] (execute):
+//      StageResult owns separate LayoutActor("CounterCoin") (+0x10) and
+//      LayoutActor("CounterTimeLimit") (+0x14) instances for the yellow Course
+//      Clear curtain tally. While "Freeze + hide" is active, keeps both result
+//      counter layouts hidden and advances NrvCountDown straight to
+//      NrvCountDownEndWait so the hidden frozen timer never pops in at
+//      top-right or runs a spurious tally.
 //
 // Unknown builds fail signature verification and are left untouched.
 
@@ -59,6 +66,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -145,6 +153,9 @@ class Sm3dlCheats {
     static constexpr uint32_t kPropellerAttackSensorPc = 0xFFFF0284U;
     static constexpr uint32_t kPropellerReceiveMsgPc = 0xFFFF0288U;
     static constexpr uint32_t kHookPlayerNoDamageIsNoDamagePc = 0xFFFF028CU;
+    static constexpr uint32_t kStageResultAppearPc = 0xFFFF0290U;
+    static constexpr uint32_t kStageResultCountDownPc = 0xFFFF0294U;
+    static constexpr uint32_t kStageResultEndPc = 0xFFFF0298U;
 
     static constexpr uint32_t kStagePollIntervalTicks = 15U;
     static constexpr uint32_t kMaxWorlds = 32U;
@@ -254,6 +265,16 @@ class Sm3dlCheats {
         uint32_t PlayerNoDamageIsNoDamageSlot = 0U;
         uint32_t PlayerNoDamageIsNoDamageOrigPc = 0U;
         uint32_t PlayerBlinkIsNoDamageRetPc = 0U;
+        // CounterTimeLimit NrvStop + StageResult (Course Clear curtain) nerve slots.
+        uint32_t CounterTimeLimitNrvStop = 0U;
+        uint32_t StageResultVtable = 0U;
+        uint32_t StageResultNrvAppearSlot = 0U;
+        uint32_t StageResultNrvAppearPc = 0U;
+        uint32_t StageResultNrvCountDownSlot = 0U;
+        uint32_t StageResultNrvCountDownPc = 0U;
+        uint32_t StageResultNrvCountDownEndWait = 0U;
+        uint32_t StageResultNrvEndSlot = 0U;
+        uint32_t StageResultNrvEndPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 2> kKnownBuilds{{
@@ -333,6 +354,15 @@ class Sm3dlCheats {
             0x003D095CU, // PlayerNoDamage::vtable[7] (isNoDamage)
             0x0032E3B0U, // PlayerNoDamage::isNoDamage
             0x00181F34U, // PlayerBlink return PC after isNoDamage()
+            0x003F115CU, // CounterTimeLimit NrvStop singleton
+            0x003CE674U, // StageResult primary vtable
+            0x003B22CCU, // StageResult NrvAppear::vtable[0] (execute)
+            0x0018CA9CU, // StageResult::exeAppear
+            0x003B22DCU, // StageResult NrvCountDown::vtable[0] (execute)
+            0x00369DE8U, // StageResult::exeCountDown
+            0x003F1120U, // StageResult NrvCountDownEndWait singleton
+            0x003B22FCU, // StageResult NrvEnd::vtable[0] (execute)
+            0x00369D18U, // StageResult::exeEnd
         },
         // North America v0.3.0 (CTR-P-AREE): code 8 bytes lower, identical globals/vtables.
         {
@@ -410,6 +440,15 @@ class Sm3dlCheats {
             0x003D095CU,
             0x0032E3A8U,
             0x00181F2CU,
+            0x003F115CU,
+            0x003CE674U,
+            0x003B22CCU,
+            0x0018CA94U,
+            0x003B22DCU,
+            0x00369DE0U,
+            0x003F1120U,
+            0x003B22FCU,
+            0x00369D10U,
         },
     }};
 
@@ -429,6 +468,7 @@ class Sm3dlCheats {
         bool StageInitHookPatched = false;
         bool ReserveDropHookPatched = false;
         bool TimerLayoutHookPatched = false;
+        bool StageResultHookPatched = false;
         bool ItemStockLayoutHookPatched = false;
         bool CoinCounterHookPatched = false;
         bool PropellerEquipHookPatched = false;
@@ -452,6 +492,9 @@ class Sm3dlCheats {
     [[nodiscard]] bool HasPendingStagePoll() const noexcept {
         return mStagePollPending && mStats.SignatureMatches;
     }
+    [[nodiscard]] bool IsGameplayHapticsSuppressed() const noexcept {
+        return mSuppressGameplayHaptics.load(std::memory_order_relaxed);
+    }
     [[nodiscard]] bool HasInFlightPropeller() const noexcept {
         for (const bool flying : mStagePropellerInFlight) {
             if (flying) return true;
@@ -465,10 +508,13 @@ class Sm3dlCheats {
 
     [[nodiscard]] bool HasActiveGameplayHooks() const noexcept {
         return mStats.ReserveDropHookPatched ||
-               mStats.TimerLayoutHookPatched || mStats.ItemStockLayoutHookPatched ||
+               mStats.TimerLayoutHookPatched || mStats.StageResultHookPatched ||
+               mStats.ItemStockLayoutHookPatched ||
                mStats.CoinCounterHookPatched || mStats.PropellerEquipHookPatched ||
                mStats.InvincibleHookPatched ||
-               mTimerHiddenActive || mTimerRestorePending || mStagePropellerBladesAlive ||
+               mTimerHiddenActive || mStageResultHiddenActive ||
+               mTimerRestorePending || mStageResultRestorePending ||
+               mStagePropellerBladesAlive ||
                mLatchedCustomReserveItem != 0U || HasInFlightPropeller();
     }
 
@@ -491,6 +537,7 @@ class Sm3dlCheats {
         mStats.StageInitHookPatched = false;
         mStats.ReserveDropHookPatched = false;
         mStats.TimerLayoutHookPatched = false;
+        mStats.StageResultHookPatched = false;
         mStats.ItemStockLayoutHookPatched = false;
         mStats.CoinCounterHookPatched = false;
         mStats.PropellerEquipHookPatched = false;
@@ -502,8 +549,11 @@ class Sm3dlCheats {
         mActiveHideTimer = false;
         mActiveInvincible = false;
         mTimerHiddenActive = false;
+        mStageResultHiddenActive = false;
         mTimerRestorePending = wasLive;
+        mStageResultRestorePending = wasLive;
         mStageTimerLayout = 0U;
+        mStageResultActor = 0U;
         mStageItemStock = 0U;
         mSeenInCourse = false;
         mStageSuperStarReady = false;
@@ -523,10 +573,11 @@ class Sm3dlCheats {
         mLastStageCourseIndex = -1;
         mLastStageName = {};
         mLastStageInfo = {};
+        mSuppressGameplayHaptics.store(false, std::memory_order_relaxed);
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kHookPlayerNoDamageIsNoDamagePc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kStageResultEndPc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -588,7 +639,7 @@ class Sm3dlCheats {
             return;
         }
 
-        // Restore hidden course timer immediately when HideTimer is turned off.
+        // Restore hidden course timer and StageResult layouts immediately when HideTimer is turned off.
         if (!config.HideTimer && mTimerHiddenActive) {
             if (IsValidHeapPtr(mStageTimerLayout)) {
                 uint32_t vt = 0U;
@@ -597,6 +648,13 @@ class Sm3dlCheats {
                 }
             }
             mTimerHiddenActive = false;
+        }
+        if (mStageResultHiddenActive &&
+            (!config.HideTimer || AreStageResultLayoutsDead(memory, mStageResultActor))) {
+            if (IsValidHeapPtr(mStageResultActor)) {
+                (void)SetStageResultLayoutsVisible(memory, mStageResultActor, true);
+            }
+            mStageResultHiddenActive = false;
         }
         if (config.HideTimer) {
             mTimerRestorePending = false;
@@ -609,8 +667,16 @@ class Sm3dlCheats {
 
         if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U &&
             !mTimerRestorePending && !mSeenInCourse && !HasActiveGameplayHooks()) {
-            if (stagePollDue) {
-                (void)ObserveStageTransition(memory);
+            // Observe once on boot (and on due polls) so gameplay haptics suppression
+            // reflects non-course scenes (Title Screen, File Select, World Map) right away.
+            uint32_t bootGameSys = 0U;
+            uint32_t bootSceneState = 0U;
+            if (ResolveGameSystem(memory, bootGameSys) &&
+                ReadU32(memory, bootGameSys + 0x24U, bootSceneState) &&
+                IsValidHeapPtr(bootSceneState)) {
+                (void)ObserveStageTransitionAt(memory, bootGameSys, bootSceneState);
+            } else {
+                mSuppressGameplayHaptics.store(true, std::memory_order_relaxed);
             }
             return;
         }
@@ -618,6 +684,7 @@ class Sm3dlCheats {
         uint32_t gameSys = 0U;
         if (!ResolveGameSystem(memory, gameSys)) {
             mLatchedTimerTicks = 0;
+            mSuppressGameplayHaptics.store(true, std::memory_order_relaxed);
             return;
         }
 
@@ -648,8 +715,9 @@ class Sm3dlCheats {
         if (hasScene && inCourse != 0) {
             mSeenInCourse = true;
         } else if (hasScene && inCourse == 0) {
-            if (mTimerRestorePending) {
+            if (mTimerRestorePending || mStageResultRestorePending) {
                 mTimerRestorePending = false;
+                mStageResultRestorePending = false;
                 SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins,
                                  config.Invincible);
             }
@@ -661,9 +729,14 @@ class Sm3dlCheats {
             mStageTimerLayout = 0U;
             mTimerHiddenActive = false;
             mTimerRestorePending = false;
+            const bool hadStageResultHidden = mStageResultHiddenActive || mStageResultRestorePending;
+            mStageResultActor = 0U;
+            mStageResultHiddenActive = false;
+            mStageResultRestorePending = false;
             const bool hadLatch =
                 (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive ||
-                 HasInFlightPropeller() || mStats.PropellerEquipHookPatched);
+                 HasInFlightPropeller() || mStats.PropellerEquipHookPatched ||
+                 hadStageResultHidden);
             mLatchedCustomReserveItem = 0U;
             mStageItemStock = 0U;
             mStageSuperStarReady = false;
@@ -697,12 +770,13 @@ class Sm3dlCheats {
 
         if (config.FreezeTimer) {
             if (hasScene && inCourse != 0) {
+                const bool timerStopped = IsTimerLayoutStopped(memory);
                 int32_t ticks = 0;
                 if (ReadS32(memory, sceneState + 0x18U, ticks) &&
                     ticks > 0 && ticks <= kMaxTimerTicks) {
                     if (ticks > mLatchedTimerTicks) {
                         mLatchedTimerTicks = ticks;
-                    } else if (ticks < mLatchedTimerTicks) {
+                    } else if (!timerStopped && ticks < mLatchedTimerTicks) {
                         if (WriteS32(memory, sceneState + 0x18U, mLatchedTimerTicks)) {
                             ++mStats.TimerWrites;
                         }
@@ -869,10 +943,54 @@ class Sm3dlCheats {
                     mTimerHiddenActive = mActiveHideTimer;
                     if (!mActiveHideTimer) {
                         mTimerRestorePending = false;
+                        // Outside Course Clear (CounterTimeLimit not in NrvStop),
+                        // StageResult is inactive and already visible.
+                        if (!IsTimerLayoutStopped(memory)) {
+                            mStageResultRestorePending = false;
+                        }
                     }
                 }
             }
             return branchTo(mBuild->LayoutActorMovementPc);
+        }
+
+        // --- StageResult NrvAppear / NrvCountDown / NrvEnd (Course Clear curtain) ---
+        // StageResult creates its own LayoutActor("CounterCoin") (+0x10) and
+        // LayoutActor("CounterTimeLimit") (+0x14) with base LayoutActor vtable
+        // (distinct from gameplay CounterTimeLimit). While "Freeze + hide" is on,
+        // hide both result counters across Appear/End and advance NrvCountDown
+        // straight to NrvCountDownEndWait so the hidden frozen timer never pops in
+        // at top-right or plays a spurious bonus countdown over the yellow curtain.
+        if (pc == kStageResultAppearPc || pc == kStageResultCountDownPc || pc == kStageResultEndPc) {
+            const uint32_t nk = state.r[1];
+            uint32_t stageResult = 0U;
+            uint32_t vt = 0U;
+            const bool validResult =
+                IsValidHeapPtr(nk) &&
+                ReadU32(memory, nk + 0x00U, stageResult) && IsValidHeapPtr(stageResult) &&
+                ReadU32(memory, stageResult, vt) && vt == mBuild->StageResultVtable;
+            if (validResult) {
+                mStageResultActor = stageResult;
+                if (SetStageResultLayoutsVisible(memory, stageResult, !mActiveHideTimer)) {
+                    mStageResultHiddenActive = mActiveHideTimer;
+                    if (!mActiveHideTimer) {
+                        mStageResultRestorePending = false;
+                        // During Course Clear the stage timer is finished for
+                        // this course, so no further timer restore is needed.
+                        mTimerRestorePending = false;
+                    }
+                }
+                if (pc == kStageResultCountDownPc && mActiveHideTimer) {
+                    (void)WriteHostU32(memory, nk + 0x08U, mBuild->StageResultNrvCountDownEndWait);
+                    return branchTo(state.r[14]);
+                }
+            }
+            const uint32_t origPc =
+                (pc == kStageResultAppearPc)
+                    ? mBuild->StageResultNrvAppearPc
+                    : ((pc == kStageResultCountDownPc) ? mBuild->StageResultNrvCountDownPc
+                                                       : mBuild->StageResultNrvEndPc);
+            return branchTo(origPc);
         }
 
         // --- ItemStockLayout::vtable[3] (persistent refill & live 3D icon sync) ---
@@ -1884,6 +2002,7 @@ class Sm3dlCheats {
             return false;
         }
         if (stageNamePtr == 0U) {
+            mSuppressGameplayHaptics.store(true, std::memory_order_relaxed);
             if (!mLastStageInCourse) {
                 return false;
             }
@@ -1899,6 +2018,9 @@ class Sm3dlCheats {
         (void)ReadS32(memory, sceneState + 0x24U, courseIndex);
         std::array<char, 64> stageName{};
         ReadGuestCString(memory, stageNamePtr, stageName);
+        const bool isPlayableCourse =
+            (std::string_view(stageName.data()) != "TitleStage");
+        mSuppressGameplayHaptics.store(!isPlayableCourse, std::memory_order_relaxed);
         if (mLastStageInCourse && courseIndex == mLastStageCourseIndex &&
             std::strncmp(stageName.data(), mLastStageName.data(), stageName.size()) == 0) {
             return false;
@@ -1947,6 +2069,62 @@ class Sm3dlCheats {
             ++mStats.TimerHideToggles;
         }
         return true;
+    }
+
+    template <typename Memory>
+    bool IsTimerLayoutStopped(Memory& memory) const noexcept {
+        if (mBuild == nullptr || !IsValidHeapPtr(mStageTimerLayout)) {
+            return false;
+        }
+        uint32_t vt = 0U, nk = 0U, curNerve = 0U;
+        return ReadU32(memory, mStageTimerLayout, vt) && vt == mBuild->CounterTimeLimitVtable &&
+               ReadU32(memory, mStageTimerLayout + 0x14U, nk) && IsValidHeapPtr(nk) &&
+               ReadU32(memory, nk + 0x04U, curNerve) &&
+               curNerve == mBuild->CounterTimeLimitNrvStop;
+    }
+
+    template <typename Memory>
+    bool AreStageResultLayoutsDead(Memory& memory, uint32_t stageResult) const noexcept {
+        if (mBuild == nullptr || !IsValidHeapPtr(stageResult)) {
+            return false;
+        }
+        uint32_t vt = 0U;
+        if (!ReadU32(memory, stageResult, vt) || vt != mBuild->StageResultVtable) {
+            return false;
+        }
+        uint32_t coinLayout = 0U;
+        uint32_t timeLayout = 0U;
+        uint8_t coinAlive = 0U;
+        uint8_t timeAlive = 0U;
+        if (!ReadU32(memory, stageResult + 0x10U, coinLayout) || !IsValidHeapPtr(coinLayout) ||
+            !ReadU32(memory, stageResult + 0x14U, timeLayout) || !IsValidHeapPtr(timeLayout) ||
+            !ReadU8(memory, coinLayout + 0x2CU, coinAlive) ||
+            !ReadU8(memory, timeLayout + 0x2CU, timeAlive)) {
+            return false;
+        }
+        return coinAlive == 0U && timeAlive == 0U;
+    }
+
+    template <typename Memory>
+    bool SetStageResultLayoutsVisible(Memory& memory, uint32_t stageResult,
+                                      bool visible) noexcept {
+        if (mBuild == nullptr || !IsValidHeapPtr(stageResult)) {
+            return false;
+        }
+        uint32_t vt = 0U;
+        if (!ReadU32(memory, stageResult, vt) || vt != mBuild->StageResultVtable) {
+            return false;
+        }
+        bool anyUpdated = false;
+        uint32_t coinLayout = 0U;
+        if (ReadU32(memory, stageResult + 0x10U, coinLayout) && IsValidHeapPtr(coinLayout)) {
+            anyUpdated |= SetLayoutActorVisible(memory, coinLayout, visible);
+        }
+        uint32_t timeLayout = 0U;
+        if (ReadU32(memory, stageResult + 0x14U, timeLayout) && IsValidHeapPtr(timeLayout)) {
+            anyUpdated |= SetLayoutActorVisible(memory, timeLayout, visible);
+        }
+        return anyUpdated;
     }
 
     template <typename Memory>
@@ -2079,6 +2257,8 @@ class Sm3dlCheats {
              mLatchedCustomReserveItem == kReserveSuperStar ||
              mLatchedCustomReserveItem == kReservePropellerBox);
         const bool wantTimerHook = hideTimer || mTimerRestorePending;
+        const bool wantStageResultHook =
+            hideTimer || mStageResultRestorePending || mStageResultHiddenActive;
         const bool wantItemStockHook =
             (reserveItem != 0U || mLatchedCustomReserveItem != 0U ||
              mStagePropellerBladesAlive || HasInFlightPropeller());
@@ -2103,6 +2283,16 @@ class Sm3dlCheats {
                            kReserveDropPrePc, wantDropHook, mStats.ReserveDropHookPatched);
         PatchSlotIfMatched(memory, mBuild->CounterTimeLimitMovementSlot, mBuild->LayoutActorMovementPc,
                            kTimerLayoutMovementPc, wantTimerHook, mStats.TimerLayoutHookPatched);
+        bool resultAppearPatched = mStats.StageResultHookPatched;
+        bool resultCountPatched = mStats.StageResultHookPatched;
+        bool resultEndPatched = mStats.StageResultHookPatched;
+        PatchSlotIfMatched(memory, mBuild->StageResultNrvAppearSlot, mBuild->StageResultNrvAppearPc,
+                           kStageResultAppearPc, wantStageResultHook, resultAppearPatched);
+        PatchSlotIfMatched(memory, mBuild->StageResultNrvCountDownSlot, mBuild->StageResultNrvCountDownPc,
+                           kStageResultCountDownPc, wantStageResultHook, resultCountPatched);
+        PatchSlotIfMatched(memory, mBuild->StageResultNrvEndSlot, mBuild->StageResultNrvEndPc,
+                           kStageResultEndPc, wantStageResultHook, resultEndPatched);
+        mStats.StageResultHookPatched = resultAppearPatched || resultCountPatched || resultEndPatched;
         PatchSlotIfMatched(memory, mBuild->ItemStockLayoutMovementSlot, mBuild->LayoutActorMovementPc,
                            kItemStockMovementPrePc, wantItemStockHook, mStats.ItemStockLayoutHookPatched);
         bool attackPatched = mStats.PropellerEquipHookPatched;
@@ -2240,10 +2430,13 @@ class Sm3dlCheats {
     bool mActiveHideTimer = false;
     bool mActiveInvincible = false;
     bool mTimerHiddenActive = false;
+    bool mStageResultHiddenActive = false;
     bool mTimerRestorePending = false;
+    bool mStageResultRestorePending = false;
     bool mInStageInitHook = false;
     bool mInItemStockSync = false;
     uint32_t mStageTimerLayout = 0U;
+    uint32_t mStageResultActor = 0U;
     uint32_t mStageItemStock = 0U;
     bool mSeenInCourse = false;
     bool mStageSuperStarReady = false;
@@ -2261,6 +2454,7 @@ class Sm3dlCheats {
     int32_t mLastStageCourseIndex = -1;
     std::array<char, 64> mLastStageName{};
     StageInfo mLastStageInfo{};
+    std::atomic<bool> mSuppressGameplayHaptics{false};
 };
 
 inline constexpr std::array<StarboardCtr::TitleCheatOption, 3> kSm3dlFreezeTimerOptions{{
@@ -2306,6 +2500,10 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
 }
 
 } // namespace detail
+
+[[nodiscard]] inline bool IsSm3dlGameplayHapticsSuppressed() noexcept {
+    return detail::CheatsState().Engine.IsGameplayHapticsSuppressed();
+}
 
 [[nodiscard]] inline StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept {
     StarboardCtr::TitleCheatsProvider provider{};
