@@ -97,7 +97,7 @@ class Sm3dlCheats {
     static constexpr uint32_t kHeapMax = 0x1C000000U;
 
     // Synthetic hook PCs outside valid 3DS code/RAM ranges (distinct from
-    // CtrWidescreenFrustum's 0xFFFF0100..0xFFFF0104 range).
+    // CtrWidescreenFrustum's 0xFFFF0100..0xFFFF0108 range).
     static constexpr uint32_t kStageInitPrePc = 0xFFFF0200U;
     static constexpr uint32_t kStageInitAfterDeadPc = 0xFFFF0204U;
     static constexpr uint32_t kStageInitAfterGetGenPc = 0xFFFF0208U;
