@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -111,7 +112,7 @@ class Sm3dlCheats {
     static constexpr uint32_t kReserveDropAfterSetTransPc = 0xFFFF0228U;
     static constexpr uint32_t kReserveDropAfterGetPlayerPc = 0xFFFF022CU;
     static constexpr uint32_t kReserveDropAfterPropAppearPc = 0xFFFF0230U;
-    static constexpr uint32_t kReserveDropAfterPropPlayerPc = 0xFFFF0234U;
+    static constexpr uint32_t kReserveDropAfterPropVelPtrPc = 0xFFFF0234U;
 
     static constexpr uint32_t kStageInitAfterFindKinokoResPc = 0xFFFF0238U;
     static constexpr uint32_t kStageInitAfterGetItemStockBymlPc = 0xFFFF023CU;
@@ -129,11 +130,17 @@ class Sm3dlCheats {
     static constexpr uint32_t kItemStockAfterSetItemPc = 0xFFFF0268U;
     static constexpr uint32_t kItemStockAfterBladesPc = 0xFFFF026CU;
     static constexpr uint32_t kCoinCounterKeepAlivePc = 0xFFFF0270U;
+    static constexpr uint32_t kReserveDropAfterGetStarGenPc = 0xFFFF0274U;
+    static constexpr uint32_t kReserveDropAfterTryGetStarPc = 0xFFFF0278U;
+    static constexpr uint32_t kReserveDropAfterPropOnCollidePc = 0xFFFF027CU;
+    static constexpr uint32_t kReserveDropAfterPropInvColPc = 0xFFFF0280U;
+    static constexpr uint32_t kPropellerAttackSensorPc = 0xFFFF0284U;
+    static constexpr uint32_t kPropellerReceiveMsgPc = 0xFFFF0288U;
 
     static constexpr uint32_t kStageFrameMagic = 0x53425349U; // "SBSI"
     static constexpr uint32_t kStageFrameBytes = 320U;
     static constexpr uint32_t kDropFrameMagic = 0x53425244U;  // "SBRD"
-    static constexpr uint32_t kDropFrameBytes = 32U;
+    static constexpr uint32_t kDropFrameBytes = 48U;
     static constexpr uint32_t kStockFrameMagic = 0x53424953U; // "SBIS"
     static constexpr uint32_t kStockFrameBytes = 24U;
     static constexpr uint32_t kBlockPropellerSize = 124U;
@@ -177,14 +184,24 @@ class Sm3dlCheats {
         uint32_t UseStockItemAfterMushroomPc = 0U;
         uint32_t GetSceneObjPc = 0U;
         uint32_t DeclareSuperStarPc = 0U;
-        uint32_t AppearSuperStarPc = 0U;
+        uint32_t TryGetSuperStarPc = 0U;
+        uint32_t SuperStarAppearForwardPc = 0U;
         uint32_t OperatorNewPc = 0U;
         uint32_t BlockPropellerCtorPc = 0U;
         uint32_t InitActorPc = 0U;
         uint32_t SetTransPc = 0U;
+        uint32_t InvalidateCollisionPartsPc = 0U;
+        uint32_t OnCollidePc = 0U;
+        uint32_t GetVelocityPtrPc = 0U;
         uint32_t BlockPropellerAppearPc = 0U;
-        uint32_t BlockPropellerReceiveMsgPc = 0U;
+        uint32_t BlockPropellerNrvAppear = 0U;
+        uint32_t BlockPropellerNrvWait = 0U;
         uint32_t BlockPropellerVtable = 0U;
+        uint32_t BlockPropellerAttackSensorSlot = 0U;
+        uint32_t BlockPropellerAttackSensorPc = 0U;
+        uint32_t BlockPropellerReceiveMsgSlot = 0U;
+        uint32_t BlockPropellerReceiveMsgPc = 0U;
+        uint32_t WaitCollisionStr = 0U;
         uint32_t GetPlayerActorPc = 0U;
         uint32_t PlayerSuperStarStartPc = 0U;
         uint32_t SafeStringVtable = 0U;
@@ -209,10 +226,10 @@ class Sm3dlCheats {
         uint32_t TryStartSklAnimIfExistPc = 0U;
         uint32_t RegisterExecutorPc = 0U;
         // CoinCounterController nerve vtable[0] (execute) slots + CounterCoin::appear().
-        uint32_t CoinCounterNrvWaitSlot = 0U;
-        uint32_t CoinCounterNrvWaitPc = 0U;
         uint32_t CoinCounterNrvAppearSlot = 0U;
         uint32_t CoinCounterNrvAppearPc = 0U;
+        uint32_t CoinCounterNrvWaitSlot = 0U;
+        uint32_t CoinCounterNrvWaitPc = 0U;
         uint32_t CoinCounterNrvHideSlot = 0U;
         uint32_t CoinCounterNrvHidePc = 0U;
         uint32_t CoinCounterCtrlVtable = 0U;
@@ -244,14 +261,24 @@ class Sm3dlCheats {
             0x0018ACA0U, // return PC inside ItemStock::useStockItem after appearMushroom
             0x002775C0U, // al::getSceneObj
             0x0011C008U, // ItemGenerator::declareSuperStar
-            0x002CF4ECU, // appearSuperStar wrapper
+            0x00226344U, // ItemGenerator::tryGetSuperStar
+            0x00377B50U, // SuperStar::ItemActor::vtable[2] (appearPopUpForward)
             0x002932B0U, // operator new(size_t)
             0x001534F0U, // BlockPropeller::BlockPropeller(const sead::SafeString&)
             0x0027EE64U, // al::initActor(LiveActor*, const ActorInitInfo&)
             0x0027F394U, // al::setTrans(LiveActor*, const Vector3f&)
+            0x00272918U, // al::invalidateCollisionParts(LiveActor*, const char*)
+            0x0027AF08U, // al::onCollide(LiveActor*)
+            0x00272DC0U, // al::getVelocityPtr(LiveActor*)
             0x00152AD4U, // BlockPropeller::appear
-            0x0015282CU, // BlockPropeller::receiveMsg
+            0x003F2B08U, // BlockPropeller NrvAppear singleton
+            0x003F2B0CU, // BlockPropeller NrvWait singleton
             0x003C9364U, // BlockPropeller primary vtable
+            0x003C9394U, // BlockPropeller::vtable[12] (attackSensor)
+            0x00152984U, // BlockPropeller::attackSensor (bx lr)
+            0x003C9398U, // BlockPropeller::vtable[13] (receiveMsg)
+            0x0015282CU, // BlockPropeller::receiveMsg
+            0x003BEF54U, // "Wait" collision part name
             0x00189160U, // getPlayerActor
             0x0019F84CU, // PlayerSuperStar::start
             0x003D9C3CU, // sead::SafeStringBase<char> vtable
@@ -308,14 +335,24 @@ class Sm3dlCheats {
             0x0018AC98U,
             0x002775B8U,
             0x0011C000U,
-            0x002CF4E4U,
+            0x0022633CU,
+            0x00377B48U,
             0x002932A8U,
             0x001534E8U,
             0x0027EE5CU,
             0x0027F38CU,
+            0x00272910U,
+            0x0027AF00U,
+            0x00272DB8U,
             0x00152ACCU,
-            0x00152824U,
+            0x003F2B08U,
+            0x003F2B0CU,
             0x003C9364U,
+            0x003C9394U,
+            0x0015297CU,
+            0x003C9398U,
+            0x00152824U,
+            0x003BEF54U,
             0x00189158U,
             0x0019F844U,
             0x003D9C3CU,
@@ -361,6 +398,7 @@ class Sm3dlCheats {
         bool TimerLayoutHookPatched = false;
         bool ItemStockLayoutHookPatched = false;
         bool CoinCounterHookPatched = false;
+        bool PropellerEquipHookPatched = false;
         uint64_t LivesWrites = 0;
         uint64_t TimerWrites = 0;
         uint64_t TimerHideToggles = 0;
@@ -375,16 +413,28 @@ class Sm3dlCheats {
     };
 
     [[nodiscard]] const Stats& GetStats() const noexcept { return mStats; }
+    [[nodiscard]] bool HasInFlightPropeller() const noexcept {
+        for (const bool flying : mStagePropellerInFlight) {
+            if (flying) return true;
+        }
+        return false;
+    }
+
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
-        return mStats.StageInitHookPatched || mStats.ReserveDropHookPatched ||
+        return mStats.StageInitHookPatched || HasActiveGameplayHooks();
+    }
+
+    [[nodiscard]] bool HasActiveGameplayHooks() const noexcept {
+        return mStats.ReserveDropHookPatched ||
                mStats.TimerLayoutHookPatched || mStats.ItemStockLayoutHookPatched ||
-               mStats.CoinCounterHookPatched ||
-               mTimerHiddenActive || mStagePropellerBladesAlive ||
-               mLatchedCustomReserveItem != 0U;
+               mStats.CoinCounterHookPatched || mStats.PropellerEquipHookPatched ||
+               mTimerHiddenActive || mTimerRestorePending || mStagePropellerBladesAlive ||
+               mLatchedCustomReserveItem != 0U || HasInFlightPropeller();
     }
 
     void ResetTimerLatch() noexcept { mLatchedTimerTicks = 0; }
     void NoteStateRestored() noexcept {
+        const bool wasLive = mStats.SignatureChecked;
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.StageInitHookPatched = false;
@@ -392,12 +442,14 @@ class Sm3dlCheats {
         mStats.TimerLayoutHookPatched = false;
         mStats.ItemStockLayoutHookPatched = false;
         mStats.CoinCounterHookPatched = false;
+        mStats.PropellerEquipHookPatched = false;
         mBuild = nullptr;
         mLatchedTimerTicks = 0;
         mActiveReserveItem = 0U;
         mLatchedCustomReserveItem = 0U;
         mActiveHideTimer = false;
         mTimerHiddenActive = false;
+        mTimerRestorePending = wasLive;
         mStageTimerLayout = 0U;
         mStageItemStock = 0U;
         mSeenInCourse = false;
@@ -407,12 +459,15 @@ class Sm3dlCheats {
         mStagePropellerBladesIconParts = 0U;
         mStagePropellerBladesAlive = false;
         mStageBlockPropellers = {};
+        mStagePropellerInFlight = {};
+        mStagePropellerFlightTicks = {};
+        mStagePropellerVelPtr = {};
         mInStageInitHook = false;
         mInItemStockSync = false;
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kCoinCounterKeepAlivePc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kPropellerReceiveMsgPc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -425,11 +480,14 @@ class Sm3dlCheats {
         mActiveReserveItem = clampedReserve;
         mActiveHideTimer = config.HideTimer;
 
-        // Fast zero-touch path when all cheats are off and no hooks were ever patched.
-        if (!config.AnyEnabled() && !HasPatchedHooks()) {
+        // Arm the lightweight StageInit hook once so mid-course Super Star /
+        // Propeller Box toggles work instantly without reloading a course, then
+        // stay zero-overhead per frame while all cheats remain off.
+        if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
             return;
         }
-        if (!EnsureSignatureChecked(memory) || mBuild == nullptr) {
+        if (!config.AnyEnabled() && !HasActiveGameplayHooks() && !mTimerRestorePending &&
+            mStats.StageInitHookPatched) {
             return;
         }
 
@@ -443,11 +501,14 @@ class Sm3dlCheats {
             }
             mTimerHiddenActive = false;
         }
+        if (config.HideTimer) {
+            mTimerRestorePending = false;
+        }
 
         // Sync vtable hooks for custom reserve items, persistent HUD sync, timer hiding, and always-visible coins.
         SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
 
-        if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U) {
+        if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U && !mTimerRestorePending) {
             return;
         }
 
@@ -490,14 +551,21 @@ class Sm3dlCheats {
         }
         if (hasScene && inCourse != 0) {
             mSeenInCourse = true;
-        } else if (hasScene && inCourse == 0 && mSeenInCourse) {
+        } else if (hasScene && inCourse == 0) {
+            if (mTimerRestorePending) {
+                mTimerRestorePending = false;
+                SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
+            }
+            if (mSeenInCourse) {
             // Only clear stage-scoped actors when actually exiting a course
             // (1 -> 0); during stage load / intro cards inCourse is still 0
             // after StageInit has already built the custom reserve icons.
             mSeenInCourse = false;
             mStageTimerLayout = 0U;
             mTimerHiddenActive = false;
-            const bool hadLatch = (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive);
+            mTimerRestorePending = false;
+            const bool hadLatch =
+                (mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive || HasInFlightPropeller());
             mLatchedCustomReserveItem = 0U;
             mStageItemStock = 0U;
             mStageSuperStarReady = false;
@@ -506,8 +574,12 @@ class Sm3dlCheats {
             mStagePropellerBladesIconParts = 0U;
             mStagePropellerBladesAlive = false;
             mStageBlockPropellers = {};
+            mStagePropellerInFlight = {};
+            mStagePropellerFlightTicks = {};
+            mStagePropellerVelPtr = {};
             if (hadLatch) {
                 SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins);
+            }
             }
         }
         if (!config.AnyEnabled()) {
@@ -583,6 +655,54 @@ class Sm3dlCheats {
             return true;
         };
 
+        // --- BlockPropeller::vtable[12] (attackSensor) & vtable[13] (receiveMsg) ---
+        // Native BlockPropeller only equips on msg 3 (HitUpperPunch from underneath).
+        // For our thrown custom-reserve BlockPropellers (never native placed stage
+        // boxes), let Mario walk directly into the landed box like any other reserve
+        // item by forwarding player HitSensor contact as HitUpperPunch into the
+        // genuine BlockPropeller::receiveMsg implementation.
+        if (pc == kPropellerAttackSensorPc || pc == kPropellerReceiveMsgPc) {
+            const uint32_t prop = state.r[0];
+            size_t slotIdx = kBlockPropellerPoolCount;
+            for (size_t i = 0U; i < kBlockPropellerPoolCount; ++i) {
+                if (mStageBlockPropellers[i] == prop && IsValidHeapPtr(prop)) {
+                    slotIdx = i;
+                    break;
+                }
+            }
+            if (slotIdx < kBlockPropellerPoolCount) {
+                const bool readyToEquip =
+                    (!mStagePropellerInFlight[slotIdx] || mStagePropellerFlightTicks[slotIdx] >= 4U);
+                const uint32_t otherSensor = state.r[2];
+                uint32_t flagsWord = 0U, carrier = 0U, nk = 0U, curNerve = 0U, sensorType = 0U;
+                const bool playerTouch =
+                    readyToEquip && IsValidHeapPtr(otherSensor) &&
+                    ReadU32(memory, otherSensor + 0x04U, sensorType) &&
+                    (sensorType == 1U || sensorType == 15U) &&
+                    ReadU32(memory, prop + 0x54U, flagsWord) && (flagsWord & 0xFFU) == 0U &&
+                    ReadU32(memory, prop + 0x60U, carrier) && carrier == 0U &&
+                    ReadU32(memory, prop + 0x2CU, nk) && IsValidHeapPtr(nk) &&
+                    ReadU32(memory, nk + 0x04U, curNerve) &&
+                    curNerve == mBuild->BlockPropellerNrvWait;
+                if (pc == kPropellerAttackSensorPc) {
+                    if (playerTouch) {
+                        const uint32_t mySensor = state.r[1];
+                        state.r[1] = 3U; // HitUpperPunch
+                        state.r[2] = otherSensor;
+                        state.r[3] = mySensor;
+                        return branchTo(mBuild->BlockPropellerReceiveMsgPc);
+                    }
+                    return branchTo(mBuild->BlockPropellerAttackSensorPc);
+                }
+                if (playerTouch && state.r[1] != 31U) {
+                    state.r[1] = 3U; // HitUpperPunch
+                }
+                return branchTo(mBuild->BlockPropellerReceiveMsgPc);
+            }
+            return branchTo(pc == kPropellerAttackSensorPc ? mBuild->BlockPropellerAttackSensorPc
+                                                           : mBuild->BlockPropellerReceiveMsgPc);
+        }
+
         // --- CoinCounterController NrvAppear/NrvWait/NrvHide::execute ---
         // Nerve::execute(this, al::NerveKeeper* r1): [r1+0] is the parent
         // CoinCounterController*. While "Always show coins" is enabled, wake
@@ -629,6 +749,9 @@ class Sm3dlCheats {
                 mStageTimerLayout = layoutActor;
                 if (SetLayoutActorVisible(memory, layoutActor, !mActiveHideTimer)) {
                     mTimerHiddenActive = mActiveHideTimer;
+                    if (!mActiveHideTimer) {
+                        mTimerRestorePending = false;
+                    }
                 }
             }
             return branchTo(mBuild->LayoutActorMovementPc);
@@ -638,6 +761,8 @@ class Sm3dlCheats {
         if (pc == kItemStockMovementPrePc) {
             const uint32_t layout = state.r[0];
             const uint32_t sp = state.r[13];
+            UpdateInFlightPropellers(memory);
+
             if ((mActiveReserveItem == 0U && mLatchedCustomReserveItem == 0U &&
                  !mStagePropellerBladesAlive) ||
                 mInItemStockSync || !IsValidHeapPtr(layout) ||
@@ -794,7 +919,7 @@ class Sm3dlCheats {
         if (pc == kStageInitPrePc) {
             const uint32_t sp = state.r[13];
             const uint32_t actorInitInfo = state.r[8];
-            if (mInStageInitHook || mActiveReserveItem == 0U ||
+            if (mInStageInitHook ||
                 state.r[14] != mBuild->ItemStockLayoutPartsDeadRetPc ||
                 state.r[4] != 0U ||
                 sp < 0x00100000U || (sp & 3U) != 0U ||
@@ -855,6 +980,9 @@ class Sm3dlCheats {
             mStagePropellerBladesAlive = false;
             mLatchedCustomReserveItem = 0U;
             mStageBlockPropellers = {};
+            mStagePropellerInFlight = {};
+            mStagePropellerFlightTicks = {};
+            mStagePropellerVelPtr = {};
             state.r[0] = 10U; // SceneObj 10 = ItemGenerator
             state.r[14] = kStageInitAfterGetGenPc;
             return branchTo(mBuild->GetSceneObjPc);
@@ -1225,24 +1353,26 @@ class Sm3dlCheats {
                 }
                 const uint32_t itemStock = state.r[5];
                 if (mStageSuperStarReady && IsValidHeapPtr(itemStock) && itemStock == mStageItemStock) {
-                    // Drop a genuine 3D Super Star at the exact ItemStock drop pose.
-                    state.r[0] = itemStock;
-                    // r1 (pos) and r2 (quat) already hold ItemStock::useStockItem's values.
+                    // Launch a genuine 3D Super Star forward in an arc via
+                    // SuperStar's native forward pop-up nerve (vtable[2]).
+                    (void)memory.Write32(frameSp + 0x04U, itemStock);
+                    (void)memory.Write32(frameSp + 0x08U, state.r[1]); // pos*
+                    (void)memory.Write32(frameSp + 0x0CU, state.r[2]); // quat*
+                    state.r[0] = 10U; // SceneObj 10 = ItemGenerator
                     state.r[13] = frameSp;
-                    state.r[14] = kReserveDropPostPc;
-                    ++mStats.CustomSuperStarDrops;
-                    return branchTo(mBuild->AppearSuperStarPc);
+                    state.r[14] = kReserveDropAfterGetStarGenPc;
+                    return branchTo(mBuild->GetSceneObjPc);
                 }
-                // Mid-course toggle before stage pool declaration: grant genuine
-                // PlayerSuperStar invincibility directly so the cheat still works
-                // immediately without forcing a course reload.
+                // Fallback if stage pool was unavailable: grant genuine
+                // PlayerSuperStar invincibility directly.
                 state.r[13] = frameSp;
                 state.r[14] = kReserveDropAfterGetPlayerPc;
                 return branchTo(mBuild->GetPlayerActorPc);
             }
 
             // wantProp: select a dead or idle BlockPropeller from our 2-actor pool.
-            const uint32_t prop = SelectReadyBlockPropeller(memory);
+            size_t propSlot = kBlockPropellerPoolCount;
+            const uint32_t prop = SelectReadyBlockPropeller(memory, &propSlot);
             if (prop == 0U) {
                 if (mActiveReserveItem == 0U) {
                     mLatchedCustomReserveItem = 0U;
@@ -1253,9 +1383,34 @@ class Sm3dlCheats {
                 mLatchedCustomReserveItem = 0U;
             }
 
-            // Copy ItemStock's drop position (Head + (0, +50, 0)) into our stack
-            // frame and lower Y (-75 units, right onto Mario's torso/head) so
-            // Mario immediately equips the Propeller Box when it spawns.
+            // Extract Mario's facing horizontal unit vector from ItemStock's
+            // quaternion (+Z axis in sead::Quatf [x, y, z, w]).
+            float fx = 0.0F;
+            float fz = 1.0F;
+            const uint32_t quatAddr = state.r[2];
+            uint32_t qxBits = 0U, qyBits = 0U, qzBits = 0U, qwBits = 0U;
+            if (quatAddr >= 0x00100000U && (quatAddr & 3U) == 0U &&
+                memory.Read32(quatAddr + 0U, &qxBits) &&
+                memory.Read32(quatAddr + 4U, &qyBits) &&
+                memory.Read32(quatAddr + 8U, &qzBits) &&
+                memory.Read32(quatAddr + 12U, &qwBits)) {
+                const float qx = std::bit_cast<float>(qxBits);
+                const float qy = std::bit_cast<float>(qyBits);
+                const float qz = std::bit_cast<float>(qzBits);
+                const float qw = std::bit_cast<float>(qwBits);
+                const float rawFx = 2.0F * (qx * qz + qw * qy);
+                const float rawFz = 1.0F - 2.0F * (qx * qx + qy * qy);
+                const float len = std::sqrt(rawFx * rawFx + rawFz * rawFz);
+                if (len > 1.0e-4F) {
+                    fx = rawFx / len;
+                    fz = rawFz / len;
+                }
+            }
+
+            // Spawn cleanly ahead of and above Mario's hitbox (ItemStock's pos
+            // is at Mario's chest, ~50 units above feet, and BlockPropeller is
+            // ~100 units wide) so it arcs forward onto the ground instead of
+            // equipping onto Mario's head on frame 0.
             uint32_t pxBits = 0U, pyBits = 0U, pzBits = 0U;
             const uint32_t posAddr = state.r[1];
             uint32_t targetPosAddr = posAddr;
@@ -1263,20 +1418,72 @@ class Sm3dlCheats {
                 memory.Read32(posAddr + 0U, &pxBits) &&
                 memory.Read32(posAddr + 4U, &pyBits) &&
                 memory.Read32(posAddr + 8U, &pzBits)) {
-                const float adjustedY = std::bit_cast<float>(pyBits) - 75.0F;
-                if (memory.Write32(frameSp + 0x08U, pxBits) &&
-                    memory.Write32(frameSp + 0x0CU, std::bit_cast<uint32_t>(adjustedY)) &&
-                    memory.Write32(frameSp + 0x10U, pzBits)) {
+                const float sx = std::bit_cast<float>(pxBits) + fx * 90.0F;
+                const float sy = std::bit_cast<float>(pyBits) + 70.0F;
+                const float sz = std::bit_cast<float>(pzBits) + fz * 90.0F;
+                if (memory.Write32(frameSp + 0x08U, std::bit_cast<uint32_t>(sx)) &&
+                    memory.Write32(frameSp + 0x0CU, std::bit_cast<uint32_t>(sy)) &&
+                    memory.Write32(frameSp + 0x10U, std::bit_cast<uint32_t>(sz))) {
                     targetPosAddr = frameSp + 0x08U;
                 }
             }
 
+            constexpr float kThrowHorizSpeed = 7.5F;
+            constexpr float kThrowUpSpeed = 10.5F;
             (void)memory.Write32(frameSp + 0x04U, prop);
+            (void)memory.Write32(frameSp + 0x14U, static_cast<uint32_t>(propSlot));
+            (void)memory.Write32(frameSp + 0x1CU, std::bit_cast<uint32_t>(fx * kThrowHorizSpeed));
+            (void)memory.Write32(frameSp + 0x20U, std::bit_cast<uint32_t>(kThrowUpSpeed));
+            (void)memory.Write32(frameSp + 0x24U, std::bit_cast<uint32_t>(fz * kThrowHorizSpeed));
             state.r[0] = prop;
             state.r[1] = targetPosAddr;
             state.r[13] = frameSp;
             state.r[14] = kReserveDropAfterSetTransPc;
             return branchTo(mBuild->SetTransPc);
+        }
+
+        if (pc == kReserveDropAfterGetStarGenPc) {
+            const uint32_t frameSp = state.r[13];
+            uint32_t savedLr = 0U, itemStock = 0U, magic = 0U;
+            if (!memory.Read32(frameSp + 0x00U, &savedLr) ||
+                !memory.Read32(frameSp + 0x04U, &itemStock) ||
+                !memory.Read32(frameSp + 0x18U, &magic) ||
+                magic != kDropFrameMagic) {
+                return false;
+            }
+            const uint32_t itemGen = state.r[0];
+            if (!IsValidHeapPtr(itemGen) || !IsValidHeapPtr(itemStock)) {
+                state.r[13] = frameSp + kDropFrameBytes;
+                return branchTo(savedLr);
+            }
+            state.r[0] = itemGen;
+            state.r[1] = itemStock;
+            state.r[14] = kReserveDropAfterTryGetStarPc;
+            return branchTo(mBuild->TryGetSuperStarPc);
+        }
+
+        if (pc == kReserveDropAfterTryGetStarPc) {
+            const uint32_t frameSp = state.r[13];
+            uint32_t savedLr = 0U, posAddr = 0U, quatAddr = 0U, magic = 0U;
+            if (!memory.Read32(frameSp + 0x00U, &savedLr) ||
+                !memory.Read32(frameSp + 0x08U, &posAddr) ||
+                !memory.Read32(frameSp + 0x0CU, &quatAddr) ||
+                !memory.Read32(frameSp + 0x18U, &magic) ||
+                magic != kDropFrameMagic) {
+                return false;
+            }
+            const uint32_t star = state.r[0];
+            if (!IsValidHeapPtr(star)) {
+                // Super Star pool momentarily exhausted; return cleanly.
+                state.r[13] = frameSp + kDropFrameBytes;
+                return branchTo(savedLr);
+            }
+            state.r[0] = star + 0x60U; // SuperStar::ItemActor*
+            state.r[1] = posAddr;
+            state.r[2] = quatAddr;
+            state.r[14] = kReserveDropPostPc;
+            ++mStats.CustomSuperStarDrops;
+            return branchTo(mBuild->SuperStarAppearForwardPc);
         }
 
         if (pc == kReserveDropAfterSetTransPc) {
@@ -1295,36 +1502,76 @@ class Sm3dlCheats {
 
         if (pc == kReserveDropAfterPropAppearPc) {
             const uint32_t frameSp = state.r[13];
-            uint32_t magic = 0U;
-            if (!memory.Read32(frameSp + 0x18U, &magic) || magic != kDropFrameMagic) {
+            uint32_t prop = 0U, magic = 0U;
+            if (!memory.Read32(frameSp + 0x04U, &prop) ||
+                !memory.Read32(frameSp + 0x18U, &magic) ||
+                magic != kDropFrameMagic || !IsValidHeapPtr(prop)) {
                 return false;
             }
-            state.r[14] = kReserveDropAfterPropPlayerPc;
-            return branchTo(mBuild->GetPlayerActorPc);
+            // Skip NrvAppear (which plays the upside-down pop-out animation and
+            // has no gravity) and enter upright NrvWait immediately, then
+            // invalidate the solid "Wait" cube collision so Mario can walk right
+            // into the landed box to equip it like any other reserve item.
+            uint32_t nk = 0U;
+            if (ReadU32(memory, prop + 0x2CU, nk) && IsValidHeapPtr(nk)) {
+                (void)WriteHostU32(memory, nk + 0x08U, mBuild->BlockPropellerNrvWait);
+                (void)WriteHostU32(memory, nk + 0x0CU, 0U);
+            }
+            state.r[0] = prop;
+            state.r[1] = mBuild->WaitCollisionStr;
+            state.r[14] = kReserveDropAfterPropInvColPc;
+            return branchTo(mBuild->InvalidateCollisionPartsPc);
         }
 
-        if (pc == kReserveDropAfterPropPlayerPc) {
+        if (pc == kReserveDropAfterPropInvColPc) {
             const uint32_t frameSp = state.r[13];
-            uint32_t savedLr = 0U, prop = 0U, magic = 0U;
-            if (!memory.Read32(frameSp + 0x00U, &savedLr) ||
-                !memory.Read32(frameSp + 0x04U, &prop) ||
+            uint32_t prop = 0U, magic = 0U;
+            if (!memory.Read32(frameSp + 0x04U, &prop) ||
                 !memory.Read32(frameSp + 0x18U, &magic) ||
+                magic != kDropFrameMagic || !IsValidHeapPtr(prop)) {
+                return false;
+            }
+            state.r[0] = prop;
+            state.r[14] = kReserveDropAfterPropOnCollidePc;
+            return branchTo(mBuild->OnCollidePc);
+        }
+
+        if (pc == kReserveDropAfterPropOnCollidePc) {
+            const uint32_t frameSp = state.r[13];
+            uint32_t prop = 0U, magic = 0U;
+            if (!memory.Read32(frameSp + 0x04U, &prop) ||
+                !memory.Read32(frameSp + 0x18U, &magic) ||
+                magic != kDropFrameMagic || !IsValidHeapPtr(prop)) {
+                return false;
+            }
+            state.r[0] = prop;
+            state.r[14] = kReserveDropAfterPropVelPtrPc;
+            return branchTo(mBuild->GetVelocityPtrPc);
+        }
+
+        if (pc == kReserveDropAfterPropVelPtrPc) {
+            const uint32_t frameSp = state.r[13];
+            uint32_t savedLr = 0U, slotIdx = 0U, magic = 0U;
+            uint32_t vxBits = 0U, vyBits = 0U, vzBits = 0U;
+            if (!memory.Read32(frameSp + 0x00U, &savedLr) ||
+                !memory.Read32(frameSp + 0x14U, &slotIdx) ||
+                !memory.Read32(frameSp + 0x18U, &magic) ||
+                !memory.Read32(frameSp + 0x1CU, &vxBits) ||
+                !memory.Read32(frameSp + 0x20U, &vyBits) ||
+                !memory.Read32(frameSp + 0x24U, &vzBits) ||
                 magic != kDropFrameMagic) {
                 return false;
             }
-            const uint32_t player = state.r[0];
-            const uint32_t playerSensor = FindHitSensor(memory, player, true, nullptr);
-            const uint32_t propSensor = FindHitSensor(memory, prop, false, "Body");
-            if (IsValidHeapPtr(prop) && IsValidHeapPtr(playerSensor) && IsValidHeapPtr(propSensor)) {
-                // Deliver SM3DL's native PlayerTouch message (msg=3) to the freshly
-                // appeared BlockPropeller so Mario immediately wears it if he isn't
-                // already wearing a box.
-                state.r[0] = prop;
-                state.r[1] = 3U;
-                state.r[2] = playerSensor;
-                state.r[3] = propSensor;
-                state.r[14] = kReserveDropPostPc;
-                return branchTo(mBuild->BlockPropellerReceiveMsgPc);
+            const uint32_t velPtr = state.r[0];
+            if (IsValidHeapPtr(velPtr)) {
+                (void)memory.Write32(velPtr + 0x00U, vxBits);
+                (void)memory.Write32(velPtr + 0x04U, vyBits);
+                (void)memory.Write32(velPtr + 0x08U, vzBits);
+            }
+            if (slotIdx < kBlockPropellerPoolCount) {
+                mStagePropellerInFlight[slotIdx] = IsValidHeapPtr(velPtr);
+                mStagePropellerFlightTicks[slotIdx] = 0U;
+                mStagePropellerVelPtr[slotIdx] = IsValidHeapPtr(velPtr) ? velPtr : 0U;
             }
             state.r[13] = frameSp + kDropFrameBytes;
             return branchTo(savedLr);
@@ -1396,82 +1643,152 @@ class Sm3dlCheats {
     }
 
     template <typename Memory>
-    static uint32_t FindHitSensor(Memory& memory, uint32_t actor, bool wantPlayerSensor,
-                                  const char* wantName) noexcept {
-        uint32_t keeper = 0U;
-        if (!IsValidHeapPtr(actor) || !memory.Read32(actor + 0x30U, &keeper) ||
-            !IsValidHeapPtr(keeper)) {
-            return 0U;
-        }
-        uint32_t countU = 0U, arr = 0U;
-        if (!memory.Read32(keeper + 0x04U, &countU) ||
-            !memory.Read32(keeper + 0x08U, &arr) || !IsValidHeapPtr(arr)) {
-            return 0U;
-        }
-        const uint32_t count = std::min<uint32_t>(countU, 64U);
-        uint32_t firstValid = 0U;
-        for (uint32_t i = 0U; i < count; ++i) {
-            uint32_t sensor = 0U;
-            if (!memory.Read32(arr + i * 4U, &sensor) || !IsValidHeapPtr(sensor)) continue;
-            if (firstValid == 0U) firstValid = sensor;
-            if (wantPlayerSensor) {
-                uint32_t type = 0U;
-                if (memory.Read32(sensor + 0x04U, &type) && (type == 1U || type == 15U)) {
-                    return sensor;
+    void UpdateInFlightPropellers(Memory& memory) noexcept {
+        for (size_t i = 0U; i < kBlockPropellerPoolCount; ++i) {
+            if (!mStagePropellerInFlight[i]) continue;
+            const uint32_t prop = mStageBlockPropellers[i];
+            const uint32_t velPtr = mStagePropellerVelPtr[i];
+            uint32_t vt = 0U, flagsWord = 0U, carrier = 0U, nk = 0U, curNerve = 0U, nextNerve = 0U;
+            const bool waiting =
+                IsValidHeapPtr(prop) && IsValidHeapPtr(velPtr) &&
+                ReadU32(memory, prop, vt) && vt == mBuild->BlockPropellerVtable &&
+                ReadU32(memory, prop + 0x54U, flagsWord) && (flagsWord & 0xFFU) == 0U &&
+                ReadU32(memory, prop + 0x60U, carrier) && carrier == 0U &&
+                ReadU32(memory, prop + 0x2CU, nk) && IsValidHeapPtr(nk) &&
+                ReadU32(memory, nk + 0x04U, curNerve) &&
+                ReadU32(memory, nk + 0x08U, nextNerve) &&
+                (curNerve == mBuild->BlockPropellerNrvWait ||
+                 nextNerve == mBuild->BlockPropellerNrvWait);
+            if (!waiting) {
+                if (IsValidHeapPtr(velPtr)) {
+                    (void)memory.Write32(velPtr + 0x00U, 0U);
+                    (void)memory.Write32(velPtr + 0x04U, 0U);
+                    (void)memory.Write32(velPtr + 0x08U, 0U);
                 }
+                mStagePropellerInFlight[i] = false;
+                mStagePropellerVelPtr[i] = 0U;
+                continue;
             }
-            if (wantName != nullptr) {
-                uint32_t namePtr = 0U;
-                if (!memory.Read32(sensor + 0x00U, &namePtr) || namePtr < 0x00100000U) continue;
-                bool match = true;
-                for (size_t j = 0U;; ++j) {
-                    uint8_t ch = 0U;
-                    if (!memory.Read8(namePtr + static_cast<uint32_t>(j), &ch) ||
-                        ch != static_cast<uint8_t>(wantName[j])) {
-                        match = false;
-                        break;
-                    }
-                    if (wantName[j] == '\0') break;
+            uint32_t vxBits = 0U, vyBits = 0U, vzBits = 0U;
+            if (!ReadU32(memory, velPtr + 0x00U, vxBits) ||
+                !ReadU32(memory, velPtr + 0x04U, vyBits) ||
+                !ReadU32(memory, velPtr + 0x08U, vzBits)) {
+                mStagePropellerInFlight[i] = false;
+                mStagePropellerVelPtr[i] = 0U;
+                continue;
+            }
+            float vx = std::bit_cast<float>(vxBits);
+            float vy = std::bit_cast<float>(vyBits);
+            float vz = std::bit_cast<float>(vzBits);
+
+            uint32_t collider = 0U;
+            const bool hasCollider =
+                ReadU32(memory, prop + 0x20U, collider) && IsValidHeapPtr(collider);
+            bool collidedGround = false;
+            bool collidedWall = false;
+            bool collidedCeil = false;
+            if (hasCollider) {
+                uint32_t gBits = 0U, wBits = 0U, cBits = 0U;
+                collidedGround = ReadU32(memory, collider + 0xC0U, gBits) &&
+                                 std::bit_cast<float>(gBits) >= 0.0F;
+                collidedWall = ReadU32(memory, collider + 0x14CU, wBits) &&
+                               std::bit_cast<float>(wBits) >= 0.0F;
+                collidedCeil = ReadU32(memory, collider + 0x1D8U, cBits) &&
+                               std::bit_cast<float>(cBits) >= 0.0F;
+            }
+
+            constexpr float kGravityPerTick = 1.5F;
+            constexpr float kTerminalFallSpeed = -35.0F;
+            vy = std::max(vy - kGravityPerTick, kTerminalFallSpeed);
+            if (collidedCeil && vy > 0.0F) {
+                vy = 0.0F;
+            }
+            if (collidedWall) {
+                vx = 0.0F;
+                vz = 0.0F;
+            }
+            ++mStagePropellerFlightTicks[i];
+            const bool timedOut = mStagePropellerFlightTicks[i] >= 180U;
+            const bool landed =
+                (hasCollider
+                     ? (mStagePropellerFlightTicks[i] >= 2U && collidedGround && vy <= 0.0F)
+                     : (mStagePropellerFlightTicks[i] >= 16U)) ||
+                timedOut;
+            if (landed) {
+                (void)memory.Write32(velPtr + 0x00U, 0U);
+                (void)memory.Write32(velPtr + 0x04U, 0U);
+                (void)memory.Write32(velPtr + 0x08U, 0U);
+                (void)WriteU8(memory, prop + 0x5AU, 1U); // al::offCollide (native resting state)
+                if (timedOut && hasCollider && !collidedGround) {
+                    // Thrown into a pit: mark the box dead so it returns cleanly
+                    // to the pool and does not keep Propeller vtable hooks armed.
+                    (void)WriteHostU32(memory, prop + 0x54U, flagsWord | 1U);
                 }
-                if (match) return sensor;
+                mStagePropellerInFlight[i] = false;
+                mStagePropellerVelPtr[i] = 0U;
+                continue;
             }
+            (void)memory.Write32(velPtr + 0x00U, std::bit_cast<uint32_t>(vx));
+            (void)memory.Write32(velPtr + 0x04U, std::bit_cast<uint32_t>(vy));
+            (void)memory.Write32(velPtr + 0x08U, std::bit_cast<uint32_t>(vz));
         }
-        // Match HitSensorKeeper::getSensor's single-sensor fast path.
-        if (!wantPlayerSensor && count == 1U) return firstValid;
-        return 0U;
     }
 
     template <typename Memory>
-    uint32_t SelectReadyBlockPropeller(Memory& memory) const noexcept {
+    uint32_t SelectReadyBlockPropeller(Memory& memory, size_t* outSlot = nullptr) const noexcept {
         uint32_t fallbackAlive = 0U;
-        for (const uint32_t prop : mStageBlockPropellers) {
+        size_t fallbackSlot = kBlockPropellerPoolCount;
+        for (size_t i = 0U; i < kBlockPropellerPoolCount; ++i) {
+            const uint32_t prop = mStageBlockPropellers[i];
             if (!IsValidHeapPtr(prop)) continue;
             uint32_t vt = 0U;
             if (!memory.Read32(prop, &vt) || vt != mBuild->BlockPropellerVtable) continue;
             uint32_t flagsWord = 0U;
             if (memory.Read32(prop + 0x54U, &flagsWord) && (flagsWord & 0xFFU) != 0U) {
+                if (outSlot != nullptr) *outSlot = i;
                 return prop; // Dead and ready to appear cleanly.
             }
             // Prefer an idle (uncarried) live box over one currently on Mario's head.
             uint32_t carrier = 0U;
             if (memory.Read32(prop + 0x60U, &carrier) && carrier == 0U && fallbackAlive == 0U) {
                 fallbackAlive = prop;
+                fallbackSlot = i;
             }
         }
+        if (outSlot != nullptr) *outSlot = fallbackSlot;
         return fallbackAlive;
     }
 
     template <typename Memory>
     void SyncRuntimeHooks(Memory& memory, uint8_t reserveItem, bool hideTimer,
                           bool alwaysShowCoins) noexcept {
-        const bool wantStageHook = (reserveItem != 0U);
+        // Keep the StageInit hook armed so entering a course with Reserve item
+        // off still pre-builds the dead Super Star / BlockPropeller actors and
+        // 3D HUD icons inside StageScene::init (where SceneHeap and executors
+        // are open), allowing instant mid-course switching via L3+R3.
+        const bool wantStageHook = true;
         const bool wantDropHook =
             (reserveItem == kReserveSuperStar || reserveItem == kReservePropellerBox ||
              mLatchedCustomReserveItem == kReserveSuperStar ||
              mLatchedCustomReserveItem == kReservePropellerBox);
-        const bool wantTimerHook = hideTimer;
+        const bool wantTimerHook = hideTimer || mTimerRestorePending;
         const bool wantItemStockHook =
-            (reserveItem != 0U || mLatchedCustomReserveItem != 0U || mStagePropellerBladesAlive);
+            (reserveItem != 0U || mLatchedCustomReserveItem != 0U ||
+             mStagePropellerBladesAlive || HasInFlightPropeller());
+        bool hasWaitingProp = false;
+        for (uint32_t prop : mStageBlockPropellers) {
+            uint32_t vt = 0U, flagsWord = 0U, carrier = 0U;
+            if (IsValidHeapPtr(prop) &&
+                ReadU32(memory, prop, vt) && vt == mBuild->BlockPropellerVtable &&
+                ReadU32(memory, prop + 0x54U, flagsWord) && (flagsWord & 0xFFU) == 0U &&
+                ReadU32(memory, prop + 0x60U, carrier) && carrier == 0U) {
+                hasWaitingProp = true;
+                break;
+            }
+        }
+        const bool wantPropEquipHook =
+            (reserveItem == kReservePropellerBox || mLatchedCustomReserveItem == kReservePropellerBox ||
+             HasInFlightPropeller() || hasWaitingProp);
 
         PatchSlotIfMatched(memory, mBuild->PartsMakeActorDeadSlot, mBuild->PartsMakeActorDeadPc,
                            kStageInitPrePc, wantStageHook, mStats.StageInitHookPatched);
@@ -1481,6 +1798,13 @@ class Sm3dlCheats {
                            kTimerLayoutMovementPc, wantTimerHook, mStats.TimerLayoutHookPatched);
         PatchSlotIfMatched(memory, mBuild->ItemStockLayoutMovementSlot, mBuild->LayoutActorMovementPc,
                            kItemStockMovementPrePc, wantItemStockHook, mStats.ItemStockLayoutHookPatched);
+        bool attackPatched = mStats.PropellerEquipHookPatched;
+        bool recvPatched = mStats.PropellerEquipHookPatched;
+        PatchSlotIfMatched(memory, mBuild->BlockPropellerAttackSensorSlot, mBuild->BlockPropellerAttackSensorPc,
+                           kPropellerAttackSensorPc, wantPropEquipHook, attackPatched);
+        PatchSlotIfMatched(memory, mBuild->BlockPropellerReceiveMsgSlot, mBuild->BlockPropellerReceiveMsgPc,
+                           kPropellerReceiveMsgPc, wantPropEquipHook, recvPatched);
+        mStats.PropellerEquipHookPatched = (attackPatched || recvPatched);
         bool waitPatched = mStats.CoinCounterHookPatched;
         bool appearPatched = mStats.CoinCounterHookPatched;
         bool hidePatched = mStats.CoinCounterHookPatched;
@@ -1604,6 +1928,7 @@ class Sm3dlCheats {
     uint8_t mLatchedCustomReserveItem = 0U;
     bool mActiveHideTimer = false;
     bool mTimerHiddenActive = false;
+    bool mTimerRestorePending = false;
     bool mInStageInitHook = false;
     bool mInItemStockSync = false;
     uint32_t mStageTimerLayout = 0U;
@@ -1615,16 +1940,19 @@ class Sm3dlCheats {
     uint32_t mStagePropellerBladesIconParts = 0U;
     bool mStagePropellerBladesAlive = false;
     std::array<uint32_t, kBlockPropellerPoolCount> mStageBlockPropellers{};
+    std::array<bool, kBlockPropellerPoolCount> mStagePropellerInFlight{};
+    std::array<uint32_t, kBlockPropellerPoolCount> mStagePropellerFlightTicks{};
+    std::array<uint32_t, kBlockPropellerPoolCount> mStagePropellerVelPtr{};
 };
 
 inline constexpr std::array<StarboardCtr::TitleCheatOption, 3> kSm3dlFreezeTimerOptions{{
-    {"off", std::nullopt},
+    {"Off", std::nullopt},
     {"Freeze", std::string_view("1")},
     {"Freeze + hide", std::string_view("2")},
 }};
 
 inline constexpr std::array<StarboardCtr::TitleCheatOption, 8> kSm3dlReserveItemOptions{{
-    {"off", std::nullopt},
+    {"Off", std::nullopt},
     {"Mushroom", std::string_view("1")},
     {"Fire Flower", std::string_view("2")},
     {"Super Leaf", std::string_view("3")},
@@ -1640,7 +1968,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 4> kSm3dlCheatRows{
     {"cheat_inf_lives", "cheat_inf_lives", "SM3DL_CHEAT_INF_LIVES", "Infinite lives",
      "Keep your lives at 99", {}},
     {"cheat_freeze_timer", "cheat_freeze_timer", "SM3DL_CHEAT_FREEZE_TIMER", "Freeze timer",
-     "Stop the course timer from counting down, or hide it", kSm3dlFreezeTimerOptions},
+     "Stop the timer from counting down, or hide it", kSm3dlFreezeTimerOptions},
     {"cheat_reserve_item", "cheat_reserve_item", "SM3DL_CHEAT_RESERVE_ITEM", "Reserve item",
      "Keep this item continuously available in the reserve slot", kSm3dlReserveItemOptions},
 }};
@@ -1677,7 +2005,8 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
     };
     provider.ShouldUpdate = []() noexcept -> bool {
         const auto& st = detail::CheatsState();
-        return st.Config.AnyEnabled() || st.Engine.HasPatchedHooks();
+        return !st.Engine.GetStats().SignatureChecked ||
+               st.Config.AnyEnabled() || st.Engine.HasActiveGameplayHooks();
     };
     provider.ResetIdleState = []() noexcept {
         detail::CheatsState().Engine.ResetTimerLatch();
@@ -1698,6 +2027,9 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
                               uint32_t* nextPc) noexcept -> bool {
         auto mem = memory;
         return detail::CheatsState().Engine.ExecuteHook(pc, state, mem, nextPc);
+    };
+    provider.IsCourseTimerHidden = []() noexcept -> bool {
+        return detail::CheatsState().Config.HideTimer;
     };
     return provider;
 }
