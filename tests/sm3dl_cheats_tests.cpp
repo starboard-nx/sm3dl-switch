@@ -160,6 +160,9 @@ struct SyntheticSm3dl {
         Mem.PutU32(build.PartsMakeActorDeadSlot, build.PartsMakeActorDeadPc);
         Mem.PutU32(build.KinokoAppearFromStockSlot, build.KinokoAppearFromStockPc);
         Mem.PutU32(build.CounterTimeLimitMovementSlot, build.LayoutActorMovementPc);
+        Mem.PutU32(build.StageResultNrvAppearSlot, build.StageResultNrvAppearPc);
+        Mem.PutU32(build.StageResultNrvCountDownSlot, build.StageResultNrvCountDownPc);
+        Mem.PutU32(build.StageResultNrvEndSlot, build.StageResultNrvEndPc);
         Mem.PutU32(build.BlockPropellerAttackSensorSlot, build.BlockPropellerAttackSensorPc);
         Mem.PutU32(build.BlockPropellerReceiveMsgSlot, build.BlockPropellerReceiveMsgPc);
         Mem.PutU32(build.ItemStockLayoutMovementSlot, build.LayoutActorMovementPc);
@@ -1239,6 +1242,278 @@ int main() {
                 naSim.Mem.GetU32(naInfo.CoinCounterNrvWaitSlot) == naInfo.CoinCounterNrvWaitPc &&
                 naSim.Mem.GetU32(naInfo.CoinCounterNrvHideSlot) == naInfo.CoinCounterNrvHidePc,
                 "NA build must restore exact -8 byte shifted CoinCounterController nerve PCs");
+    }
+
+    // 9. Freeze + hide timer Course Clear (StageResult) and CounterTimeLimit::NrvStop
+    //    across BOTH EU/JP (build 0) and NA v0.3.0 (build 1):
+    //    - Freeze-only leaves StageResult nerve slots untouched.
+    //    - Freeze + hide patches StageResult NrvAppear / NrvCountDown / NrvEnd, hides
+    //      StageResult's separate CounterCoin (+0x10) and CounterTimeLimit (+0x14)
+    //      result layouts, advances NrvCountDown straight to NrvCountDownEndWait, and
+    //      skips sceneState + 0x18 writes while CounterTimeLimit is in NrvStop.
+    //    - Turning HideTimer off restores visibility on both StageResult layouts and
+    //      unpatches every timer/result vtable slot cleanly.
+    for (size_t build = 0U; build < 2U; ++build) {
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        const uint32_t expectedAppearPc = (build == 0U) ? 0x0018CA9CU : 0x0018CA94U;
+        const uint32_t expectedCountPc = (build == 0U) ? 0x00369DE8U : 0x00369DE0U;
+        const uint32_t expectedEndPc = (build == 0U) ? 0x00369D18U : 0x00369D10U;
+        Require(info.StageResultVtable == 0x003CE674U &&
+                info.StageResultNrvAppearSlot == 0x003B22CCU &&
+                info.StageResultNrvAppearPc == expectedAppearPc &&
+                info.StageResultNrvCountDownSlot == 0x003B22DCU &&
+                info.StageResultNrvCountDownPc == expectedCountPc &&
+                info.StageResultNrvCountDownEndWait == 0x003F1120U &&
+                info.StageResultNrvEndSlot == 0x003B22FCU &&
+                info.StageResultNrvEndPc == expectedEndPc &&
+                info.CounterTimeLimitNrvStop == 0x003F115CU,
+                "StageResult and CounterTimeLimit::NrvStop addresses must match EU/JP and NA builds");
+
+        const uint32_t kTimerActor = 0x09040000U;
+        const uint32_t kTimerNk = 0x09040080U;
+        const uint32_t kTimerKeeper = 0x09040100U;
+        const uint32_t kTimerLayout = 0x09040200U;
+        const uint32_t kTimerRootPane = 0x09040300U;
+        sim.Mem.PutU32(kTimerActor, info.CounterTimeLimitVtable);
+        sim.Mem.PutU32(kTimerActor + 0x14U, kTimerNk);
+        sim.Mem.PutU32(kTimerActor + 0x18U, kTimerKeeper);
+        sim.Mem.PutU32(kTimerNk + 0x04U, 0x003F1150U); // CounterTimeLimit NrvCountDown
+        sim.Mem.PutU32(kTimerKeeper + 0x0CU, kTimerLayout);
+        sim.Mem.PutU32(kTimerLayout + 0x10U, kTimerRootPane);
+        sim.Mem.MapRange(kTimerRootPane, 0xC0U);
+        sim.Mem.PutU8(kTimerRootPane + 0xB7U, 0x01U);
+
+        const uint32_t kStageResult = 0x09050000U;
+        const uint32_t kResultNk = 0x09050080U;
+        const uint32_t kResCoinActor = 0x09050100U;
+        const uint32_t kResCoinKeeper = 0x09050180U;
+        const uint32_t kResCoinLayout = 0x09050200U;
+        const uint32_t kResCoinRoot = 0x09050300U;
+        const uint32_t kResTimeActor = 0x09050400U;
+        const uint32_t kResTimeKeeper = 0x09050480U;
+        const uint32_t kResTimeLayout = 0x09050500U;
+        const uint32_t kResTimeRoot = 0x09050600U;
+        sim.Mem.MapRange(kResCoinActor, 0x30U);
+        sim.Mem.MapRange(kResTimeActor, 0x30U);
+        sim.Mem.PutU32(kStageResult, info.StageResultVtable);
+        sim.Mem.PutU32(kStageResult + 0x10U, kResCoinActor);
+        sim.Mem.PutU32(kStageResult + 0x14U, kResTimeActor);
+        sim.Mem.PutU32(kResultNk + 0x00U, kStageResult);
+        sim.Mem.PutU32(kResultNk + 0x08U, 0U);
+        sim.Mem.PutU32(kResCoinActor + 0x18U, kResCoinKeeper);
+        sim.Mem.PutU8(kResCoinActor + 0x2CU, 1U); // alive during Course Clear
+        sim.Mem.PutU32(kResCoinKeeper + 0x0CU, kResCoinLayout);
+        sim.Mem.PutU32(kResCoinLayout + 0x10U, kResCoinRoot);
+        sim.Mem.MapRange(kResCoinRoot, 0xC0U);
+        sim.Mem.PutU8(kResCoinRoot + 0xB7U, 0x03U);
+        sim.Mem.PutU32(kResTimeActor + 0x18U, kResTimeKeeper);
+        sim.Mem.PutU8(kResTimeActor + 0x2CU, 1U); // alive during Course Clear
+        sim.Mem.PutU32(kResTimeKeeper + 0x0CU, kResTimeLayout);
+        sim.Mem.PutU32(kResTimeLayout + 0x10U, kResTimeRoot);
+        sim.Mem.MapRange(kResTimeRoot, 0xC0U);
+        sim.Mem.PutU8(kResTimeRoot + 0xB7U, 0x05U);
+
+        Sm3dlCheats cheats;
+        // Freeze-only must leave StageResult untouched.
+        Sm3dlCheatConfig freezeOnly{};
+        freezeOnly.FreezeTimer = true;
+        cheats.Update(sim.Mem, freezeOnly);
+        Require(!cheats.GetStats().StageResultHookPatched &&
+                sim.Mem.GetU32(info.StageResultNrvAppearSlot) == expectedAppearPc &&
+                sim.Mem.GetU32(info.StageResultNrvCountDownSlot) == expectedCountPc &&
+                sim.Mem.GetU32(info.StageResultNrvEndSlot) == expectedEndPc,
+                "Freeze-only must not patch StageResult nerve slots");
+
+        // Enable Freeze + hide -> patches CounterTimeLimit + StageResult slots.
+        Sm3dlCheatConfig hideCfg{};
+        hideCfg.FreezeTimer = true;
+        hideCfg.HideTimer = true;
+        cheats.Update(sim.Mem, hideCfg);
+        Require(cheats.GetStats().TimerLayoutHookPatched &&
+                cheats.GetStats().StageResultHookPatched &&
+                cheats.HandlesPc(Sm3dlCheats::kStageResultAppearPc) &&
+                cheats.HandlesPc(Sm3dlCheats::kStageResultCountDownPc) &&
+                cheats.HandlesPc(Sm3dlCheats::kStageResultEndPc) &&
+                sim.Mem.GetU32(info.StageResultNrvAppearSlot) == Sm3dlCheats::kStageResultAppearPc &&
+                sim.Mem.GetU32(info.StageResultNrvCountDownSlot) == Sm3dlCheats::kStageResultCountDownPc &&
+                sim.Mem.GetU32(info.StageResultNrvEndSlot) == Sm3dlCheats::kStageResultEndPc,
+                "Freeze + hide must patch all three StageResult nerve slots");
+
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        FakeState st{};
+        uint32_t next = 0U;
+
+        // Gameplay CounterTimeLimit tick captures mStageTimerLayout and hides it.
+        st.r[0] = kTimerActor;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kTimerLayoutMovementPc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc &&
+                sim.Mem.GetU8(kTimerRootPane + 0xB7U) == 0x00U,
+                "Freeze + hide hides gameplay CounterTimeLimit");
+
+        // While CounterTimeLimit is in NrvStop (Goal / Cutscene / Pause), FreezeTimer
+        // does not rewrite sceneState + 0x18; resuming NrvCountDown re-engages freeze.
+        sim.Mem.PutU32(kTimerNk + 0x04U, info.CounterTimeLimitNrvStop);
+        const uint64_t writesBeforeStop = cheats.GetStats().TimerWrites;
+        sim.Mem.PutS32(sim.SceneState + 0x18U, 4200);
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetS32(sim.SceneState + 0x18U) == 4200 &&
+                cheats.GetStats().TimerWrites == writesBeforeStop,
+                "FreezeTimer must skip writes while CounterTimeLimit is in NrvStop");
+        sim.Mem.PutU32(kTimerNk + 0x04U, 0x003F1150U); // back to NrvCountDown
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetS32(sim.SceneState + 0x18U) == 4400 &&
+                cheats.GetStats().TimerWrites == writesBeforeStop + 1U,
+                "FreezeTimer resumes enforcing latched ticks once NrvCountDown resumes");
+
+        // Course Clear StageResult::NrvAppear hides both result layouts and tail-calls exeAppear.
+        st = {};
+        st.r[1] = kResultNk;
+        st.r[14] = 0x00280444U;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultAppearPc, st, sim.Mem, &next) &&
+                next == expectedAppearPc &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "StageResult NrvAppear must hide result coin/timer layouts and tail-call exeAppear");
+
+        // Course Clear StageResult::NrvCountDown skips the hidden timer tally by writing
+        // NrvCountDownEndWait (0x003F1120) to nk + 0x08 and returning directly to lr.
+        st = {};
+        st.r[1] = kResultNk;
+        st.r[14] = 0x00280555U;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultCountDownPc, st, sim.Mem, &next) &&
+                next == 0x00280555U &&
+                sim.Mem.GetU32(kResultNk + 0x08U) == info.StageResultNrvCountDownEndWait,
+                "StageResult NrvCountDown must advance straight to NrvCountDownEndWait while hidden");
+
+        // Course Clear StageResult::NrvEnd keeps both layouts hidden and tail-calls exeEnd.
+        st = {};
+        st.r[1] = kResultNk;
+        st.r[14] = 0x00280666U;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultEndPc, st, sim.Mem, &next) &&
+                next == expectedEndPc &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "StageResult NrvEnd must keep result layouts hidden and tail-call exeEnd");
+
+        // While Course Clear layouts remain alive, Update() keeps them hidden; once
+        // ProductSequence kills them (mIsAlive == 0), Update() restores bit 0 cleanly so
+        // persistent StageResult layouts never bake hidden flags into later savestates.
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "alive StageResult layouts must stay hidden while HideTimer is on");
+        sim.Mem.PutU8(kResCoinActor + 0x2CU, 0U);
+        sim.Mem.PutU8(kResTimeActor + 0x2CU, 0U);
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U &&
+                cheats.GetStats().StageResultHookPatched,
+                "killed StageResult layouts restore visibility while hooks stay armed for next course");
+
+        // Re-entering Course Clear hides them again, and disabling HideTimer mid-Course-Clear
+        // restores visibility on CounterTimeLimit + both StageResult layouts immediately.
+        sim.Mem.PutU8(kResCoinActor + 0x2CU, 1U);
+        sim.Mem.PutU8(kResTimeActor + 0x2CU, 1U);
+        st = {};
+        st.r[1] = kResultNk;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultAppearPc, st, sim.Mem, &next) &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "subsequent Course Clear must hide StageResult layouts again");
+
+        Sm3dlCheatConfig offCfg{};
+        cheats.Update(sim.Mem, offCfg);
+        Require(sim.Mem.GetU8(kTimerRootPane + 0xB7U) == 0x01U &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U &&
+                sim.Mem.GetU32(info.CounterTimeLimitMovementSlot) == info.LayoutActorMovementPc &&
+                sim.Mem.GetU32(info.StageResultNrvAppearSlot) == expectedAppearPc &&
+                sim.Mem.GetU32(info.StageResultNrvCountDownSlot) == expectedCountPc &&
+                sim.Mem.GetU32(info.StageResultNrvEndSlot) == expectedEndPc &&
+                !cheats.HasActiveGameplayHooks(),
+                "disabling HideTimer must restore StageResult + CounterTimeLimit visibility and unpatch");
+
+        // Mid-Course-Clear savestate restore with HideTimer off restores StageResult layouts
+        // on the first StageResult hook tick and disarms all hooks cleanly.
+        sim.Mem.PutU8(kResCoinRoot + 0xB7U, 0x02U);
+        sim.Mem.PutU8(kResTimeRoot + 0xB7U, 0x04U);
+        cheats.NoteStateRestored();
+        cheats.Update(sim.Mem, offCfg);
+        Require(cheats.GetStats().StageResultHookPatched &&
+                sim.Mem.GetU32(info.StageResultNrvEndSlot) == Sm3dlCheats::kStageResultEndPc,
+                "NoteStateRestored with HideTimer off must arm StageResult restore hook");
+        st = {};
+        st.r[1] = kResultNk;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultEndPc, st, sim.Mem, &next) &&
+                next == expectedEndPc &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U,
+                "StageResult restore hook must re-show hidden savestate layouts");
+        cheats.Update(sim.Mem, offCfg);
+        Require(!cheats.HasActiveGameplayHooks() &&
+                sim.Mem.GetU32(info.StageResultNrvAppearSlot) == expectedAppearPc &&
+                sim.Mem.GetU32(info.StageResultNrvCountDownSlot) == expectedCountPc &&
+                sim.Mem.GetU32(info.StageResultNrvEndSlot) == expectedEndPc &&
+                sim.Mem.GetU32(info.CounterTimeLimitMovementSlot) == info.LayoutActorMovementPc,
+                "after savestate restore re-shows StageResult, all timer/result hooks disarm");
+    }
+
+    // 10. Gameplay haptics suppression tracks active playable course state cleanly:
+    //     - Unknown build fails open (false).
+    //     - Outside course (File Select / World Map, mStageName == 0) -> suppressed (true).
+    //     - TitleStage (Title Screen diorama) -> suppressed (true).
+    //     - Playable courses (FirstStage, Special1GrassStage) -> active (false).
+    //     - Exit back to World Map -> suppressed (true); NoteStateRestored resets cleanly.
+    {
+        FakeMemory unknown;
+        Sm3dlCheats unknownCheats;
+        Sm3dlCheatConfig off{};
+        unknownCheats.Update(unknown, off);
+        Require(!unknownCheats.IsGameplayHapticsSuppressed(),
+                "unknown build must fail open for gameplay haptics");
+
+        SyntheticSm3dl sim(0U);
+        constexpr uint32_t kTitleName = 0x09640000U;
+        constexpr uint32_t kFirstName = 0x09640040U;
+        sim.Mem.PutCString(kTitleName, "TitleStage");
+        sim.Mem.PutCString(kFirstName, "FirstStage");
+
+        // Boot on World Map / File Select (mStageName == 0) with all cheats off.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0U);
+        Sm3dlCheats cheats;
+        cheats.Update(sim.Mem, off);
+        Require(cheats.IsGameplayHapticsSuppressed(),
+                "outside course (File Select / World Map) must suppress gameplay haptics on boot");
+
+        // Title Screen interactive diorama (TitleStage) stays suppressed.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kTitleName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 0);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.IsGameplayHapticsSuppressed(),
+                "TitleStage must suppress gameplay haptics");
+
+        // Entering a playable course enables gameplay haptics.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kFirstName);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 1);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                !cheats.IsGameplayHapticsSuppressed(),
+                "playable course must allow gameplay haptics");
+
+        // Exiting back to World Map suppresses gameplay haptics again.
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0U);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                cheats.IsGameplayHapticsSuppressed(),
+                "exiting course to World Map must suppress gameplay haptics");
+
+        cheats.NoteStateRestored();
+        Require(!cheats.IsGameplayHapticsSuppressed(),
+                "NoteStateRestored must reset haptics suppression until next observation");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");
