@@ -55,10 +55,10 @@
 //   6. StageResult NrvAppear/NrvCountDown/NrvEnd::vtable[0] (execute):
 //      StageResult owns separate LayoutActor("CounterCoin") (+0x10) and
 //      LayoutActor("CounterTimeLimit") (+0x14) instances for the yellow Course
-//      Clear curtain tally. While "Freeze + hide" is active, keeps both result
-//      counter layouts hidden and advances NrvCountDown straight to
-//      NrvCountDownEndWait so the hidden frozen timer never pops in at
-//      top-right or runs a spurious tally.
+//      Clear curtain tally. While "Freeze + hide" is active, keeps only the
+//      result CounterTimeLimit (+0x14) hidden (leaving CounterCoin visible on
+//      the yellow curtain) and advances NrvCountDown straight to
+//      NrvCountDownEndWait so no frozen timer-to-coin bonus countdown runs.
 //
 // Unknown builds fail signature verification and are left untouched.
 
@@ -639,7 +639,7 @@ class Sm3dlCheats {
             return;
         }
 
-        // Restore hidden course timer and StageResult layouts immediately when HideTimer is turned off.
+        // Restore hidden course timer and StageResult timer layout immediately when HideTimer is turned off.
         if (!config.HideTimer && mTimerHiddenActive) {
             if (IsValidHeapPtr(mStageTimerLayout)) {
                 uint32_t vt = 0U;
@@ -730,6 +730,9 @@ class Sm3dlCheats {
             mTimerHiddenActive = false;
             mTimerRestorePending = false;
             const bool hadStageResultHidden = mStageResultHiddenActive || mStageResultRestorePending;
+            if (mStageResultHiddenActive && IsValidHeapPtr(mStageResultActor)) {
+                (void)SetStageResultLayoutsVisible(memory, mStageResultActor, true);
+            }
             mStageResultActor = 0U;
             mStageResultHiddenActive = false;
             mStageResultRestorePending = false;
@@ -958,9 +961,10 @@ class Sm3dlCheats {
         // StageResult creates its own LayoutActor("CounterCoin") (+0x10) and
         // LayoutActor("CounterTimeLimit") (+0x14) with base LayoutActor vtable
         // (distinct from gameplay CounterTimeLimit). While "Freeze + hide" is on,
-        // hide both result counters across Appear/End and advance NrvCountDown
-        // straight to NrvCountDownEndWait so the hidden frozen timer never pops in
-        // at top-right or plays a spurious bonus countdown over the yellow curtain.
+        // hide only the result CounterTimeLimit (+0x14) across Appear/End so
+        // CounterCoin glides onto the yellow curtain cleanly, and advance
+        // NrvCountDown straight to NrvCountDownEndWait so the hidden frozen timer
+        // never pops in at top-right or plays a spurious bonus countdown.
         if (pc == kStageResultAppearPc || pc == kStageResultCountDownPc || pc == kStageResultEndPc) {
             const uint32_t nk = state.r[1];
             uint32_t stageResult = 0U;
@@ -2092,17 +2096,13 @@ class Sm3dlCheats {
         if (!ReadU32(memory, stageResult, vt) || vt != mBuild->StageResultVtable) {
             return false;
         }
-        uint32_t coinLayout = 0U;
         uint32_t timeLayout = 0U;
-        uint8_t coinAlive = 0U;
         uint8_t timeAlive = 0U;
-        if (!ReadU32(memory, stageResult + 0x10U, coinLayout) || !IsValidHeapPtr(coinLayout) ||
-            !ReadU32(memory, stageResult + 0x14U, timeLayout) || !IsValidHeapPtr(timeLayout) ||
-            !ReadU8(memory, coinLayout + 0x2CU, coinAlive) ||
+        if (!ReadU32(memory, stageResult + 0x14U, timeLayout) || !IsValidHeapPtr(timeLayout) ||
             !ReadU8(memory, timeLayout + 0x2CU, timeAlive)) {
             return false;
         }
-        return coinAlive == 0U && timeAlive == 0U;
+        return timeAlive == 0U;
     }
 
     template <typename Memory>
@@ -2115,16 +2115,11 @@ class Sm3dlCheats {
         if (!ReadU32(memory, stageResult, vt) || vt != mBuild->StageResultVtable) {
             return false;
         }
-        bool anyUpdated = false;
-        uint32_t coinLayout = 0U;
-        if (ReadU32(memory, stageResult + 0x10U, coinLayout) && IsValidHeapPtr(coinLayout)) {
-            anyUpdated |= SetLayoutActorVisible(memory, coinLayout, visible);
-        }
         uint32_t timeLayout = 0U;
-        if (ReadU32(memory, stageResult + 0x14U, timeLayout) && IsValidHeapPtr(timeLayout)) {
-            anyUpdated |= SetLayoutActorVisible(memory, timeLayout, visible);
+        if (!ReadU32(memory, stageResult + 0x14U, timeLayout) || !IsValidHeapPtr(timeLayout)) {
+            return false;
         }
-        return anyUpdated;
+        return SetLayoutActorVisible(memory, timeLayout, visible);
     }
 
     template <typename Memory>
