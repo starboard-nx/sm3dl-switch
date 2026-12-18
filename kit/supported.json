@@ -2,19 +2,29 @@
   "comment": "Game versions the kit can build, identified by the SHA-256 of the decompressed ExeFS .code (code.bin) and of the ExHeader of the player's own decrypted dump. Only hashes; no game data.",
   "versions": [
     {
-      "name": "Europe, v0 (CTR-P-AREP, title 0004000000053F00)",
+      "name": "Europe (Rev 0 / Rev 1 / Rev 2, CTR-P-AREP, title 0004000000053F00)",
       "code_sha256": "e1d7e188ff88467df776c17cec45c44857fadf5b699944baa8cddcae7d939e64",
       "exheader_sha256": "f5268dc8ded67760359a9290d835daa0b7b2ae07c318dfd3f7076a781083b229"
     },
     {
-      "name": "Japan, v0 (CTR-P-AREJ, title 0004000000054100)",
+      "name": "Japan (Rev 0 / Rev 1 / Rev 2, CTR-P-AREJ, title 0004000000054100)",
       "code_sha256": "885dcaed5994076732b1f99e452a6f06493c23464ae0509ebbf44b8c6fd614a7",
       "exheader_sha256": "a3a68980446e645315f8f35b75d292628c02de28a07c8a8f02a91454cd8f25c6"
     },
     {
-      "name": "North America, title version 0.3.0 (CTR-P-AREE, title 0004000000054000)",
+      "name": "North America (Rev 0 / Rev 1, CTR-P-AREE, title 0004000000054000)",
       "code_sha256": "c705711154b1c514d7a0b5d133fabff42834110b198bd4cf86397d0d1c1597e9",
       "exheader_sha256": "ebbb4471594173817b4f0972f3653ca02e60fcc88846bcbb1df46a069a308c31"
+    },
+    {
+      "name": "Korea (CTR-P-AREK, title 0004000000089D00)",
+      "code_sha256": "820940dc19b86f8d47515973d9f1484c4efc0571a729c294e85b53e5097fda56",
+      "exheader_sha256": "d83e3c5625873753afc06f0d9187e1ea15dda9e8486cccbbe356d113dbeb0237"
+    },
+    {
+      "name": "Taiwan (CTR-P-AREW, title 0004000000089E00)",
+      "code_sha256": "6207415ee0c6d2dff53d65b39cc2b05318a3b25e62e39639ab2a7243d96357f0",
+      "exheader_sha256": "4aee853b737151c75625f1d0777051d9ab36f5ea23cb681846c5830a5caaf09f"
     }
   ]
 }

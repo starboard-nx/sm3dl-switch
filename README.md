@@ -4,9 +4,11 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 > [!IMPORTANT]
 > **No game files are included.** You must supply a decrypted copy of your own legally dumped game:
-> - **Europe** v0 (`CTR-P-AREP`)
-> - **Japan** v0 (`CTR-P-AREJ`)
-> - **North America** v0.3.0 (`CTR-P-AREE`)
+> - **Europe** Rev 0 / Rev 1 / Rev 2 (`CTR-P-AREP`)
+> - **North America** Rev 0 / Rev 1 (`CTR-P-AREE`)
+> - **Japan** Rev 0 / Rev 1 / Rev 2 (`CTR-P-AREJ`)
+> - **Korea** (`CTR-P-AREK`)
+> - **Taiwan** (`CTR-P-AREW`)
 >
 > Accepted formats: `.3ds`, `.cci`, `.cia`, `.cxi`, or an extracted folder. Encrypted dumps are rejected.
 
