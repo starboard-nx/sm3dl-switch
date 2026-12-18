@@ -167,6 +167,7 @@ struct SyntheticSm3dl {
         Mem.PutU32(build.BlockPropellerReceiveMsgSlot, build.BlockPropellerReceiveMsgPc);
         Mem.PutU32(build.ItemStockLayoutMovementSlot, build.LayoutActorMovementPc);
         Mem.PutU32(build.PlayerNoDamageIsNoDamageSlot, build.PlayerNoDamageIsNoDamageOrigPc);
+        Mem.PutU32(build.CoinCollectKillSlot, build.CoinCollectKillOrigPc);
         const uint32_t app = 0x08100000U;
         const uint32_t a1 = 0x08200000U;
         const uint32_t a2 = 0x08300000U;
@@ -224,8 +225,11 @@ int main() {
         Require(!off.AnyEnabled(), "default cheat config must have AnyEnabled == false");
         cheats.Update(sim.Mem, off);
         Require(cheats.GetStats().SignatureMatches && cheats.GetStats().StageInitHookPatched &&
+                cheats.GetStats().CoinCollectKillHookPatched &&
+                sim.Mem.GetU32(Sm3dlCheats::kKnownBuilds[0].CoinCollectKillSlot) ==
+                    Sm3dlCheats::kCoinCollectKillPc &&
                 !cheats.HasActiveGameplayHooks(),
-                "first all-off Update arms only StageInitHookPatched");
+                "first all-off Update arms only StageInit and CoinCollectKill passive hooks");
         const uint64_t readsAfterBoot = sim.Mem.Reads;
         const uint64_t writesAfterBoot = sim.Mem.Writes;
         cheats.Update(sim.Mem, off);
@@ -778,7 +782,9 @@ int main() {
         const auto provider = MakeSm3dlCheatsProvider();
         Require(provider.Rows.size() == 5U && provider.OnSettingChanged != nullptr &&
                 provider.ShouldUpdate != nullptr && provider.Update != nullptr &&
-                provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr,
+                provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr &&
+                provider.RepeatStarMedalEvent != nullptr &&
+                provider.CurrentStageName != nullptr,
                 "SM3DL cheats provider must expose 5 rows and hooks");
         Require(provider.Rows[0].Key == "always_show_coins" &&
                 provider.Rows[0].Category == "Display",
@@ -787,6 +793,15 @@ int main() {
                 provider.Rows[2].Options.size() == 3U &&
                 provider.Rows[2].Options[2].Name == "Freeze + hide",
                 "Freeze timer row must expose off / Freeze / Freeze + hide");
+        Require(provider.Rows[3].Key == "cheat_reserve_item" &&
+                provider.Rows[3].Options.size() == 9U &&
+                provider.Rows[3].Options[6].Name == "Super Star" &&
+                provider.Rows[3].Options[6].FileValue == std::string_view("6") &&
+                provider.Rows[3].Options[7].Name == "Propeller Box" &&
+                provider.Rows[3].Options[7].FileValue == std::string_view("7") &&
+                provider.Rows[3].Options[8].Name == "P-Wing" &&
+                provider.Rows[3].Options[8].FileValue == std::string_view("8"),
+                "Reserve item row must preserve 6=Super Star, 7=Propeller Box and append 8=P-Wing");
         Require(provider.Rows[4].Key == "cheat_invincible" &&
                 provider.Rows[4].File == "cheat_invincible" &&
                 provider.Rows[4].EnvVar == "SM3DL_CHEAT_INVINCIBLE" &&
@@ -970,6 +985,41 @@ int main() {
                 !provider.ShouldUpdate(),
                 "disabling Invincible must unpatch PlayerNoDamage::vtable[7] and go idle");
 
+        // OnSettingChanged("cheat_reserve_item", ...) preserves 6=Super Star,
+        // 7=Propeller Box, accepts 8=P-Wing (writing native ID 6 without arming drop
+        // hook), and clamps values above kMaxReserveItem to 8 and below 0 to 0.
+        sim.Mem.PutS32(sim.SceneState + 0x20U, 1);
+        provider.OnSettingChanged("cheat_reserve_item", 6);
+        provider.Update(mem);
+        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == Sm3dlCheats::kReserveMushroom &&
+                sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kReserveMushroom &&
+                sim.Mem.GetU32(b0.KinokoAppearFromStockSlot) == Sm3dlCheats::kReserveDropPrePc,
+                "provider Reserve item 6 must remain Super Star on native slot 1");
+        provider.OnSettingChanged("cheat_reserve_item", 7);
+        provider.Update(mem);
+        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == Sm3dlCheats::kReserveMushroom &&
+                sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kReserveMushroom &&
+                sim.Mem.GetU32(b0.KinokoAppearFromStockSlot) == Sm3dlCheats::kReserveDropPrePc,
+                "provider Reserve item 7 must remain Propeller Box on native slot 1");
+        provider.OnSettingChanged("cheat_reserve_item", 8);
+        provider.Update(mem);
+        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == Sm3dlCheats::kNativePatapataWing &&
+                sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kNativePatapataWing &&
+                sim.Mem.GetU32(b0.KinokoAppearFromStockSlot) == b0.KinokoAppearFromStockPc,
+                "provider Reserve item 8 (P-Wing) must write native ID 6 without arming drop hook");
+        sim.Mem.PutU8(sim.FileSlot1 + 0x08U, 0U);
+        sim.Mem.PutS32(sim.SceneState + 0x08U, 0);
+        provider.OnSettingChanged("cheat_reserve_item", 99);
+        provider.Update(mem);
+        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == Sm3dlCheats::kNativePatapataWing &&
+                sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kNativePatapataWing,
+                "provider Reserve item above kMaxReserveItem must clamp to 8 (P-Wing)");
+        provider.OnSettingChanged("cheat_reserve_item", -5);
+        provider.Update(mem);
+        Require(!provider.ShouldUpdate() &&
+                sim.Mem.GetU32(b0.ItemStockLayoutMovementSlot) == b0.LayoutActorMovementPc,
+                "provider Reserve item below 0 must clamp to 0 (off) and return idle");
+
         // Low-frequency passive stage polling while all cheats are off: stays idle for
         // 14 ticks, wakes once on the 15th idle tick to observe stage transitions with
         // zero writes, then returns immediately to idle.
@@ -989,6 +1039,32 @@ int main() {
         provider.Update(mem);
         Require(!provider.ShouldUpdate() && sim.Mem.Writes == writesBeforeIdlePoll,
                 "passive stage poll must perform zero guest writes and return to idle");
+        Require(provider.CurrentStageName() != nullptr &&
+                std::string_view(provider.CurrentStageName()) == "GrassStage",
+                "provider CurrentStageName must reflect observed stage name");
+
+        // Provider RepeatStarMedalEvent bridge + monotonic preservation on NoteStateRestored.
+        constexpr uint32_t kProvCoinActor = 0x09612000U;
+        sim.Mem.PutU32(kProvCoinActor + 0x84U, 2U); // mCoinId = 2
+        sim.Mem.PutU8(sim.SceneState + 0x0FU + 2U, 1U); // alreadyGot = 1
+        const uint64_t evBeforeProv = provider.RepeatStarMedalEvent();
+        regs = {};
+        regs[0] = kProvCoinActor;
+        regs[14] = b0.CoinCollectReceiveMsgKillRetPc;
+        nextPc = 0U;
+        Require(provider.HandlesPc(Sm3dlCheats::kCoinCollectKillPc) &&
+                provider.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, gs, mem, &nextPc) &&
+                nextPc == b0.CoinCollectKillOrigPc,
+                "provider CoinCollectKill hook must tail-branch to CoinCollect::kill");
+        const uint64_t evAfterProv = provider.RepeatStarMedalEvent();
+        Require((evAfterProv >> 2U) == (evBeforeProv >> 2U) + 1U &&
+                (evAfterProv & 3ULL) == 2ULL,
+                "provider RepeatStarMedalEvent must increment seq and encode coinId");
+        provider.NoteStateRestored();
+        Require(provider.RepeatStarMedalEvent() == evAfterProv &&
+                provider.CurrentStageName() != nullptr &&
+                std::string_view(provider.CurrentStageName()).empty(),
+                "provider NoteStateRestored must preserve RepeatStarMedalEvent and clear CurrentStageName");
     }
 
     // 7. Invincible cheat across BOTH EU/JP (build 0) and NA (build 1):
@@ -1546,6 +1622,408 @@ int main() {
         cheats.NoteStateRestored();
         Require(!cheats.IsGameplayHapticsSuppressed(),
                 "NoteStateRestored must reset haptics suppression until next observation");
+    }
+
+    // 11. P-Wing (PatapataWing, ReserveItem = 8) across BOTH EU/JP (build 0) and
+    //     NA v0.3.0 (build 1):
+    //     - NativeReserveSlot preserves 0..5, maps 6/7 -> 1 (Mushroom), and 8 -> 6 (PatapataWing).
+    //     - Writes 6 to activeFile + 0x08 and sceneState + 0x08 without arming
+    //       ReserveDropHookPatched.
+    //     - ItemStockLayout selects partsArr[5] via setItem(6) without swapping partsArr[0].
+    //     - Clean no-op during NrvConfirmPatapataWing (0x003F10DC), NrvUseItem (0x003F10D8),
+    //       and NrvDisablePatapataWing (0x003F10E4) when curActive == partsArr[5].
+    //     - Cleanly recovers out of NrvDisablePatapataWing when switched mid-course to
+    //       Fire Flower (2) or Super Star (6).
+    for (size_t build = 0U; build < 2U; ++build) {
+        static_assert(Sm3dlCheats::NativeReserveSlot(0U) == 0U);
+        static_assert(Sm3dlCheats::NativeReserveSlot(1U) == 1U);
+        static_assert(Sm3dlCheats::NativeReserveSlot(2U) == 2U);
+        static_assert(Sm3dlCheats::NativeReserveSlot(5U) == 5U);
+        static_assert(Sm3dlCheats::NativeReserveSlot(Sm3dlCheats::kReserveSuperStar) ==
+                      Sm3dlCheats::kReserveMushroom);
+        static_assert(Sm3dlCheats::NativeReserveSlot(Sm3dlCheats::kReservePropellerBox) ==
+                      Sm3dlCheats::kReserveMushroom);
+        static_assert(Sm3dlCheats::NativeReserveSlot(Sm3dlCheats::kReservePatapataWing) ==
+                      Sm3dlCheats::kNativePatapataWing);
+
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        Require(info.ItemStockNrvDisablePatapataWing == 0x003F10E4U,
+                "ItemStockNrvDisablePatapataWing must be 0x003F10E4 for EU/JP and NA");
+
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig pwingCfg{};
+        pwingCfg.ReserveItem = Sm3dlCheats::kReservePatapataWing;
+        cheats.Update(sim.Mem, pwingCfg);
+        Require(sim.Mem.GetU8(sim.FileSlot1 + 0x08U) == Sm3dlCheats::kNativePatapataWing &&
+                sim.Mem.GetS32(sim.SceneState + 0x08U) == Sm3dlCheats::kNativePatapataWing,
+                "P-Wing must write native reserve ID 6 to activeFile + 0x08 and sceneState + 0x08");
+        Require(!cheats.GetStats().ReserveDropHookPatched &&
+                !cheats.GetStats().PropellerEquipHookPatched &&
+                cheats.GetStats().ItemStockLayoutHookPatched &&
+                sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == info.KinokoAppearFromStockPc &&
+                sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == Sm3dlCheats::kItemStockMovementPrePc,
+                "P-Wing must arm ItemStockLayout hook without arming ReserveDropHookPatched");
+
+        // Pre-initialize stage custom icon (Super Star) via StageInit so mid-course switch
+        // from P-Wing in NrvDisablePatapataWing to Super Star (6) exercises slot-0 swap too.
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        FakeState st{};
+        uint32_t next = 0U;
+        const uint32_t kStack = 0x0FFFF800U;
+        sim.Mem.MapRange(kStack - 0x200U, 0x200U);
+        const uint32_t kInitInfo = 0x09700000U;
+        sim.Mem.MapRange(kInitInfo, 0x20U);
+        sim.Mem.PutU32(kInitInfo + 0x04U, 0x09701000U);
+        sim.Mem.PutU32(kInitInfo + 0x08U, 0x09702000U);
+        sim.Mem.PutU32(kInitInfo + 0x10U, 0x09703000U);
+        sim.Mem.PutU32(kInitInfo + 0x14U, 0x09704000U);
+        const uint32_t kStarIcon = 0x09720000U;
+        const uint32_t kPropIcon = 0x09720200U;
+        const uint32_t kBladesIcon = 0x09720400U;
+        const uint32_t kStarPose = 0x09720600U;
+        const uint32_t kPropPose = 0x09720640U;
+        const uint32_t kBladesPose = 0x09720680U;
+        for (uint32_t p : {kStarIcon, kPropIcon, kBladesIcon}) {
+            sim.Mem.MapRange(p, 0x60U);
+            sim.Mem.PutU32(p + 0x28U, p + 0x1000U); // mModelKeeper != nullptr
+        }
+        for (uint32_t p : {kStarPose, kPropPose, kBladesPose}) {
+            sim.Mem.MapRange(p, 0x30U);
+        }
+        sim.Mem.PutU32(kStarIcon + 0x14U, kStarPose);
+        sim.Mem.PutU32(kPropIcon + 0x14U, kPropPose);
+        sim.Mem.PutU32(kBladesIcon + 0x14U, kBladesPose);
+        st.r[13] = kStack;
+        st.r[14] = info.ItemStockLayoutPartsDeadRetPc;
+        st.r[4] = 0U;
+        st.r[8] = kInitInfo;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitPrePc, st, sim.Mem, &next) &&
+                cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterDeadPc, st, sim.Mem, &next),
+                "P-Wing test StageInit prelude succeeds");
+        st.r[0] = 0x09710000U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterGetGenPc, st, sim.Mem, &next),
+                "P-Wing test StageInit GetGen succeeds");
+        st.r[0] = 0x09711008U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterGetStockPc, st, sim.Mem, &next) &&
+                cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterDeclStarPc, st, sim.Mem, &next),
+                "P-Wing test StageInit GetStock/DeclStar succeeds");
+        for (int i = 0; i < 2; ++i) {
+            st.r[0] = 0x09712000U + static_cast<uint32_t>(i) * 0x200U;
+            sim.Mem.MapRange(st.r[0], 0x80U);
+            sim.Mem.PutU32(st.r[0], info.BlockPropellerVtable);
+            sim.Mem.PutU32(st.r[0] + 0x54U, 1U);
+            Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterNewPropPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterCtorPropPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterInitPropPc, st, sim.Mem, &next),
+                    "P-Wing test StageInit propeller pool init succeeds");
+        }
+        st.r[0] = 0x09713000U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterFindKinokoResPc, st, sim.Mem, &next),
+                "P-Wing test StageInit FindKinokoRes succeeds");
+        st.r[0] = 0x09714000U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterGetItemStockBymlPc, st, sim.Mem, &next) &&
+                cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterBymlIterPc, st, sim.Mem, &next),
+                "P-Wing test StageInit BymlIter succeeds");
+        for (int i = 0; i < 3; ++i) {
+            st.r[0] = (i == 0) ? kStarIcon : ((i == 1) ? kPropIcon : kBladesIcon);
+            Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterNewIconPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterCtorIconPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterPoseIconPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterModelIconPc, st, sim.Mem, &next),
+                    "P-Wing test StageInit custom icon build succeeds");
+            if (i == 0 || i == 2) {
+                Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterAnimIconPc, st, sim.Mem, &next),
+                        "P-Wing test StageInit custom icon anim succeeds");
+            }
+            Require(cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterExecIconPc, st, sim.Mem, &next) &&
+                    cheats.ExecuteHook(Sm3dlCheats::kStageInitAfterDeadIconPc, st, sim.Mem, &next),
+                    "P-Wing test StageInit custom icon finish succeeds");
+        }
+
+        const uint32_t kStockLayout = 0x09730000U;
+        const uint32_t kNerveKeeper = 0x09730100U;
+        const uint32_t kPartsArr = 0x09730200U;
+        const uint32_t kMushroomParts = 0x09730300U;
+        const uint32_t kFireParts = 0x09730340U;
+        const uint32_t kPWingParts = 0x09730440U;
+        sim.Mem.PutU32(kStockLayout + 0x14U, kNerveKeeper);
+        sim.Mem.PutU32(kStockLayout + 0x34U, kPartsArr);
+        sim.Mem.PutU32(kStockLayout + 0x38U, kMushroomParts);
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait);
+        sim.Mem.PutU32(kNerveKeeper + 0x08U, 0U);
+        sim.Mem.PutU32(kPartsArr + 0x00U, kMushroomParts); // slot 1 (Mushroom)
+        sim.Mem.PutU32(kPartsArr + 0x04U, kFireParts);     // slot 2 (Fire Flower)
+        sim.Mem.PutU32(kPartsArr + 0x14U, kPWingParts);    // slot 6 (PatapataWing, index 5)
+
+        // Switching from Mushroom to P-Wing calls setItem(6) without swapping partsArr[0].
+        st = {};
+        st.r[0] = kStockLayout;
+        st.r[13] = kStack;
+        st.r[14] = 0x00222222U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.ItemStockLayoutSetItemPc && st.r[0] == kStockLayout &&
+                st.r[1] == Sm3dlCheats::kNativePatapataWing &&
+                sim.Mem.GetU32(kPartsArr + 0x00U) == kMushroomParts,
+                "P-Wing HUD sync calls ItemStockLayout::setItem(6) without swapping partsArr[0]");
+        sim.Mem.PutU32(kStockLayout + 0x38U, kPWingParts);
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc && st.r[13] == kStack &&
+                st.r[14] == 0x00222222U &&
+                sim.Mem.GetU32(kPartsArr + 0x00U) == kMushroomParts,
+                "P-Wing after-setItem restores stack and leaves partsArr[0] untouched");
+
+        // Steady NrvWait with curActive == partsArr[5] is a clean no-op.
+        st.r[0] = kStockLayout;
+        st.r[13] = kStack;
+        st.r[14] = 0x00222222U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc,
+                "steady NrvWait with P-Wing partsArr[5] active is a no-op");
+
+        // NrvConfirmPatapataWing (0x003F10DC) and NrvUseItem (0x003F10D8) are clean no-ops
+        // even if curActive differs (zero interference with dialog or warp flight).
+        sim.Mem.PutU32(kStockLayout + 0x38U, kMushroomParts);
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10DCU); // NrvConfirmPatapataWing
+        st.r[0] = kStockLayout;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc,
+                "NrvConfirmPatapataWing must be a clean no-op");
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10D8U); // NrvUseItem
+        st.r[0] = kStockLayout;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc,
+                "NrvUseItem must be a clean no-op during P-Wing warp flight");
+
+        // NrvDisablePatapataWing (0x003F10E4) with curActive == partsArr[5] is a clean no-op
+        // (stays greyed out safely in Toad's House, Mystery Box, or Boss rooms).
+        sim.Mem.PutU32(kStockLayout + 0x38U, kPWingParts);
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvDisablePatapataWing);
+        st.r[0] = kStockLayout;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc,
+                "NrvDisablePatapataWing with P-Wing active must be a clean no-op");
+
+        // Switching mid-course out of NrvDisablePatapataWing to Fire Flower (2) recovers
+        // cleanly via setItem(2) without touching partsArr[0].
+        Sm3dlCheatConfig fireCfg{};
+        fireCfg.ReserveItem = 2U; // Fire Flower
+        cheats.Update(sim.Mem, fireCfg);
+        st.r[0] = kStockLayout;
+        st.r[13] = kStack;
+        st.r[14] = 0x00222222U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.ItemStockLayoutSetItemPc && st.r[0] == kStockLayout &&
+                st.r[1] == 2U && sim.Mem.GetU32(kPartsArr + 0x00U) == kMushroomParts,
+                "switching out of NrvDisablePatapataWing to Fire Flower calls setItem(2)");
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc && st.r[13] == kStack,
+                "Fire Flower recovery from NrvDisablePatapataWing finishes cleanly");
+
+        // Switching mid-course out of NrvDisablePatapataWing to Super Star (6) swaps
+        // partsArr[0] to the 3D Super Star icon, calls setItem(1), and restores partsArr[0].
+        sim.Mem.PutU32(kStockLayout + 0x38U, kPWingParts);
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvDisablePatapataWing);
+        Sm3dlCheatConfig starCfg{};
+        starCfg.ReserveItem = Sm3dlCheats::kReserveSuperStar;
+        cheats.Update(sim.Mem, starCfg);
+        st.r[0] = kStockLayout;
+        st.r[13] = kStack;
+        st.r[14] = 0x00222222U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.ItemStockLayoutSetItemPc && st.r[0] == kStockLayout &&
+                st.r[1] == Sm3dlCheats::kReserveMushroom &&
+                sim.Mem.GetU32(kPartsArr + 0x00U) == kStarIcon,
+                "switching out of NrvDisablePatapataWing to Super Star swaps slot 0 and calls setItem(1)");
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockAfterSetItemPc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc && st.r[13] == kStack &&
+                sim.Mem.GetU32(kPartsArr + 0x00U) == kMushroomParts,
+                "Super Star recovery from NrvDisablePatapataWing restores partsArr[0]");
+
+        // Disabling Reserve item from P-Wing unpatches cleanly with no leftover latch.
+        cheats.Update(sim.Mem, pwingCfg);
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait);
+        sim.Mem.PutU32(kStockLayout + 0x38U, kPWingParts);
+        st.r[0] = kStockLayout;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
+                next == info.LayoutActorMovementPc,
+                "P-Wing clears custom reserve latch when active");
+        Sm3dlCheatConfig offCfg{};
+        cheats.Update(sim.Mem, offCfg);
+        Require(!cheats.HasActiveGameplayHooks() &&
+                sim.Mem.GetU32(info.ItemStockLayoutMovementSlot) == info.LayoutActorMovementPc &&
+                sim.Mem.GetU32(info.KinokoAppearFromStockSlot) == info.KinokoAppearFromStockPc,
+                "disabling P-Wing restores ItemStockLayout vtable and returns to zero active hooks");
+    }
+
+    // 12. Repeat Star Medal HUD Pulse guest hook (kCoinCollectKillPc) and CurrentStageName
+    //     across BOTH EU/JP (build 0) and NA v0.3.0 (build 1):
+    //     - Verify NA v0.3.0 BuildInfo deltas (-8 code / +0 rodata-vtable).
+    //     - Patched once alongside StageInit without counting in HasActiveGameplayHooks().
+    //     - Pure read-only inspection: emits monotonic (seq << 2) | coinId for coinId 0..2
+    //       when LR == CoinCollectReceiveMsgKillRetPc and alreadyGot != 0.
+    //     - Ignores alreadyGot == 0, non-receiveMsg LR, and coinId >= 3 while always
+    //       tail-branching cleanly to CoinCollectKillOrigPc.
+    //     - NoteStateRestored() never regresses or re-fires RepeatStarMedalEvent().
+    //     - CurrentStageName() tracks stage enter / exit / NoteStateRestored safely.
+    {
+        const auto& b0 = Sm3dlCheats::kKnownBuilds[0U];
+        const auto& b1 = Sm3dlCheats::kKnownBuilds[1U];
+        Require(b0.CoinCollectKillSlot == 0x003C5B18U &&
+                b1.CoinCollectKillSlot == b0.CoinCollectKillSlot &&
+                b0.CoinCollectKillOrigPc == 0x0027EBF0U &&
+                b1.CoinCollectKillOrigPc + 8U == b0.CoinCollectKillOrigPc &&
+                b0.CoinCollectReceiveMsgKillRetPc == 0x0012AB18U &&
+                b1.CoinCollectReceiveMsgKillRetPc + 8U == b0.CoinCollectReceiveMsgKillRetPc,
+                "NA v0.3.0 CoinCollect BuildInfo offsets must match -8 code / +0 rodata-vtable delta");
+    }
+    for (size_t build = 0U; build < 2U; ++build) {
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig offCfg{};
+        Require(cheats.RepeatStarMedalEvent() == 0U &&
+                std::string_view(cheats.CurrentStageName()).empty(),
+                "fresh Sm3dlCheats starts with RepeatStarMedalEvent=0 and empty CurrentStageName");
+
+        cheats.Update(sim.Mem, offCfg);
+        Require(cheats.GetStats().CoinCollectKillHookPatched &&
+                cheats.HasPatchedHooks() &&
+                !cheats.HasActiveGameplayHooks() &&
+                cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc) &&
+                !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 4U) &&
+                !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 1U) &&
+                sim.Mem.GetU32(info.CoinCollectKillSlot) == Sm3dlCheats::kCoinCollectKillPc,
+                "all-off boot must patch CoinCollectKillSlot without enabling active gameplay hooks");
+
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        const uint32_t kCoinActor = 0x09780000U;
+        sim.Mem.MapRange(kCoinActor, 0xA0U);
+        const uint64_t writesBefore = sim.Mem.Writes;
+
+        // First-time gold Star Medal (alreadyGot == 0) for all 3 medals must NOT emit.
+        for (uint32_t id = 0U; id < 3U; ++id) {
+            sim.Mem.PutU32(kCoinActor + 0x84U, id);
+            sim.Mem.PutU8(sim.SceneState + 0x0FU + id, 0U);
+            FakeState st{};
+            st.r[0] = kCoinActor;
+            st.r[1] = 0x11112222U;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc;
+            uint32_t next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc && st.r[15] == info.CoinCollectKillOrigPc &&
+                    st.r[0] == kCoinActor && st.r[1] == 0x11112222U &&
+                    cheats.RepeatStarMedalEvent() == 0U,
+                    "first-time Star Medal (alreadyGot == 0) must not emit repeat event");
+        }
+
+        // Repeat Star Medal (alreadyGot == 1) with LR == CoinCollectReceiveMsgKillRetPc
+        // for coinId 0, 1, 2 emits strictly monotonic (seq << 2) | coinId.
+        for (uint32_t id = 0U; id < 3U; ++id) {
+            sim.Mem.PutU32(kCoinActor + 0x84U, id);
+            sim.Mem.PutU8(sim.SceneState + 0x0FU + id, 1U);
+            FakeState st{};
+            st.r[0] = kCoinActor;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc;
+            uint32_t next = 0U;
+            const uint64_t expectedSeq = static_cast<uint64_t>(id) + 1ULL;
+            const uint64_t expectedEv = (expectedSeq << 2U) | static_cast<uint64_t>(id);
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc && st.r[15] == info.CoinCollectKillOrigPc &&
+                    cheats.RepeatStarMedalEvent() == expectedEv,
+                    "repeat Star Medal pickup must publish monotonic (seq << 2) | coinId");
+        }
+        const uint64_t evAfterThree = cheats.RepeatStarMedalEvent();
+        Require(evAfterThree == ((3ULL << 2U) | 2ULL),
+                "after 3 repeat pickups event must be (3 << 2) | 2");
+
+        // Wrong LR (not CoinCollect::receiveMsg), invalid mCoinId >= 3, and invalid actor
+        // pointer must NOT emit an event and must still tail-branch to CoinCollectKillOrigPc.
+        {
+            FakeState st{};
+            uint32_t next = 0U;
+            // Wrong LR with alreadyGot == 1 and valid coinId.
+            sim.Mem.PutU32(kCoinActor + 0x84U, 0U);
+            st.r[0] = kCoinActor;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc + 4U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc &&
+                    cheats.RepeatStarMedalEvent() == evAfterThree,
+                    "non-receiveMsg LR must not emit repeat Star Medal event");
+
+            // mCoinId == 3 (out of bounds).
+            sim.Mem.PutU32(kCoinActor + 0x84U, 3U);
+            st.r[0] = kCoinActor;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc;
+            next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc &&
+                    cheats.RepeatStarMedalEvent() == evAfterThree,
+                    "mCoinId >= 3 must not emit repeat Star Medal event");
+
+            // Invalid actor pointer (r0 = 0).
+            st.r[0] = 0U;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc;
+            next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc &&
+                    cheats.RepeatStarMedalEvent() == evAfterThree,
+                    "null CoinCollect pointer must tail-branch safely without emitting");
+        }
+        Require(sim.Mem.Writes == writesBefore,
+                "kCoinCollectKillPc hook must be purely read-only with zero guest writes");
+
+        // NoteStateRestored must NOT regress or re-fire RepeatStarMedalEvent, and next
+        // Update re-patches CoinCollectKillSlot cleanly with seq continuing at 4.
+        cheats.NoteStateRestored();
+        Require(cheats.RepeatStarMedalEvent() == evAfterThree,
+                "NoteStateRestored must not reset or regress RepeatStarMedalEvent");
+        sim.Mem.PutU32(info.CoinCollectKillSlot, info.CoinCollectKillOrigPc);
+        cheats.Update(sim.Mem, offCfg);
+        Require(cheats.GetStats().CoinCollectKillHookPatched &&
+                sim.Mem.GetU32(info.CoinCollectKillSlot) == Sm3dlCheats::kCoinCollectKillPc &&
+                cheats.RepeatStarMedalEvent() == evAfterThree,
+                "post-savestate Update must re-patch CoinCollectKillSlot without re-firing event");
+        {
+            sim.Mem.PutU32(kCoinActor + 0x84U, 1U);
+            sim.Mem.PutU8(sim.SceneState + 0x0FU + 1U, 1U);
+            FakeState st{};
+            st.r[0] = kCoinActor;
+            st.r[14] = info.CoinCollectReceiveMsgKillRetPc;
+            uint32_t next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kCoinCollectKillPc, st, sim.Mem, &next) &&
+                    next == info.CoinCollectKillOrigPc &&
+                    cheats.RepeatStarMedalEvent() == ((4ULL << 2U) | 1ULL),
+                    "repeat Star Medal after NoteStateRestored must continue monotonic seq=4");
+        }
+
+        // CurrentStageName tracks enter / transition / exit / NoteStateRestored cleanly.
+        constexpr uint32_t kNameA = 0x09790000U;
+        constexpr uint32_t kNameB = 0x09790040U;
+        sim.Mem.PutCString(kNameA, "FirstStage");
+        sim.Mem.PutCString(kNameB, "Special8CrownStage");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kNameA);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 1);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                std::string_view(cheats.CurrentStageName()) == "FirstStage",
+                "CurrentStageName must publish entered stage name");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kNameB);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 95);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                std::string_view(cheats.CurrentStageName()) == "Special8CrownStage",
+                "CurrentStageName must update on subsequent stage transition");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, 0U);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                std::string_view(cheats.CurrentStageName()).empty(),
+                "CurrentStageName must clear to empty string on course exit");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kNameA);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 1);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                std::string_view(cheats.CurrentStageName()) == "FirstStage",
+                "CurrentStageName must re-publish on next stage entry");
+        cheats.NoteStateRestored();
+        Require(std::string_view(cheats.CurrentStageName()).empty(),
+                "NoteStateRestored must clear CurrentStageName to empty string");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

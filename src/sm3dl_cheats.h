@@ -24,6 +24,7 @@
 //   file       + 0x08 : uint8_t     reserve item ID
 //   file       + 0x3E : int16_t     lives (0..1110)
 //   sceneState + 0x08 : int32_t     course reserve item ID
+//   sceneState + 0x0F : uint8_t[3]  Star Medal already-collected flags (index 0..2)
 //   sceneState + 0x18 : int32_t     remaining course timer ticks (22 ticks/s, max 0x55DA)
 //   sceneState + 0x20 : const char* mStageName (0 outside courses)
 //   sceneState + 0x24 : int32_t     0-based flat course index
@@ -59,6 +60,12 @@
 //      result CounterTimeLimit (+0x14) hidden (leaving CounterCoin visible on
 //      the yellow curtain) and advances NrvCountDown straight to
 //      NrvCountDownEndWait so no frozen timer-to-coin bonus countdown runs.
+//   7. CoinCollect::kill vtable slot (read-only repeat Star Medal event):
+//      Armed once alongside StageInit (zero per-frame overhead when cheats are
+//      off). When invoked from CoinCollect::receiveMsg for a medal already
+//      collected in GameDataSceneState (+0x0F + mCoinId), publishes a monotonic
+//      (seq << 2) | coinId event for the host HUD pulse and tail-branches to
+//      the original kill().
 //
 // Unknown builds fail signature verification and are left untouched.
 
@@ -81,7 +88,8 @@ struct Sm3dlCheatConfig {
     bool InfiniteLives = false;
     bool FreezeTimer = false;
     bool HideTimer = false;
-    // 0 = off; 1..5 = native reserve item IDs; 6 = Super Star; 7 = Propeller Box.
+    // 0 = off; 1..5 = native reserve item IDs; 6 = Super Star; 7 = Propeller Box;
+    // 8 = P-Wing (native reserve item ID 6, PatapataWing).
     uint8_t ReserveItem = 0U;
     // Optional Display setting (off by default): keeps the course coin counter
     // visible during gameplay instead of fading out between coin pickups.
@@ -104,9 +112,19 @@ class Sm3dlCheats {
     static constexpr int32_t kMaxTimerTicks = 0x55DA;
 
     static constexpr uint8_t kReserveMushroom = 1U;
+    static constexpr uint8_t kNativePatapataWing = 6U;
     static constexpr uint8_t kReserveSuperStar = 6U;
     static constexpr uint8_t kReservePropellerBox = 7U;
-    static constexpr uint8_t kMaxReserveItem = kReservePropellerBox;
+    static constexpr uint8_t kReservePatapataWing = 8U;
+    static constexpr uint8_t kMaxReserveItem = kReservePatapataWing;
+
+    [[nodiscard]] static constexpr uint8_t NativeReserveSlot(uint8_t reserveItem) noexcept {
+        if (reserveItem == kReservePatapataWing) return kNativePatapataWing;
+        if (reserveItem == kReserveSuperStar || reserveItem == kReservePropellerBox) {
+            return kReserveMushroom;
+        }
+        return reserveItem;
+    }
 
     // Guest heap bounds (linear heap + application heap).
     static constexpr uint32_t kHeapMin = 0x08000000U;
@@ -156,8 +174,10 @@ class Sm3dlCheats {
     static constexpr uint32_t kStageResultAppearPc = 0xFFFF0290U;
     static constexpr uint32_t kStageResultCountDownPc = 0xFFFF0294U;
     static constexpr uint32_t kStageResultEndPc = 0xFFFF0298U;
+    static constexpr uint32_t kCoinCollectKillPc = 0xFFFF029CU;
 
     static constexpr uint32_t kStagePollIntervalTicks = 15U;
+    static constexpr uint32_t kStageNameRingSlots = 8U;
     static constexpr uint32_t kMaxWorlds = 32U;
     static constexpr uint32_t kMaxStagesPerWorld = 32U;
 
@@ -241,6 +261,7 @@ class Sm3dlCheats {
         uint32_t ItemStockNrvNoItem = 0U;
         uint32_t ItemStockNrvInitStock = 0U;
         uint32_t ItemStockNrvWait = 0U;
+        uint32_t ItemStockNrvDisablePatapataWing = 0U;
         uint32_t FindOrCreateResourcePc = 0U;
         uint32_t TryGetBymlFromArcNamePc = 0U;
         uint32_t ByamlIterCtorPc = 0U;
@@ -275,6 +296,10 @@ class Sm3dlCheats {
         uint32_t StageResultNrvCountDownEndWait = 0U;
         uint32_t StageResultNrvEndSlot = 0U;
         uint32_t StageResultNrvEndPc = 0U;
+        // CoinCollect::kill vtable slot + CoinCollect::receiveMsg caller return PC.
+        uint32_t CoinCollectKillSlot = 0U;
+        uint32_t CoinCollectKillOrigPc = 0U;
+        uint32_t CoinCollectReceiveMsgKillRetPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 2> kKnownBuilds{{
@@ -332,6 +357,7 @@ class Sm3dlCheats {
             0x003F10C8U, // ItemStockLayout NrvNoItem
             0x003F10D0U, // ItemStockLayout NrvInitStock
             0x003F10D4U, // ItemStockLayout NrvWait
+            0x003F10E4U, // ItemStockLayout NrvDisablePatapataWing
             0x00243260U, // al::findOrCreateResource
             0x00290640U, // al::tryGetBymlFromArcName
             0x002905F0U, // al::ByamlIter::ByamlIter(const uint8_t*)
@@ -363,6 +389,9 @@ class Sm3dlCheats {
             0x003F1120U, // StageResult NrvCountDownEndWait singleton
             0x003B22FCU, // StageResult NrvEnd::vtable[0] (execute)
             0x00369D18U, // StageResult::exeEnd
+            0x003C5B18U, // CoinCollect::kill vtable slot
+            0x0027EBF0U, // CoinCollect::kill
+            0x0012AB18U, // CoinCollect::receiveMsg return PC after kill()
         },
         // North America v0.3.0 (CTR-P-AREE): code 8 bytes lower, identical globals/vtables.
         {
@@ -418,6 +447,7 @@ class Sm3dlCheats {
             0x003F10C8U,
             0x003F10D0U,
             0x003F10D4U,
+            0x003F10E4U,
             0x00243258U,
             0x00290638U,
             0x002905E8U,
@@ -449,6 +479,9 @@ class Sm3dlCheats {
             0x003F1120U,
             0x003B22FCU,
             0x00369D10U,
+            0x003C5B18U,
+            0x0027EBE8U,
+            0x0012AB10U,
         },
     }};
 
@@ -466,6 +499,7 @@ class Sm3dlCheats {
         bool SignatureChecked = false;
         bool SignatureMatches = false;
         bool StageInitHookPatched = false;
+        bool CoinCollectKillHookPatched = false;
         bool ReserveDropHookPatched = false;
         bool TimerLayoutHookPatched = false;
         bool StageResultHookPatched = false;
@@ -495,6 +529,13 @@ class Sm3dlCheats {
     [[nodiscard]] bool IsGameplayHapticsSuppressed() const noexcept {
         return mSuppressGameplayHaptics.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] uint64_t RepeatStarMedalEvent() const noexcept {
+        return mRepeatStarMedalEvent.load(std::memory_order_relaxed);
+    }
+    [[nodiscard]] const char* CurrentStageName() const noexcept {
+        const uint32_t idx = mPublishedStageNameSlot.load(std::memory_order_acquire);
+        return mStageNameSlots[idx].data();
+    }
     [[nodiscard]] bool HasInFlightPropeller() const noexcept {
         for (const bool flying : mStagePropellerInFlight) {
             if (flying) return true;
@@ -503,7 +544,8 @@ class Sm3dlCheats {
     }
 
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
-        return mStats.StageInitHookPatched || HasActiveGameplayHooks();
+        return mStats.StageInitHookPatched || mStats.CoinCollectKillHookPatched ||
+               HasActiveGameplayHooks();
     }
 
     [[nodiscard]] bool HasActiveGameplayHooks() const noexcept {
@@ -535,6 +577,7 @@ class Sm3dlCheats {
         mStats.SignatureChecked = false;
         mStats.SignatureMatches = false;
         mStats.StageInitHookPatched = false;
+        mStats.CoinCollectKillHookPatched = false;
         mStats.ReserveDropHookPatched = false;
         mStats.TimerLayoutHookPatched = false;
         mStats.StageResultHookPatched = false;
@@ -573,11 +616,14 @@ class Sm3dlCheats {
         mLastStageCourseIndex = -1;
         mLastStageName = {};
         mLastStageInfo = {};
+        PublishStageName(mLastStageName);
         mSuppressGameplayHaptics.store(false, std::memory_order_relaxed);
+        // Intentionally preserve mRepeatStarMedalSeq and mRepeatStarMedalEvent across
+        // savestate restores so the HUD never re-triggers a stale Star Medal pulse.
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kStageResultEndPc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kCoinCollectKillPc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -797,8 +843,8 @@ class Sm3dlCheats {
             // slot 1 (Mushroom) so ItemStock handles permissions, sound effects, and
             // drop coordinates natively while our ItemStockLayout hook renders the
             // genuine 3D Super Star / Propeller Box icon and refills after every drop.
-            const uint8_t nativeSlot =
-                (clampedReserve >= kReserveSuperStar) ? kReserveMushroom : clampedReserve;
+            // P-Wing (8) maps directly to native reserve item ID 6 (PatapataWing).
+            const uint8_t nativeSlot = NativeReserveSlot(clampedReserve);
             const int32_t itemWord = static_cast<int32_t>(nativeSlot);
             if (activeFile != 0U) {
                 uint8_t curFileItem = 0U;
@@ -836,6 +882,36 @@ class Sm3dlCheats {
             if (nextPc != nullptr) *nextPc = target;
             return true;
         };
+
+        // --- CoinCollect::kill (repeat Star Medal HUD pulse notification) ---
+        // Pure read-only inspection on Star Medal pickup (<= 3 times per course):
+        // when called from CoinCollect::receiveMsg and GameDataSceneState already
+        // marks this medal index (0..2) as collected, atomically publish a
+        // monotonic (seq << 2) | coinId event and tail-branch to the original
+        // kill() without mutating guest registers, stack, or memory.
+        if (pc == kCoinCollectKillPc) {
+            const uint32_t coinCollect = state.r[0];
+            if (state.r[14] == mBuild->CoinCollectReceiveMsgKillRetPc &&
+                IsValidHeapPtr(coinCollect)) {
+                uint32_t coinId = 0U;
+                uint32_t gameSys = 0U;
+                uint32_t sceneState = 0U;
+                uint8_t alreadyGot = 0U;
+                if (ReadU32(memory, coinCollect + 0x84U, coinId) && coinId < 3U &&
+                    ResolveGameSystem(memory, gameSys) &&
+                    ReadU32(memory, gameSys + 0x24U, sceneState) &&
+                    IsValidHeapPtr(sceneState) &&
+                    ReadU8(memory, sceneState + 0x0FU + coinId, alreadyGot) &&
+                    alreadyGot != 0U) {
+                    const uint64_t seq =
+                        mRepeatStarMedalSeq.fetch_add(1U, std::memory_order_relaxed) + 1U;
+                    mRepeatStarMedalEvent.store(
+                        (seq << 2U) | (static_cast<uint64_t>(coinId) & 3ULL),
+                        std::memory_order_relaxed);
+                }
+            }
+            return branchTo(mBuild->CoinCollectKillOrigPc);
+        }
 
         // --- PlayerNoDamage::vtable[7] (isNoDamage) ---
         // Return 1 (invincible) for damage, knockback, carried-item drop, and
@@ -1019,7 +1095,9 @@ class Sm3dlCheats {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
             const bool showingReserveItem =
-                (curNerve == mBuild->ItemStockNrvWait || curNerve == mBuild->ItemStockNrvInitStock);
+                (curNerve == mBuild->ItemStockNrvWait ||
+                 curNerve == mBuild->ItemStockNrvInitStock ||
+                 curNerve == mBuild->ItemStockNrvDisablePatapataWing);
             if (curNerve == mBuild->ItemStockNrvNoItem) {
                 if (mActiveReserveItem == 0U) {
                     mLatchedCustomReserveItem = 0U;
@@ -1063,8 +1141,7 @@ class Sm3dlCheats {
             if (mActiveReserveItem == 0U) {
                 return branchTo(mBuild->LayoutActorMovementPc);
             }
-            const uint8_t nativeSlot =
-                (mActiveReserveItem >= kReserveSuperStar) ? kReserveMushroom : mActiveReserveItem;
+            const uint8_t nativeSlot = NativeReserveSlot(mActiveReserveItem);
             uint32_t desiredParts = 0U;
             bool useCustomSlot0 = false;
             if (mActiveReserveItem == kReserveSuperStar && IsValidHeapPtr(mStageSuperStarIconParts)) {
@@ -2014,6 +2091,7 @@ class Sm3dlCheats {
             mLastStageCourseIndex = -1;
             mLastStageName = {};
             mLastStageInfo = {};
+            PublishStageName(mLastStageName);
             ++mStats.StageTransitions;
             std::fprintf(stderr, "SM3DL_STAGE: exit\n");
             return true;
@@ -2044,6 +2122,7 @@ class Sm3dlCheats {
         mLastStageCourseIndex = courseIndex;
         mLastStageName = stageName;
         mLastStageInfo = info;
+        PublishStageName(stageName);
         ++mStats.StageTransitions;
         const char* worldStr = info.Label[0] != '\0' ? info.Label.data() : "?";
         const char* stageStr = info.StageName[0] != '\0' ? info.StageName.data() : "?";
@@ -2274,6 +2353,8 @@ class Sm3dlCheats {
 
         PatchSlotIfMatched(memory, mBuild->PartsMakeActorDeadSlot, mBuild->PartsMakeActorDeadPc,
                            kStageInitPrePc, wantStageHook, mStats.StageInitHookPatched);
+        PatchSlotIfMatched(memory, mBuild->CoinCollectKillSlot, mBuild->CoinCollectKillOrigPc,
+                           kCoinCollectKillPc, wantStageHook, mStats.CoinCollectKillHookPatched);
         PatchSlotIfMatched(memory, mBuild->KinokoAppearFromStockSlot, mBuild->KinokoAppearFromStockPc,
                            kReserveDropPrePc, wantDropHook, mStats.ReserveDropHookPatched);
         PatchSlotIfMatched(memory, mBuild->CounterTimeLimitMovementSlot, mBuild->LayoutActorMovementPc,
@@ -2417,6 +2498,19 @@ class Sm3dlCheats {
         return false;
     }
 
+    void PublishStageName(const std::array<char, 64>& name) noexcept {
+        const uint32_t cur = mPublishedStageNameSlot.load(std::memory_order_relaxed);
+        if (std::strncmp(mStageNameSlots[cur].data(), name.data(),
+                         mStageNameSlots[cur].size()) == 0) {
+            return;
+        }
+        const uint32_t next = (cur + 1U) % kStageNameRingSlots;
+        auto& dst = mStageNameSlots[next];
+        std::memcpy(dst.data(), name.data(), dst.size());
+        dst.back() = '\0';
+        mPublishedStageNameSlot.store(next, std::memory_order_release);
+    }
+
     const BuildInfo* mBuild = nullptr;
     Stats mStats{};
     int32_t mLatchedTimerTicks = 0;
@@ -2449,7 +2543,11 @@ class Sm3dlCheats {
     int32_t mLastStageCourseIndex = -1;
     std::array<char, 64> mLastStageName{};
     StageInfo mLastStageInfo{};
+    std::array<std::array<char, 64>, kStageNameRingSlots> mStageNameSlots{};
+    std::atomic<uint32_t> mPublishedStageNameSlot{0U};
     std::atomic<bool> mSuppressGameplayHaptics{false};
+    std::atomic<uint64_t> mRepeatStarMedalSeq{0U};
+    std::atomic<uint64_t> mRepeatStarMedalEvent{0U};
 };
 
 inline constexpr std::array<StarboardCtr::TitleCheatOption, 3> kSm3dlFreezeTimerOptions{{
@@ -2458,7 +2556,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 3> kSm3dlFreezeTimer
     {"Freeze + hide", std::string_view("2")},
 }};
 
-inline constexpr std::array<StarboardCtr::TitleCheatOption, 8> kSm3dlReserveItemOptions{{
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 9> kSm3dlReserveItemOptions{{
     {"Off", std::nullopt},
     {"Mushroom", std::string_view("1")},
     {"Fire Flower", std::string_view("2")},
@@ -2467,6 +2565,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 8> kSm3dlReserveItem
     {"Boomerang", std::string_view("5")},
     {"Super Star", std::string_view("6")},
     {"Propeller Box", std::string_view("7")},
+    {"P-Wing", std::string_view("8")},
 }};
 
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 5> kSm3dlCheatRows{{
@@ -2513,7 +2612,8 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
             cfg.FreezeTimer = (valueIndex >= 1);
             cfg.HideTimer = (valueIndex == 2);
         } else if (key == "cheat_reserve_item") {
-            cfg.ReserveItem = static_cast<uint8_t>(std::clamp(valueIndex, 0, 7));
+            cfg.ReserveItem = static_cast<uint8_t>(
+                std::clamp(valueIndex, 0, static_cast<int>(Sm3dlCheats::kMaxReserveItem)));
         } else if (key == "cheat_invincible") {
             cfg.Invincible = (valueIndex == 1);
         }
@@ -2546,6 +2646,12 @@ inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
     };
     provider.IsCourseTimerHidden = []() noexcept -> bool {
         return detail::CheatsState().Config.HideTimer;
+    };
+    provider.RepeatStarMedalEvent = []() noexcept -> uint64_t {
+        return detail::CheatsState().Engine.RepeatStarMedalEvent();
+    };
+    provider.CurrentStageName = []() noexcept -> const char* {
+        return detail::CheatsState().Engine.CurrentStageName();
     };
     return provider;
 }
