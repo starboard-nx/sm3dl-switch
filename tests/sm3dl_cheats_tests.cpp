@@ -1248,11 +1248,12 @@ int main() {
     //    across BOTH EU/JP (build 0) and NA v0.3.0 (build 1):
     //    - Freeze-only leaves StageResult nerve slots untouched.
     //    - Freeze + hide patches StageResult NrvAppear / NrvCountDown / NrvEnd, hides
-    //      StageResult's separate CounterCoin (+0x10) and CounterTimeLimit (+0x14)
-    //      result layouts, advances NrvCountDown straight to NrvCountDownEndWait, and
+    //      ONLY StageResult's CounterTimeLimit (+0x14) while leaving CounterCoin (+0x10)
+    //      visible/untouched, advances NrvCountDown straight to NrvCountDownEndWait, and
     //      skips sceneState + 0x18 writes while CounterTimeLimit is in NrvStop.
-    //    - Turning HideTimer off restores visibility on both StageResult layouts and
-    //      unpatches every timer/result vtable slot cleanly.
+    //    - CounterTimeLimit (+0x14) visibility restores cleanly on layout death
+    //      (timeAlive == 0), course exit, toggle-off, and savestate restore while
+    //      CounterCoin (+0x10) remains untouched throughout.
     for (size_t build = 0U; build < 2U; ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
@@ -1366,16 +1367,17 @@ int main() {
                 cheats.GetStats().TimerWrites == writesBeforeStop + 1U,
                 "FreezeTimer resumes enforcing latched ticks once NrvCountDown resumes");
 
-        // Course Clear StageResult::NrvAppear hides both result layouts and tail-calls exeAppear.
+        // Course Clear StageResult::NrvAppear hides ONLY result CounterTimeLimit (+0x14),
+        // leaving CounterCoin (+0x10) untouched/visible, and tail-calls exeAppear.
         st = {};
         st.r[1] = kResultNk;
         st.r[14] = 0x00280444U;
         next = 0U;
         Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultAppearPc, st, sim.Mem, &next) &&
                 next == expectedAppearPc &&
-                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
                 sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
-                "StageResult NrvAppear must hide result coin/timer layouts and tail-call exeAppear");
+                "StageResult NrvAppear must hide only CounterTimeLimit (+0x14) and keep CounterCoin (+0x10) visible");
 
         // Course Clear StageResult::NrvCountDown skips the hidden timer tally by writing
         // NrvCountDownEndWait (0x003F1120) to nk + 0x08 and returning directly to lr.
@@ -1385,46 +1387,73 @@ int main() {
         next = 0U;
         Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultCountDownPc, st, sim.Mem, &next) &&
                 next == 0x00280555U &&
-                sim.Mem.GetU32(kResultNk + 0x08U) == info.StageResultNrvCountDownEndWait,
-                "StageResult NrvCountDown must advance straight to NrvCountDownEndWait while hidden");
+                sim.Mem.GetU32(kResultNk + 0x08U) == info.StageResultNrvCountDownEndWait &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "StageResult NrvCountDown must advance straight to NrvCountDownEndWait while keeping CounterCoin visible");
 
-        // Course Clear StageResult::NrvEnd keeps both layouts hidden and tail-calls exeEnd.
+        // Course Clear StageResult::NrvEnd keeps ONLY CounterTimeLimit hidden and tail-calls exeEnd.
         st = {};
         st.r[1] = kResultNk;
         st.r[14] = 0x00280666U;
         next = 0U;
         Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultEndPc, st, sim.Mem, &next) &&
                 next == expectedEndPc &&
-                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
                 sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
-                "StageResult NrvEnd must keep result layouts hidden and tail-call exeEnd");
+                "StageResult NrvEnd must keep only CounterTimeLimit hidden and tail-call exeEnd");
 
-        // While Course Clear layouts remain alive, Update() keeps them hidden; once
-        // ProductSequence kills them (mIsAlive == 0), Update() restores bit 0 cleanly so
-        // persistent StageResult layouts never bake hidden flags into later savestates.
-        cheats.Update(sim.Mem, hideCfg);
-        Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
-                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
-                "alive StageResult layouts must stay hidden while HideTimer is on");
+        // AreStageResultLayoutsDead checks CounterTimeLimit (+0x14) timeAlive == 0 only:
+        // coinAlive == 0 while timeAlive == 1 keeps CounterTimeLimit hidden; once
+        // timeAlive == 0 (even with coinAlive == 1), Update() restores bit 0 cleanly.
         sim.Mem.PutU8(kResCoinActor + 0x2CU, 0U);
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "alive CounterTimeLimit must stay hidden even if CounterCoin is dead");
+        sim.Mem.PutU8(kResCoinActor + 0x2CU, 1U);
         sim.Mem.PutU8(kResTimeActor + 0x2CU, 0U);
         cheats.Update(sim.Mem, hideCfg);
         Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
                 sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U &&
                 cheats.GetStats().StageResultHookPatched,
-                "killed StageResult layouts restore visibility while hooks stay armed for next course");
+                "killed CounterTimeLimit restores visibility while hooks stay armed for next course");
 
-        // Re-entering Course Clear hides them again, and disabling HideTimer mid-Course-Clear
-        // restores visibility on CounterTimeLimit + both StageResult layouts immediately.
-        sim.Mem.PutU8(kResCoinActor + 0x2CU, 1U);
+        // Course exit (inCourse 1 -> 0) restores hidden CounterTimeLimit (+0x14) cleanly
+        // even if timeAlive was still 1, while leaving CounterCoin (+0x10) untouched.
         sim.Mem.PutU8(kResTimeActor + 0x2CU, 1U);
         st = {};
         st.r[1] = kResultNk;
         next = 0U;
         Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultAppearPc, st, sim.Mem, &next) &&
-                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x02U &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
                 sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
-                "subsequent Course Clear must hide StageResult layouts again");
+                "re-entering Course Clear hides CounterTimeLimit while CounterCoin stays visible");
+        sim.Mem.PutS32(sim.SceneState + 0x20U, 0);
+        cheats.Update(sim.Mem, hideCfg);
+        Require(sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U &&
+                cheats.GetStats().StageResultHookPatched,
+                "course exit must restore StageResult CounterTimeLimit visibility cleanly");
+        sim.Mem.PutS32(sim.SceneState + 0x20U, 1);
+        cheats.Update(sim.Mem, hideCfg);
+
+        // Re-entering Course Clear hides CounterTimeLimit again, and disabling HideTimer
+        // mid-Course-Clear restores visibility on gameplay + StageResult CounterTimeLimit
+        // immediately while leaving CounterCoin untouched.
+        st = {};
+        st.r[0] = kTimerActor;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kTimerLayoutMovementPc, st, sim.Mem, &next) &&
+                sim.Mem.GetU8(kTimerRootPane + 0xB7U) == 0x00U,
+                "re-hiding gameplay CounterTimeLimit succeeds");
+        st = {};
+        st.r[1] = kResultNk;
+        next = 0U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultAppearPc, st, sim.Mem, &next) &&
+                sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x04U,
+                "subsequent Course Clear must hide CounterTimeLimit again while CounterCoin stays visible");
 
         Sm3dlCheatConfig offCfg{};
         cheats.Update(sim.Mem, offCfg);
@@ -1436,25 +1465,28 @@ int main() {
                 sim.Mem.GetU32(info.StageResultNrvCountDownSlot) == expectedCountPc &&
                 sim.Mem.GetU32(info.StageResultNrvEndSlot) == expectedEndPc &&
                 !cheats.HasActiveGameplayHooks(),
-                "disabling HideTimer must restore StageResult + CounterTimeLimit visibility and unpatch");
+                "disabling HideTimer must restore CounterTimeLimit visibility and unpatch cleanly");
 
-        // Mid-Course-Clear savestate restore with HideTimer off restores StageResult layouts
-        // on the first StageResult hook tick and disarms all hooks cleanly.
-        sim.Mem.PutU8(kResCoinRoot + 0xB7U, 0x02U);
+        // Mid-Course-Clear savestate restore with HideTimer off restores StageResult
+        // CounterTimeLimit (+0x14) on the first hook tick, leaves CounterCoin (+0x10)
+        // untouched, and disarms all hooks cleanly.
+        sim.Mem.PutU8(kResCoinRoot + 0xB7U, 0x03U);
         sim.Mem.PutU8(kResTimeRoot + 0xB7U, 0x04U);
         cheats.NoteStateRestored();
         cheats.Update(sim.Mem, offCfg);
         Require(cheats.GetStats().StageResultHookPatched &&
                 sim.Mem.GetU32(info.StageResultNrvEndSlot) == Sm3dlCheats::kStageResultEndPc,
                 "NoteStateRestored with HideTimer off must arm StageResult restore hook");
+        const uint64_t togglesBeforeRestore = cheats.GetStats().TimerHideToggles;
         st = {};
         st.r[1] = kResultNk;
         next = 0U;
         Require(cheats.ExecuteHook(Sm3dlCheats::kStageResultEndPc, st, sim.Mem, &next) &&
                 next == expectedEndPc &&
                 sim.Mem.GetU8(kResCoinRoot + 0xB7U) == 0x03U &&
-                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U,
-                "StageResult restore hook must re-show hidden savestate layouts");
+                sim.Mem.GetU8(kResTimeRoot + 0xB7U) == 0x05U &&
+                cheats.GetStats().TimerHideToggles == togglesBeforeRestore + 1U,
+                "StageResult restore hook must re-show hidden CounterTimeLimit without touching CounterCoin");
         cheats.Update(sim.Mem, offCfg);
         Require(!cheats.HasActiveGameplayHooks() &&
                 sim.Mem.GetU32(info.StageResultNrvAppearSlot) == expectedAppearPc &&
