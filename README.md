@@ -16,10 +16,10 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, widescreen, 3D World-style HUD, 2D UI upscaling, optional FXAA |
-| **Controls & Audio** | Joy-Con and Pro Controller, HD Rumble, right-stick camera, gyro, volume sliders |
-| **In-Game Menu** | Hold **L3 + R3** for Display, Controls, Audio, Cheats, Mii, and System settings |
-| **Mods & Cheats** | [Azahar](https://github.com/azahar-emu/azahar)/Citra HD texture packs in `textures/` and 3DS `.txt` cheats in `cheats/` |
+| **Display** | 1080p60 docked, 720p60 handheld, widescreen with extended draw distance, 3D World-style HUD, 4x font & 2D UI upscaling, 3D-only FXAA, Distance Fog and Hide HUD toggles |
+| **Controls & Audio** | Joy-Con and Pro Controller, custom button remapping & stick deadzone sliders, handheld touchscreen & full controller menu navigation, HD Rumble, right-stick camera, handheld/docked gyro aiming, volume sliders |
+| **Save States & Menu** | Instant multi-slot save states with thumbnails (`L3 + L` / `L3 + R` quick shortcuts), real 3D Switch Mii portraits, and **Hold L3 + R3** in-game Settings menu |
+| **Mods & Cheats** | Multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD texture manager in `textures/`, LayeredFS mod support in `mods/`, built-in cheats, and 3DS `.txt` / `.ips` cheats in `cheats/` |
 | **Updates** | Check for and install new releases directly from the in-game menu |
 
 ## What you need
@@ -62,6 +62,7 @@ sdmc:/
         ├── boot-status.txt
         ├── config/
         ├── cheats/
+        ├── mods/
         ├── textures/
         ├── game/
         │   ├── code.bin
@@ -71,6 +72,7 @@ sdmc:/
         │   ├── sm3dl_native_process_manifest.json
         │   └── sm3dl_title_aot.so
         ├── savedata/
+        ├── savestates/
         ├── shadercache/
         └── logs/
 ```
