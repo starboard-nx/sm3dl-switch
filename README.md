@@ -16,11 +16,11 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 | | |
 | --- | --- |
-| **Display** | 1080p60 docked, 720p60 handheld, widescreen with extended draw distance, 3D World-style HUD, 4x font & 2D UI upscaling, 3D-only FXAA, Distance Fog and Hide HUD toggles |
-| **Controls & Audio** | Joy-Con and Pro Controller, custom button remapping & stick deadzone sliders, handheld touchscreen & full controller menu navigation, HD Rumble, right-stick camera, handheld/docked gyro aiming, volume sliders |
-| **Save States & Menu** | Instant multi-slot save states with thumbnails (`L3 + L` / `L3 + R` quick shortcuts), real 3D Switch Mii portraits, and **Hold L3 + R3** in-game Settings menu |
-| **Mods & Cheats** | Multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD texture manager in `textures/`, LayeredFS mod support in `mods/`, built-in cheats, and 3DS `.txt` / `.ips` cheats in `cheats/` |
-| **Updates** | Check for and install new releases directly from the in-game menu |
+| **Performance** | Locked 1080p60 docked and 720p60 handheld with low input latency (~30 ms avg) and fast stage loading |
+| **Visuals** | Native 16:9 widescreen with massively extended draw distance (no pop-in), optional FXAA, Distance Fog toggle, and Hide HUD |
+| **Single-Screen UI** | Redesigned *Super Mario 3D World*-style HUD with full controller navigation for File Select, World Map, Reserve Item, and Photo Album |
+| **Controls** | Joy-Con and Pro Controller with custom remapping, right-stick camera, handheld and docked gyro binocular aiming, and tuned HD Rumble |
+| **Extras** | Save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
 
 ## What you need
 
