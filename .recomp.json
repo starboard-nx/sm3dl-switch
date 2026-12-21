@@ -1,0 +1,76 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Super Mario 3D Land",
+  "system": "3DS",
+  "type": "recomp",
+  "original": [
+    {
+      "region": "Europe",
+      "revision": "Rev 0",
+      "serial": "CTR-P-AREP"
+    },
+    {
+      "region": "Europe",
+      "revision": "Rev 1",
+      "serial": "CTR-P-AREP"
+    },
+    {
+      "region": "Europe",
+      "revision": "Rev 2",
+      "serial": "CTR-P-AREP"
+    },
+    {
+      "region": "USA",
+      "revision": "Rev 0",
+      "serial": "CTR-P-AREE"
+    },
+    {
+      "region": "USA",
+      "revision": "Rev 1",
+      "serial": "CTR-P-AREE"
+    },
+    {
+      "region": "Japan",
+      "revision": "Rev 0",
+      "serial": "CTR-P-AREJ"
+    },
+    {
+      "region": "Japan",
+      "revision": "Rev 1",
+      "serial": "CTR-P-AREJ"
+    },
+    {
+      "region": "Japan",
+      "revision": "Rev 2",
+      "serial": "CTR-P-AREJ"
+    },
+    {
+      "region": "Korea",
+      "serial": "CTR-P-AREK"
+    },
+    {
+      "region": "Taiwan",
+      "serial": "CTR-P-AREW"
+    }
+  ],
+  "project": "sm3dl-switch",
+  "status": "released",
+  "targets": [
+    "Switch"
+  ],
+  "toolchain": "starboard-recomp",
+  "approach": "Static recompilation of the 3DS ARM32 code to native AArch64, on the starboard-ctr runtime with a PICA200-to-deko3d renderer",
+  "maintainers": [
+    {
+      "name": "starboard-nx",
+      "link": "https://github.com/starboard-nx"
+    }
+  ],
+  "links": [
+    {
+      "label": "GBAtemp thread",
+      "url": "https://gbatemp.net/threads/release-starboard-3ds-to-switch-static-recompiler-super-mario-3d-land-1080p60.687614/"
+    }
+  ],
+  "notes": "No game files are included. Needs a modded Switch with Atmosphere and the Homebrew Menu, and a decrypted dump of your own copy. A setup tool for Windows, macOS or Linux builds the SD folder from it."
+}
