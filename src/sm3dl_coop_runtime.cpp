@@ -5,6 +5,7 @@
 #include "sm3dl_coop_probe.h"
 #include "starboard_hd_rumble.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -24,7 +25,33 @@ struct Sm3dlCoopRuntimeState {
     std::mutex HudLock{};
     sm3dl::coop::CoopHudSnapshot PrevHudSnapshot{};
     sm3dl::coop::CoopHudSnapshot HudSnapshot{};
+    std::atomic<uint8_t> ModeMarker{0U};
 };
+
+inline void UpdateCoopModeMarker(Sm3dlCoopRuntimeState& state,
+                                 bool enabled,
+                                 const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    uint8_t mode = 0U;
+    if (enabled) {
+        if (snap.BubbledPlayer != 0U) {
+            mode = 3U;
+        } else if (snap.InCourse && snap.State == sm3dl::coop::P2State::Active) {
+            mode = 2U;
+        } else {
+            mode = 1U;
+        }
+    }
+    state.ModeMarker.store(mode, std::memory_order_relaxed);
+}
+
+inline const char* CoopModeMarkerName(uint8_t mode) noexcept {
+    switch (mode) {
+        case 1U: return "coop_enabled";
+        case 2U: return "coop_active";
+        case 3U: return "coop_bubble";
+        default: return "solo";
+    }
+}
 
 Sm3dlCoopRuntimeState& CoopState() noexcept {
     static Sm3dlCoopRuntimeState* state = new Sm3dlCoopRuntimeState();
@@ -176,6 +203,7 @@ void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept {
             s.PrevHudSnapshot = s.HudSnapshot;
         }
         s.HudSnapshot = next;
+        UpdateCoopModeMarker(s, s.Engine.Enabled(), next);
     }
     if (CheckCoopProbeEnabled(s)) {
         const auto sample = s.Probe.Sample(mem, s.Engine);
@@ -199,6 +227,7 @@ bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept {
         {
             const std::lock_guard<std::mutex> lock(s.HudLock);
             s.HudSnapshot.Enabled = (valueIndex == 1);
+            UpdateCoopModeMarker(s, valueIndex == 1, s.HudSnapshot);
         }
         return true;
     }
@@ -268,6 +297,28 @@ StarboardCtr::TitleCheatsProvider WithSm3dlCoop(
         }
         const auto fn = CoopWrappedProvider().ExecuteHook;
         return fn != nullptr && fn(pc, state, memory, nextPc);
+    };
+    p.CurrentModeMarker = []() noexcept -> const char* {
+        return CoopModeMarkerName(CoopState().ModeMarker.load(std::memory_order_relaxed));
+    };
+    p.FormatPerfMetrics = [](char* out, size_t size) noexcept -> size_t {
+        if (out == nullptr || size == 0U) {
+            return 0U;
+        }
+        const auto& s = CoopState();
+        const auto& jit = s.Engine.CameraJitter();
+        if (!s.Engine.Enabled() && jit.Steps == 0U) {
+            return 0U;
+        }
+        const int n = std::snprintf(
+            out, size,
+            "coop=%u coop_cam_steps=%llu coop_cam_max=%.1f coop_cam_jumps=%llu coop_cam_flips=%llu",
+            s.Engine.Enabled() ? 1U : 0U,
+            static_cast<unsigned long long>(jit.Steps),
+            static_cast<double>(jit.MaxStepDelta),
+            static_cast<unsigned long long>(jit.JumpEvents),
+            static_cast<unsigned long long>(jit.JitterFlips));
+        return n > 0 ? static_cast<size_t>(n) : 0U;
     };
     return p;
 }

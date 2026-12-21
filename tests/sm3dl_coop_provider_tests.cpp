@@ -152,7 +152,16 @@ void TestPort1Input() {
 
     // The co-op row asks the runtime for one extra port, and gives it back.
     CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 1) && StarboardCtr::CoopExtraPorts() == 1U);
+    StarboardCtr::TitleCheatsProvider base{};
+    auto wrapped = WithSm3dlCoop(base);
+    CHECK(wrapped.CurrentModeMarker != nullptr &&
+          std::string_view(wrapped.CurrentModeMarker()) == "coop_enabled");
+    char perfBuf[256]{};
+    CHECK(wrapped.FormatPerfMetrics != nullptr &&
+          wrapped.FormatPerfMetrics(perfBuf, sizeof(perfBuf)) > 0U &&
+          std::string_view(perfBuf).find("coop=1 coop_cam_steps=") != std::string_view::npos);
     CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 0) && StarboardCtr::CoopExtraPorts() == 0U);
+    CHECK(std::string_view(wrapped.CurrentModeMarker()) == "solo");
     CHECK(!Sm3dlCoopReadPort1(nullptr).Present);
 }
 
