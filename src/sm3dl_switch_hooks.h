@@ -213,6 +213,22 @@ static_assert([]() constexpr {
     return IsSm3dlGameplayHapticsSuppressed();
 }
 
+[[nodiscard]] inline Sm3dlNativeGame::CtrTitleProfile SelectSm3dlProfile(
+    std::optional<uint64_t> titleId) noexcept {
+    auto profile = Sm3dlNativeGame::GenericTitleProfile(titleId);
+    profile.Name = "sm3dl";
+    profile.SingleScreen = true;
+    profile.BottomScreenPictureInPicture = true;
+    profile.ReserveItemShortcut = {1U << 6U, 160U, 131U, 3U, false};
+    profile.MapCharacterShortcut = {1U << 2U, 292U, 192U, 3U, true};
+    profile.MapWorldTabShortcut = true;
+    profile.ZlZrAsShoulders = true;
+    profile.RightStickTurnsCamera = true;
+    profile.ForegroundSpinSlices = 0U;
+    profile.CrouchJumpBuffer = true;
+    return profile;
+}
+
 [[nodiscard]] inline StarboardCtr::TitleHooks MakeSm3dlTitleHooks() noexcept {
     StarboardCtr::TitleHooks hooks{};
     hooks.Identity.Slug = "sm3dl";
@@ -272,7 +288,8 @@ static_assert([]() constexpr {
     hooks.MenuTheme.UseGameTitleFont = true;
     hooks.MenuTheme.BoldGameBodyFont = true;
     hooks.MenuTheme.TitleDropShadow = false;
-    hooks.SelectProfile = &Sm3dlNativeGame::SelectCtrTitleProfile;
+    hooks.SelectProfile = &SelectSm3dlProfile;
+    hooks.MiiSaveSlots = {0x2B90U, 0x0983U, 3U};
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
