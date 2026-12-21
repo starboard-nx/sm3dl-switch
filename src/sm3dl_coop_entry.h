@@ -10,4 +10,7 @@ namespace Sm3dlSwitch {
 [[nodiscard]] StarboardCtr::TitleCheatsProvider WithSm3dlCoop(
     const StarboardCtr::TitleCheatsProvider& base) noexcept;
 
+[[nodiscard]] const char* TranslateSm3dlUiText(std::string_view enText,
+                                               std::string_view langCode) noexcept;
+
 } // namespace Sm3dlSwitch

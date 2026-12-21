@@ -297,6 +297,7 @@ static_assert([]() constexpr {
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
+    hooks.Settings.TranslateText = &TranslateSm3dlUiText;
     hooks.Cheats = WithSm3dlCoop(MakeSm3dlCheatsProvider());
     hooks.NativeOverlay = MakeSm3dlCoopOverlayProvider();
     hooks.DspHaptics = kSm3dlDspHaptics;
