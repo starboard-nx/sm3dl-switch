@@ -1403,7 +1403,7 @@ class Sm3dlCheats {
             static constexpr std::array<uint8_t, 26> kObjProp{
                 'O','b','j','e','c','t','D','a','t','a','/',
                 'B','l','o','c','k','P','r','o','p','e','l','l','e','r','\0'};
-            // Shift-JIS "アイテムストックモデル" (ItemStock HUD model executor category).
+            // Shift-JIS ItemStock HUD model executor category.
             static constexpr std::array<uint8_t, 23> kExecCat{
                 0x83U, 0x41U, 0x83U, 0x43U, 0x83U, 0x65U, 0x83U, 0x80U,
                 0x83U, 0x58U, 0x83U, 0x67U, 0x83U, 0x62U, 0x83U, 0x4EU,
@@ -2588,72 +2588,10 @@ struct Sm3dlCheatsRuntimeState {
     Sm3dlCheats Engine{};
 };
 
-inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
-    static Sm3dlCheatsRuntimeState state{};
-    return state;
-}
+Sm3dlCheatsRuntimeState& CheatsState() noexcept;
 
 } // namespace detail
 
-[[nodiscard]] inline bool IsSm3dlGameplayHapticsSuppressed() noexcept {
-    return detail::CheatsState().Engine.IsGameplayHapticsSuppressed();
-}
-
-[[nodiscard]] inline StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept {
-    StarboardCtr::TitleCheatsProvider provider{};
-    provider.Rows = kSm3dlCheatRows;
-    provider.OnSettingChanged = [](std::string_view key, int valueIndex) noexcept {
-        auto& cfg = detail::CheatsState().Config;
-        if (key == "always_show_coins") {
-            cfg.AlwaysShowCoins = (valueIndex == 1);
-        } else if (key == "cheat_inf_lives") {
-            cfg.InfiniteLives = (valueIndex == 1);
-        } else if (key == "cheat_freeze_timer") {
-            cfg.FreezeTimer = (valueIndex >= 1);
-            cfg.HideTimer = (valueIndex == 2);
-        } else if (key == "cheat_reserve_item") {
-            cfg.ReserveItem = static_cast<uint8_t>(
-                std::clamp(valueIndex, 0, static_cast<int>(Sm3dlCheats::kMaxReserveItem)));
-        } else if (key == "cheat_invincible") {
-            cfg.Invincible = (valueIndex == 1);
-        }
-    };
-    provider.ShouldUpdate = []() noexcept -> bool {
-        const auto& st = detail::CheatsState();
-        return !st.Engine.GetStats().SignatureChecked ||
-               st.Config.AnyEnabled() || st.Engine.HasActiveGameplayHooks() ||
-               st.Engine.HasPendingStagePoll();
-    };
-    provider.ResetIdleState = []() noexcept {
-        detail::CheatsState().Engine.NoteIdleTick();
-    };
-    provider.NoteStateRestored = []() noexcept {
-        detail::CheatsState().Engine.NoteStateRestored();
-    };
-    provider.Update = [](const StarboardCtr::TitleCheatMemory& memory) noexcept {
-        auto& st = detail::CheatsState();
-        auto mem = memory;
-        st.Engine.Update(mem, st.Config);
-    };
-    provider.HandlesPc = [](uint32_t pc) noexcept -> bool {
-        return detail::CheatsState().Engine.HandlesPc(pc);
-    };
-    provider.ExecuteHook = [](uint32_t pc, StarboardCtr::TitleCheatGuestState& state,
-                              const StarboardCtr::TitleCheatMemory& memory,
-                              uint32_t* nextPc) noexcept -> bool {
-        auto mem = memory;
-        return detail::CheatsState().Engine.ExecuteHook(pc, state, mem, nextPc);
-    };
-    provider.IsCourseTimerHidden = []() noexcept -> bool {
-        return detail::CheatsState().Config.HideTimer;
-    };
-    provider.RepeatStarMedalEvent = []() noexcept -> uint64_t {
-        return detail::CheatsState().Engine.RepeatStarMedalEvent();
-    };
-    provider.CurrentStageName = []() noexcept -> const char* {
-        return detail::CheatsState().Engine.CurrentStageName();
-    };
-    return provider;
-}
-
 } // namespace Sm3dlSwitch
+
+#include "sm3dl_cheats_entry.h"

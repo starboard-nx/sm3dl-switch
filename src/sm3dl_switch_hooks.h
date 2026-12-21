@@ -3,7 +3,9 @@
 // Super Mario 3D Land title hook registration for starboard-ctr.
 
 #include "ctr_title_profile.h"
-#include "sm3dl_cheats.h"
+#include "sm3dl_cheats_entry.h"
+#include "sm3dl_coop_entry.h"
+#include "sm3dl_coop_overlay.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
@@ -286,6 +288,7 @@ static_assert([]() constexpr {
     hooks.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(255, 255, 255, 255);
     hooks.MenuTheme.UseMarioFontIcons = true;
     hooks.MenuTheme.UseGameTitleFont = true;
+    hooks.MenuTheme.UseGameOverlayTitleFont = true;
     hooks.MenuTheme.BoldGameBodyFont = true;
     hooks.MenuTheme.TitleDropShadow = false;
     hooks.SelectProfile = &SelectSm3dlProfile;
@@ -293,7 +296,8 @@ static_assert([]() constexpr {
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
-    hooks.Cheats = MakeSm3dlCheatsProvider();
+    hooks.Cheats = WithSm3dlCoop(MakeSm3dlCheatsProvider());
+    hooks.NativeOverlay = MakeSm3dlCoopOverlayProvider();
     hooks.DspHaptics = kSm3dlDspHaptics;
     hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;

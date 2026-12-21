@@ -1,0 +1,169 @@
+// provider_check.cpp: builds sm3dl_coop.h against the runtime's real
+// starboard_title_hooks.h and drives the glue through a TitleCheatMemory
+// made of the runtime's own function-pointer shape: settings, the update
+// gate, install and uninstall of all 24 slots by the host write path, and a
+// load with no block. Needs the runtime header folder (see build.sh).
+#include "sm3dl_coop.h"
+#include "sm3dl_coop_word_guest.h"
+
+#include <cstdio>
+
+namespace {
+
+using namespace coop_check;
+
+int gChecks = 0;
+int gFailures = 0;
+#define CHECK(cond)                                                       \
+    do {                                                                  \
+        ++gChecks;                                                        \
+        if (!(cond)) {                                                    \
+            ++gFailures;                                                  \
+            std::printf("  FAIL provider_check.cpp:%d: %s\n", __LINE__, #cond); \
+        }                                                                 \
+    } while (0)
+
+void RunBuild(const co::CoopBuild& b) {
+    std::printf("%s\n", b.Name);
+    WordGuest g;
+    g.Words[b.CtrlUpdate.Original] = b.CodeCheckWord;
+    const std::vector<co::SlotHook> slots = AllSlots(b);
+    for (const co::SlotHook& s : slots) {
+        g.Words[s.Slot] = s.Original;
+        CHECK(s.Slot >= kRodataBegin && s.Slot < kRodataEnd);
+    }
+    CHECK(slots.size() == co::CoopHooks::kSlotCount && slots.size() == 24U);
+    const StarboardCtr::TitleCheatMemory mem = g.View();
+
+    // Off by default: no update wanted, nothing patched, PCs still claimed.
+    CHECK(!Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    // The engine claims the PCs it uses, from the start of its reserved
+    // range 0xFFFF0300..0xFFFF03FF; the cheats' and the widescreen filter's
+    // stay theirs.
+    const uint32_t last = 0xFFFF0300U + 4U * (co::CoopHooks::kCount - 1U);
+    CHECK(Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF0300U) && Sm3dlSwitch::Sm3dlCoopHandlesPc(last));
+    CHECK(!Sm3dlSwitch::Sm3dlCoopHandlesPc(last + 4U) && !Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF0302U));
+    CHECK(!Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF028CU) && !Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF0100U));
+    CHECK(!Sm3dlSwitch::Sm3dlCoopOnSettingChanged("cheat_invincible", 1));
+
+    // On: the next Update patches every slot through the host path.
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
+    CHECK(Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    int patched = 0;
+    for (const co::SlotHook& s : slots) {
+        patched += Sm3dlSwitch::Sm3dlCoopHandlesPc(g.Words[s.Slot]) ? 1 : 0;
+    }
+    CHECK(patched == 24 && g.GuestRodataWrites == 0 && g.HostWrites == 24);
+
+    // A hook with the engine's guest state view: the controller update for a
+    // controller that is not controller 0 goes straight to the original.
+    uint32_t regs[16] = {};
+    regs[0] = 0x20000000U;
+    StarboardCtr::TitleCheatGuestState state{regs};
+    uint32_t next = 0U;
+    CHECK(Sm3dlSwitch::Sm3dlCoopExecuteHook(g.Words[b.CtrlUpdate.Slot], state, mem, &next));
+    CHECK(next == b.CtrlUpdate.Original && regs[15] == b.CtrlUpdate.Original);
+
+    // Off with no Player 2 out: the next Update takes every slot back.
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 0));
+    Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    int original = 0;
+    for (const co::SlotHook& s : slots) {
+        original += g.Words[s.Slot] == s.Original ? 1 : 0;
+    }
+    CHECK(original == 24 && g.GuestRodataWrites == 0 && !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+
+    // A load with no block while off: the hooks go in to look for a Player 2
+    // and stay in until Player 1 has moved a few times without one or the
+    // scene ends (here: no frames run, then the course scene is deleted).
+    Sm3dlSwitch::Sm3dlCoopNoteStateRestored();
+    CHECK(Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    CHECK(g.Words[b.PlayerMovement.Slot] != b.PlayerMovement.Original);
+    for (int i = 0; i < 6; ++i) {
+        Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    }
+    CHECK(g.Words[b.PlayerMovement.Slot] != b.PlayerMovement.Original && Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    uint32_t sceneRegs[16] = {};
+    sceneRegs[0] = 0x30000000U;
+    StarboardCtr::TitleCheatGuestState sceneState{sceneRegs};
+    CHECK(Sm3dlSwitch::Sm3dlCoopExecuteHook(g.Words[b.StageSceneDelete.Slot], sceneState, mem, &next));
+    CHECK(next == b.StageSceneDelete.Original);
+    Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    CHECK(g.Words[b.PlayerMovement.Slot] == b.PlayerMovement.Original && !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    CHECK(Sm3dlSwitch::Sm3dlCoopStats().Relearnt == 0U);
+    CHECK(Sm3dlSwitch::Sm3dlCoopPlayer2State() == co::P2State::None);
+
+    // The assist damage row (P2 automatically pairs as the other brother: Mario + Luigi).
+    CHECK(!Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_player2", 1));
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_p2_damage", 1));
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_p2_damage", 0));
+    CHECK(Sm3dlSwitch::kSm3dlCoopRows.size() == 2U &&
+          Sm3dlSwitch::kSm3dlCoopRows[0].Options.empty() &&
+          Sm3dlSwitch::kSm3dlCoopRows[1].Options.size() == 2U);
+}
+
+// Player 2's pad: the runtime's port 1 in the guest pad's HID layout ->
+// the game's own controller bits and stick floats.
+void TestPort1Input() {
+    using namespace Sm3dlSwitch;
+    std::printf("port 1 input\n");
+    CHECK(Sm3dlCoopGameBitsFromHid(0U) == 0U);
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 0U) == 0x1U);       // A
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 1U) == 0x2U);       // B
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 10U) == 0x8U);      // X
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 11U) == 0x10U);     // Y
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 3U) == 0x800U);     // Start
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 2U) == 0x1000U);    // Select
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 9U) == 0x2000U);    // L
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 8U) == 0x4000U);    // R
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 14U) == 0x2000U);   // ZL as L
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 15U) == 0x4000U);   // ZR as R
+    CHECK(Sm3dlCoopGameBitsFromHid((1U << 6U) | (1U << 7U) | (1U << 5U) | (1U << 4U)) == 0xF0000U);
+    CHECK(Sm3dlCoopGameBitsFromHid(0xF0000000U) == 0xF00000U);  // circle pad directions
+    CHECK(Sm3dlCoopGameBitsFromHid(1U << 30U) == 0x100000U && Sm3dlCoopGameBitsFromHid(1U << 28U) == 0x800000U);
+    CHECK(Sm3dlCoopGameBitsFromHid((1U << 13U) | (1U << 20U)) == 0U);  // nothing else maps
+
+    auto near = [](float a, float b) { return a - b < 1e-4F && b - a < 1e-4F; };
+    CHECK(near(Sm3dlCoopStickFromCirclePad(0, 0).X, 0.0F));
+    CHECK(near(Sm3dlCoopStickFromCirclePad(40, 0).X, 0.0F));         // inside the inner radius
+    CHECK(near(Sm3dlCoopStickFromCirclePad(145, 0).X, 1.0F));
+    CHECK(near(Sm3dlCoopStickFromCirclePad(154, 0).X, 1.0F));        // clipped
+    CHECK(near(Sm3dlCoopStickFromCirclePad(-154, 0).X, -1.0F));
+    CHECK(near(Sm3dlCoopStickFromCirclePad(0, 154).Y, 1.0F));
+    const auto half = Sm3dlCoopStickFromCirclePad(0, -92);              // (92 - 40) / 105, about 0.5
+    CHECK(half.X == 0.0F && half.Y < -0.49F && half.Y > -0.51F);
+    const auto diag = Sm3dlCoopStickFromCirclePad(109, 109);           // full along the diagonal
+    CHECK(near(diag.X, diag.Y) && diag.X * diag.X + diag.Y * diag.Y > 0.99F &&
+          diag.X * diag.X + diag.Y * diag.Y < 1.01F);
+
+    StarboardCtr::CoopPortInput in;
+    in.GuestButtons = 1U;
+    in.CirclePadX = 154;
+    auto f = Sm3dlCoopPort1FromInput(in);
+    CHECK(!f.Present && f.GameBits == 0U && f.StickX == 0.0F);  // nobody joined: nothing
+    in.Joined = true;
+    f = Sm3dlCoopPort1FromInput(in);
+    CHECK(!f.Present && f.GameBits == 0U);  // joined but the controller is away
+    in.Connected = true;
+    f = Sm3dlCoopPort1FromInput(in);
+    CHECK(f.Present && f.GameBits == 0x1U && near(f.StickX, 1.0F) && f.StickY == 0.0F);
+
+    // The co-op row asks the runtime for one extra port, and gives it back.
+    CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 1) && StarboardCtr::CoopExtraPorts() == 1U);
+    CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 0) && StarboardCtr::CoopExtraPorts() == 0U);
+    CHECK(!Sm3dlCoopReadPort1(nullptr).Present);
+}
+
+} // namespace
+
+int main() {
+    // One engine per process, as in the port: the builds run one after the
+    // other on fresh guests, and the engine finds each build again.
+    RunBuild(co::kCoopBuilds[0]);
+    RunBuild(co::kCoopBuilds[1]);
+    TestPort1Input();
+    std::printf("%d checks, %d failures\n", gChecks, gFailures);
+    return gFailures == 0 ? 0 : 1;
+}

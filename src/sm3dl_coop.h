@@ -1,0 +1,59 @@
+// Two-player 3D World-style couch co-op declarations for Super Mario 3D Land.
+// Implementation lives out-of-line in sm3dl_coop_runtime.cpp so edits to co-op
+// hooks/probe/build tables only recompile one small TU (~3s vs ~11s).
+#pragma once
+
+#include "sm3dl_coop_entry.h"
+#include "sm3dl_coop_hooks.h"
+#include "sm3dl_coop_input.h"
+#include "starboard_title_hooks.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string_view>
+
+namespace Sm3dlSwitch {
+
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 2> kSm3dlCoopP2DamageOptions{{
+    {"Normal", std::nullopt},
+    {"No damage", std::string_view("1")},
+}};
+
+inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kSm3dlCoopRows{{
+    {"coop_enabled", "coop_enabled", "SM3DL_COOP", "Two-player co-op",
+     "Mario & Luigi couch co-op (press L+R or SL+SR on controller 2)",
+     {}, "Controls"},
+    {"coop_p2_damage", "coop_p2_damage", "SM3DL_COOP_P2_NO_DAMAGE", "Player 2 damage",
+     "Assist option: No damage protects Player 2 from enemy hits", kSm3dlCoopP2DamageOptions, "Controls"},
+}};
+
+// Thread-safe HUD snapshot read by the host 3D World overlay every frame.
+// When 60 FPS visual interpolation is active (`visualAlpha` in 0..1), smoothly
+// blends camera and 3D actor/bubble positions between the previous and current
+// logical steps so 3D-projected overlay elements stay locked to 3D rendering.
+[[nodiscard]] sm3dl::coop::CoopHudSnapshot Sm3dlCoopReadHudSnapshot(
+    float visualAlpha = 1.0F) noexcept;
+
+[[nodiscard]] bool Sm3dlCoopHandlesPc(uint32_t pc) noexcept;
+
+bool Sm3dlCoopExecuteHook(uint32_t pc, StarboardCtr::TitleCheatGuestState& state,
+                          const StarboardCtr::TitleCheatMemory& memory,
+                          uint32_t* nextPc) noexcept;
+
+[[nodiscard]] bool Sm3dlCoopWantsUpdate() noexcept;
+
+void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept;
+
+void Sm3dlCoopNoteStateRestored() noexcept;
+
+bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept;
+
+void Sm3dlCoopSetPort1Source(sm3dl::coop::CoopHooks::Port1Source source,
+                             void* context) noexcept;
+
+[[nodiscard]] const sm3dl::coop::HookStats& Sm3dlCoopStats() noexcept;
+
+[[nodiscard]] sm3dl::coop::P2State Sm3dlCoopPlayer2State() noexcept;
+
+} // namespace Sm3dlSwitch
