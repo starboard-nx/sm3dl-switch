@@ -2992,6 +2992,119 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     g.EndScene();
 }
 
+// Verify Super Mario 3D World equal-player symmetry and zero 1-frame camera snaps:
+// - Secondary camera calcViewMtx & repeated MainCam calls never drop mEyeDelta/mTargetDelta.
+// - Equal 50/50 midpoint framing preserves native elevation/lead.
+// - P1 manual L+R bubble, P1 fatal enemy-hit Death Bubble, P2 camera focus while P1 is bubbled,
+//   zero-jump ShiftAnchor on P1 pop-out, dynamic P2 leadership when P2 runs ahead, and safe P1
+//   auto-wake when co-op is disabled while P1 is bubbled.
+void TestEqualPlayersAndZeroCameraSnap(const co::CoopBuild& b) {
+    co::HookConfig cfg = ModelConfig();
+    cfg.Framing.FollowWeight = 1.0F;
+    cfg.Framing.PreserveAnchorOffset = true;
+    Rig r(b, cfg);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p1 = g.P1;
+    const uint32_t p2 = r.H.Player2();
+    CHECK(p1 != 0U && p2 != 0U);
+
+    // 1. Place P1 at x=0 and P2 at x=24 -> 50/50 midpoint target converges to x=12!
+    g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), {24.0F, 0.0F, 0.0F});
+    g.Frames(90);
+    const sc::Vec3 midAt = g.M.V(g.MainCam + co::kLookAtAt);
+    const sc::Vec3 midEye = g.M.V(g.MainCam + co::kLookAtPos);
+    CHECK(Near(midAt.x, 12.0F, 0.25F) && Near(midAt.y, 0.0F, 0.1F));
+
+    // 2. Secondary camera hitting CameraBasisReturnPc + repeated MainCam pass MUST NOT snap!
+    const uint32_t extraCam = g.SceneAlloc(0x100U);
+    g.M.S(extraCam, b.LookAtCalcView.Slot - co::kVtCalcView);
+    g.M.SV(extraCam + co::kLookAtPos, {0.0F, 5.0F, 20.0F});
+    g.M.SV(extraCam + co::kLookAtAt, {0.0F, 0.0F, 0.0F});
+    g.M.SV(extraCam + co::kLookAtUp, {0.0F, 1.0F, 0.0F});
+    g.CallVirtual(extraCam, co::kVtCalcView, {}, b.CameraBasisReturnPc);
+    g.M.SV(g.MainCam + co::kLookAtPos, {0.0F, 5.0F, 20.0F});
+    g.M.SV(g.MainCam + co::kLookAtAt, {0.0F, 0.0F, 0.0F});
+    g.CallVirtual(g.MainCam, co::kVtCalcView, {}, b.CameraMainReturnPc);
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtAt), midAt, 0.05F));
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtPos), midEye, 0.05F));
+    // Second MainCam pass in same frame also preserves exact co-op delta!
+    g.M.SV(g.MainCam + co::kLookAtPos, {0.0F, 5.0F, 20.0F});
+    g.M.SV(g.MainCam + co::kLookAtAt, {0.0F, 0.0F, 0.0F});
+    g.CallVirtual(g.MainCam, co::kVtCalcView, {}, b.CameraMainReturnPc);
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtAt), midAt, 0.05F));
+
+    // 3. P1 manual L+R bubble while P2 is active: P1 bubbles, camera smoothly centres on P2 (x=24)!
+    g.HwBits = co::kGameBubbleChordMask;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(r.H.Player1Bubbled() && g.Dead(p1) && !g.Dead(p2));
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 1U && r.H.HudSnapshot().BubblePosValid);
+    g.Frames(90);
+    const sc::Vec3 p2CamAt = g.M.V(g.MainCam + co::kLookAtAt);
+    CHECK(Near(p2CamAt.x, 24.0F, 0.5F));
+
+    // 4. P1 presses A to pop out beside P2: zero camera jump (ShiftAnchor keeps target near P2)!
+    g.HwBits = 0x1U;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(!r.H.Player1Bubbled() && !g.Dead(p1));
+    CHECK(Near(g.Pos(p1).x, g.Pos(p2).x - 2.0F, 0.25F));
+    g.Frame();
+    const sc::Vec3 afterPopAt = g.M.V(g.MainCam + co::kLookAtAt);
+    CHECK(std::fabs(afterPopAt.x - p2CamAt.x) < 2.0F);
+
+    // 5. Small P1 takes a fatal enemy hit while P2 is active -> Death Bubble, 1 shared life charged on pop!
+    const uint32_t p1Holder = g.M.W(p1 + co::kPlayerStateHolder);
+    const uint32_t figDir = g.Alloc(8U);
+    const uint32_t recvSensor = g.Alloc(16U);
+    g.M.S(figDir, co::kFigureMini);
+    g.M.S(p1Holder + co::kStateHolderFigureDirector, figDir);
+    g.M.S(recvSensor + 4U, 1U);
+    {
+        uint32_t regs[16]{};
+        regs[0] = p1;
+        regs[1] = co::kMsgEnemyAttack;
+        regs[3] = recvSensor;
+        regs[14] = 0x00100600U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV5Receive), regs, g.M, &next));
+        CHECK(next == 0x00100600U && regs[0] == 0U);
+    }
+    const int livesBefore = g.Lives();
+    g.Frame();
+    CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Death && g.Dead(p1));
+    g.Frames(35);
+    g.HwBits = 0x1U;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(!r.H.Player1Bubbled() && !g.Dead(p1));
+    g.Frame();
+    CHECK(g.Lives() == livesBefore - 1 && r.H.Stats().LivesCharged >= 1U);
+
+    // 6. P2 runs ahead with stick while P1 stands still past leash -> P1 warps to P2 (equal leadership)!
+    g.HwStickX = 0.0F;
+    r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
+    g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
+    const uint64_t warpsBefore = r.H.Stats().Warped;
+    g.Frames(2);
+    CHECK(r.H.Stats().Warped == warpsBefore + 1U);
+    CHECK(std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
+    r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+
+    // 7. Co-op turned off while P1 is in a bubble -> P1 wakes immediately (zero softlock)!
+    g.HwBits = co::kGameBubbleChordMask;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(r.H.Player1Bubbled() && g.Dead(p1));
+    r.H.SetEnabled(false);
+    g.Frames(2);
+    CHECK(!r.H.Player1Bubbled() && !g.Dead(p1) && g.Dead(p2) && Clean(g));
+    g.EndScene();
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3047,6 +3160,7 @@ int main() {
         {"smooth bubble glide and sub-area snap", TestSmoothBubbleGlideAndSubAreaSnap},
         {"resource category lifecycle and P1-dead HUD", TestResourceCategoryAndP1DeadHud},
         {"player bounce, solid bump, and Luigi scope", TestPlayerBounceSolidBumpAndCharacterScope},
+        {"equal players and zero camera snap", TestEqualPlayersAndZeroCameraSnap},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {

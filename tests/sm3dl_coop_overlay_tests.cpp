@@ -205,20 +205,15 @@ int main() {
               "Luigi+Mario reverse Join Pill uses Mario red ring");
     }
 
-    // 4. Active 2P on-screen: overhead P2 badge only (no Join Pill clutter), distinct texture for Luigi vs Mario.
-    uint32_t luigiPinTex = 0U;
-    uint32_t marioPinTex = 0U;
+    // 4. Active 2P on-screen: distinct Mario & Luigi carry ZERO permanent overhead P1/P2 badges
+    //    (Super Mario 3D World style); same-character co-op draws matching P1 + P2 pins.
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Active;
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
-        Check(canvas.HasText("P2") && !canvas.HasText("L") && !canvas.HasText("R"),
-              "active 2P hides Join Pill and draws overhead P2 pin");
-        Check(!canvas.Images.empty(), "active 2P draws supersampled pin texture");
-        if (!canvas.Images.empty()) {
-            luigiPinTex = canvas.Images.front().Tex;
-        }
+        Check(canvas.Texts.empty() && canvas.Images.empty() && canvas.Circles.empty(),
+              "active Mario+Luigi draws zero permanent overhead P1/P2 badges or Join Pill");
     }
     {
         auto s = MakeBaseSnapshot();
@@ -227,29 +222,45 @@ int main() {
         s.State = sm3dl::coop::P2State::Active;
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
-        Check(!canvas.Images.empty(), "reverse active 2P draws supersampled pin texture");
-        if (!canvas.Images.empty()) {
-            marioPinTex = canvas.Images.front().Tex;
-        }
-        Check(luigiPinTex != 0U && marioPinTex != 0U && luigiPinTex != marioPinTex,
-              "Luigi-green and Mario-red P2 pins use distinct textures");
+        Check(canvas.Texts.empty() && canvas.Images.empty() && canvas.Circles.empty(),
+              "active Luigi+Mario draws zero permanent overhead P1/P2 badges");
+    }
+    {
+        auto s = MakeBaseSnapshot();
+        s.P1Luigi = false;
+        s.P2Luigi = false;
+        s.State = sm3dl::coop::P2State::Active;
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(canvas.HasText("P1") && canvas.HasText("P2") && canvas.Images.size() >= 2U,
+              "same-character Mario+Mario draws both P1 and P2 overhead pins");
     }
 
-    // 5. Active 2P off-screen: clamped edge medallion with directional arrow.
+    // 5. Active 2P off-screen: BOTH P1 and P2 draw equal clamped edge medallions with directional arrows.
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Active;
         s.P2Pos = {4000.0F, 0.0F, 0.0F};
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
-        Check(canvas.TriCount >= 1 && canvas.HasText("P2"),
+        Check(canvas.TriCount >= 1 && canvas.HasText("P2") && !canvas.HasText("P1"),
               "off-screen P2 draws clamped edge medallion with arrow");
     }
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Active;
+        s.P1Pos = {-4000.0F, 0.0F, 0.0F};
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(canvas.TriCount >= 1 && canvas.HasText("P1") && !canvas.HasText("P2"),
+              "off-screen P1 draws clamped edge medallion with arrow");
+    }
 
-    // 6. Volumetric bubble: (A) prompt appears only when CanPopBubble is true.
+    // 6. Volumetric bubble: works symmetrically for P2 AND P1, and (A) prompt appears only when CanPopBubble is true.
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Hidden;
+        s.BubbledPlayer = 2U;
         s.Reason = sm3dl::coop::BubbleReason::Manual;
         s.BubblePosValid = true;
         s.BubblePos = {0.0F, 120.0F, 0.0F};
@@ -257,13 +268,26 @@ int main() {
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
         Check(!canvas.Images.empty() && !canvas.HasText("A"),
-              "bubble hides (A) pop badge before revive cooldown finishes");
+              "P2 bubble hides (A) pop badge before revive cooldown finishes");
 
         s.CanPopBubble = true;
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
         Check(!canvas.Images.empty() && canvas.HasText("A"),
-              "bubble shows (A) pop badge once revive is ready");
+              "P2 bubble shows (A) pop badge once revive is ready");
+    }
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Active;
+        s.BubbledPlayer = 1U;
+        s.Reason = sm3dl::coop::BubbleReason::Manual;
+        s.BubblePosValid = true;
+        s.BubblePos = {0.0F, 120.0F, 0.0F};
+        s.CanPopBubble = true;
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(!canvas.Images.empty() && canvas.HasText("A"),
+              "P1 bubble renders volumetric bubble and (A) pop badge symmetrically");
     }
 
     // 7. Disconnected P2 corner indicator renders '?' badge.

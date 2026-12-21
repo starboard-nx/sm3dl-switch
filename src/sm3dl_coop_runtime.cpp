@@ -130,10 +130,14 @@ sm3dl::coop::CoopHudSnapshot Sm3dlCoopReadHudSnapshot(float visualAlpha) noexcep
         curr.CamFovY = prev.CamFovY + (curr.CamFovY - prev.CamFovY) * visualAlpha;
     }
     if (prev.BubblePosValid && curr.BubblePosValid &&
-        prev.State == sm3dl::coop::P2State::Hidden &&
-        curr.State == sm3dl::coop::P2State::Hidden &&
+        prev.BubbledPlayer != 0U && prev.BubbledPlayer == curr.BubbledPlayer &&
         canBlend(prev.BubblePos, curr.BubblePos, 400.0F)) {
         curr.BubblePos = lerpVec(prev.BubblePos, curr.BubblePos);
+    }
+    if (prev.P1PosValid && curr.P1PosValid &&
+        prev.BubbledPlayer != 1U && curr.BubbledPlayer != 1U &&
+        canBlend(prev.P1Pos, curr.P1Pos, 300.0F)) {
+        curr.P1Pos = lerpVec(prev.P1Pos, curr.P1Pos);
     }
     if (prev.P2PosValid && curr.P2PosValid &&
         prev.State == sm3dl::coop::P2State::Active &&

@@ -227,6 +227,7 @@ static_assert([]() constexpr {
     profile.ZlZrAsShoulders = true;
     profile.RightStickTurnsCamera = true;
     profile.ForegroundSpinSlices = 0U;
+    profile.AsyncBackgroundFileReads = true;
     profile.CrouchJumpBuffer = true;
     return profile;
 }

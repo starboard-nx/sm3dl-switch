@@ -733,16 +733,23 @@ void DrawOverheadPlayerPin(TitleOverlayCanvas& canvas,
 
 void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
                       const CoopOverlayAssets& assets, double seconds, float s) noexcept {
-    if (snap.State != sm3dl::coop::P2State::Hidden || !snap.Port1Joined ||
-        !snap.Port1Connected || snap.SitsOut ||
-        snap.Reason == sm3dl::coop::BubbleReason::Waiting ||
-        !snap.BubblePosValid || !snap.CamValid) {
+    const uint8_t bubbled =
+        snap.BubbledPlayer != 0U
+            ? snap.BubbledPlayer
+            : ((snap.State == sm3dl::coop::P2State::Hidden && snap.Port1Joined &&
+                snap.Port1Connected && !snap.SitsOut &&
+                snap.Reason != sm3dl::coop::BubbleReason::Waiting)
+                   ? 2U
+                   : 0U);
+    if (bubbled == 0U || !snap.BubblePosValid || !snap.CamValid) {
         return;
     }
+    const bool isLuigi = (bubbled == 1U) ? snap.P1Luigi : snap.P2Luigi;
+    const bool isSmall = (bubbled == 1U) ? snap.P1IsSmall : snap.P2IsSmall;
     const float w = canvas.Width();
     const float h = canvas.Height();
-    // Center dead-on Luigi's vertical body midpoint (feet at BubblePos.y - 88, cap at +88)
-    // so both boots and green cap float cleanly inside the glass sphere with generous margin.
+    // Center dead-on the bubbled player's vertical body midpoint so boots and
+    // cap float cleanly inside the glass sphere with generous margin.
     const auto bubbleCenter = snap.BubblePos;
 
     const float edgePad = 68.0F * s;
@@ -761,9 +768,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
         by = h * 0.5F + proj.DirY * t;
     }
 
-    // Roomy world radius (+12% margin) so tall Luigi's cap, gloves, and boots float
-    // comfortably inside the glossy glass sphere without touching the rim.
-    const float worldR = snap.P2IsSmall ? 140.0F : 178.0F;
+    const float worldR = isSmall ? 140.0F : 178.0F;
     const float rawRadius = proj.InFront ? WorldRadiusToScreenPx(snap, worldR, proj.Depth, h) : 60.0F * s;
     const float baseR = std::clamp(rawRadius, 64.0F * s, 154.0F * s);
     // Playful Nintendo soap-bubble squash-and-stretch wobble.
@@ -776,8 +781,8 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
     // Fallback painted 3D head inside the bubble only when clamped off-screen or 3D model is hidden.
     if (!show3DInside) {
         canvas.FillCircle(bx, by, baseR * 0.86F, PackRgba32(74, 190, 248, 128));
-        const uint32_t headTex = snap.P2Luigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
-        const float headAspect = snap.P2Luigi ? assets.LuigiHeadAspect : assets.MarioHeadAspect;
+        const uint32_t headTex = isLuigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
+        const float headAspect = isLuigi ? assets.LuigiHeadAspect : assets.MarioHeadAspect;
         const float spriteBob = std::sin(static_cast<float>(seconds) * 5.2F) * 2.2F * s;
         if (headTex != 0U) {
             DrawHeadIcon(canvas, headTex, headAspect, bx, by + spriteBob, baseR * 1.06F);
@@ -794,8 +799,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
         DrawNintendoItemRing(canvas, assets, bx, by, rx, ry, PackRgba32(226, 252, 255, 232), s);
     }
 
-    // Crisp glossy Nintendo [A] button floating cleanly off the bubble's upper-right rim (~1:30)
-    // so it never collides with P1 walking underneath the bubble!
+    // Crisp glossy Nintendo [A] button floating cleanly off the bubble's upper-right rim (~1:30).
     if (snap.CanPopBubble && !snap.SitsOut) {
         const float bounce = std::sin(static_cast<float>(seconds) * 6.4F) * 2.5F * s;
         const float px = bx + rx * 0.78F;
@@ -819,11 +823,7 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
         return;
     }
     const float t = static_cast<float>(elapsed / kDuration);
-    starboard::coop::Vec3 burstCenter = rt.PopBurstPos;
-    if (snap.State == sm3dl::coop::P2State::Active && snap.P2PosValid) {
-        burstCenter = snap.P2Pos;
-        burstCenter.y += snap.P2IsSmall ? 58.0F : 78.0F;
-    }
+    const starboard::coop::Vec3 burstCenter = rt.PopBurstPos;
     const auto proj = ProjectWorldPoint(snap, burstCenter, canvas.Width(), canvas.Height(), 0.0F);
     if (!proj.InFront) {
         return;
@@ -845,98 +845,100 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
 
 void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
                                   const CoopOverlayAssets& assets, double seconds, float s) noexcept {
-    if (snap.State != sm3dl::coop::P2State::Active || !snap.HudInPlay || !snap.CamValid) {
+    if (!snap.HudInPlay || !snap.CamValid) {
         return;
     }
     const float w = canvas.Width();
     const float h = canvas.Height();
     const bool sameChar = (snap.P1Luigi == snap.P2Luigi);
 
-    // Same-character co-op (e.g. Mario + Mario): draw matching glossy '1P' pin above P1
-    // with comfortable breathing room above the cap so both players are unmistakable.
-    if (sameChar && snap.P1PosValid) {
+    const auto drawOffscreenMedallion = [&](const ProjectedPoint& proj, bool isLuigi, bool blueTint,
+                                            const char* label) noexcept {
+        const float padX = 64.0F * s;
+        const float padY = 64.0F * s;
+        const float halfW = w * 0.5F - padX;
+        const float halfH = h * 0.5F - padY;
+        const float tx = std::fabs(proj.DirX) > 1e-4F ? halfW / std::fabs(proj.DirX) : 1e6F;
+        const float ty = std::fabs(proj.DirY) > 1e-4F ? halfH / std::fabs(proj.DirY) : 1e6F;
+        const float t = std::min(tx, ty);
+        const float ex = w * 0.5F + proj.DirX * t;
+        float ey = h * 0.5F + proj.DirY * t;
+        if (ex < 230.0F * s || ex > w - 230.0F * s) {
+            ey = std::clamp(ey, 134.0F * s, h - 134.0F * s);
+        }
+
+        const float pulse = 1.0F + 0.028F * std::sin(static_cast<float>(seconds) * 5.8F);
+        const float badgeR = 32.0F * s * pulse;
+
+        const uint32_t darkOutline = PackRgba32(34, 24, 16, 242);
+        const uint32_t white = PackRgba32(255, 255, 255, 255);
+        const uint32_t arrowCol = blueTint
+            ? PackRgba32(40, 150, 246, 255)
+            : (isLuigi ? PackRgba32(40, 194, 68, 255) : PackRgba32(236, 48, 38, 255));
+
+        const float nx = proj.DirX;
+        const float ny = proj.DirY;
+        const float px = -ny;
+        const float py = nx;
+        const float baseDist = badgeR + 1.0F * s;
+        const float tipDist = badgeR + 18.0F * s;
+        const float halfBase = 10.5F * s;
+        canvas.FillTriangle(ex + nx * (tipDist + 4.4F * s), ey + ny * (tipDist + 4.4F * s),
+                            ex + nx * (baseDist - 2.0F * s) + px * (halfBase + 4.0F * s),
+                            ey + ny * (baseDist - 2.0F * s) + py * (halfBase + 4.0F * s),
+                            ex + nx * (baseDist - 2.0F * s) - px * (halfBase + 4.0F * s),
+                            ey + ny * (baseDist - 2.0F * s) - py * (halfBase + 4.0F * s),
+                            darkOutline);
+        canvas.FillTriangle(ex + nx * (tipDist + 2.0F * s), ey + ny * (tipDist + 2.0F * s),
+                            ex + nx * (baseDist - 1.0F * s) + px * (halfBase + 1.8F * s),
+                            ey + ny * (baseDist - 1.0F * s) + py * (halfBase + 1.8F * s),
+                            ex + nx * (baseDist - 1.0F * s) - px * (halfBase + 1.8F * s),
+                            ey + ny * (baseDist - 1.0F * s) - py * (halfBase + 1.8F * s),
+                            white);
+        canvas.FillTriangle(ex + nx * (tipDist - 1.0F * s), ey + ny * (tipDist - 1.0F * s),
+                            ex + nx * (baseDist + 1.2F * s) + px * (halfBase - 1.2F * s),
+                            ey + ny * (baseDist + 1.2F * s) + py * (halfBase - 1.2F * s),
+                            ex + nx * (baseDist + 1.2F * s) - px * (halfBase - 1.2F * s),
+                            ey + ny * (baseDist + 1.2F * s) - py * (halfBase - 1.2F * s),
+                            arrowCol);
+
+        DrawNintendoCharacterRing(canvas, ex, ey, badgeR, isLuigi, blueTint, assets, false, s);
+
+        const float fsz = 18.0F * s;
+        const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, label);
+        DrawChunkyMarioText(canvas, fsz, ex - m.W * 0.5F, ey + badgeR - m.H * 0.56F, white, label, s);
+    };
+
+    // Super Mario 3D World visual discipline:
+    // - Distinct Mario & Luigi NEVER carry a permanent overhead P1/P2 badge.
+    // - Same-character co-op (e.g. Mario + Mario) shows matching P1/P2 pins on-screen.
+    // - Either player walking off-screen gets an equal clamped edge medallion.
+    const bool p1Active = snap.BubbledPlayer != 1U && snap.P1PosValid;
+    const bool p2Active = snap.State == sm3dl::coop::P2State::Active && snap.BubbledPlayer != 2U && snap.P2PosValid;
+    if (p1Active && p2Active) {
         auto p1Head = snap.P1Pos;
-        p1Head.y += 168.0F;
+        p1Head.y += snap.P1IsSmall ? 132.0F : 168.0F;
         const auto p1Proj = ProjectWorldPoint(snap, p1Head, w, h, 10.0F * s);
         if (p1Proj.InFront && p1Proj.OnScreen) {
-            const uint32_t p1Pin = snap.P1Luigi ? assets.PinGreenTex : assets.PinRedTex;
-            DrawOverheadPlayerPin(canvas, p1Proj.X, p1Proj.Y, "P1", p1Pin, seconds + 0.35, s);
+            if (sameChar) {
+                const uint32_t p1Pin = snap.P1Luigi ? assets.PinGreenTex : assets.PinRedTex;
+                DrawOverheadPlayerPin(canvas, p1Proj.X, p1Proj.Y, "P1", p1Pin, seconds + 0.35, s);
+            }
+        } else {
+            drawOffscreenMedallion(p1Proj, snap.P1Luigi, false, "P1");
+        }
+
+        auto p2Head = snap.P2Pos;
+        p2Head.y += snap.P2IsSmall ? 132.0F : 168.0F;
+        const auto p2Proj = ProjectWorldPoint(snap, p2Head, w, h, 10.0F * s);
+        if (p2Proj.InFront && p2Proj.OnScreen) {
+            if (sameChar) {
+                DrawOverheadPlayerPin(canvas, p2Proj.X, p2Proj.Y, "P2", assets.PinBlueTex, seconds, s);
+            }
+        } else {
+            drawOffscreenMedallion(p2Proj, snap.P2Luigi, sameChar, "P2");
         }
     }
-
-    if (!snap.P2PosValid) {
-        return;
-    }
-    auto headPos = snap.P2Pos;
-    headPos.y += snap.P2IsSmall ? 132.0F : 168.0F;
-    const auto proj = ProjectWorldPoint(snap, headPos, w, h, 10.0F * s);
-
-    const uint32_t p2Pin = sameChar
-        ? assets.PinBlueTex
-        : (snap.P2Luigi ? assets.PinGreenTex : assets.PinRedTex);
-
-    if (proj.InFront && proj.OnScreen) {
-        DrawOverheadPlayerPin(canvas, proj.X, proj.Y, "P2", p2Pin, seconds, s);
-        return;
-    }
-
-    // Off-screen: true Super Mario 3D World clamped edge medallion matching SM3DL's
-    // Reserve Item circle proportions and crisp dark outer contour.
-    const float padX = 64.0F * s;
-    const float padY = 64.0F * s;
-    const float halfW = w * 0.5F - padX;
-    const float halfH = h * 0.5F - padY;
-    const float tx = std::fabs(proj.DirX) > 1e-4F ? halfW / std::fabs(proj.DirX) : 1e6F;
-    const float ty = std::fabs(proj.DirY) > 1e-4F ? halfH / std::fabs(proj.DirY) : 1e6F;
-    const float t = std::min(tx, ty);
-    const float ex = w * 0.5F + proj.DirX * t;
-    float ey = h * 0.5F + proj.DirY * t;
-    if (ex < 230.0F * s || ex > w - 230.0F * s) {
-        ey = std::clamp(ey, 134.0F * s, h - 134.0F * s);
-    }
-
-    const float pulse = 1.0F + 0.028F * std::sin(static_cast<float>(seconds) * 5.8F);
-    const float badgeR = 32.0F * s * pulse;
-
-    const uint32_t darkOutline = PackRgba32(34, 24, 16, 242);
-    const uint32_t white = PackRgba32(255, 255, 255, 255);
-    const uint32_t arrowCol = sameChar
-        ? PackRgba32(40, 150, 246, 255)
-        : (snap.P2Luigi ? PackRgba32(40, 194, 68, 255) : PackRgba32(236, 48, 38, 255));
-
-    // Unified dark-outlined + white-rimmed directional pointer pointing straight toward P2.
-    const float nx = proj.DirX;
-    const float ny = proj.DirY;
-    const float px = -ny;
-    const float py = nx;
-    const float baseDist = badgeR + 1.0F * s;
-    const float tipDist = badgeR + 18.0F * s;
-    const float halfBase = 10.5F * s;
-    canvas.FillTriangle(ex + nx * (tipDist + 4.4F * s), ey + ny * (tipDist + 4.4F * s),
-                        ex + nx * (baseDist - 2.0F * s) + px * (halfBase + 4.0F * s),
-                        ey + ny * (baseDist - 2.0F * s) + py * (halfBase + 4.0F * s),
-                        ex + nx * (baseDist - 2.0F * s) - px * (halfBase + 4.0F * s),
-                        ey + ny * (baseDist - 2.0F * s) - py * (halfBase + 4.0F * s),
-                        darkOutline);
-    canvas.FillTriangle(ex + nx * (tipDist + 2.0F * s), ey + ny * (tipDist + 2.0F * s),
-                        ex + nx * (baseDist - 1.0F * s) + px * (halfBase + 1.8F * s),
-                        ey + ny * (baseDist - 1.0F * s) + py * (halfBase + 1.8F * s),
-                        ex + nx * (baseDist - 1.0F * s) - px * (halfBase + 1.8F * s),
-                        ey + ny * (baseDist - 1.0F * s) - py * (halfBase + 1.8F * s),
-                        white);
-    canvas.FillTriangle(ex + nx * (tipDist - 1.0F * s), ey + ny * (tipDist - 1.0F * s),
-                        ex + nx * (baseDist + 1.2F * s) + px * (halfBase - 1.2F * s),
-                        ey + ny * (baseDist + 1.2F * s) + py * (halfBase - 1.2F * s),
-                        ex + nx * (baseDist + 1.2F * s) - px * (halfBase - 1.2F * s),
-                        ey + ny * (baseDist + 1.2F * s) - py * (halfBase - 1.2F * s),
-                        arrowCol);
-
-    DrawNintendoCharacterRing(canvas, ex, ey, badgeR, snap.P2Luigi, sameChar, assets, false, s);
-
-    // Chunky pure-white MarioFont32 'P2' tucked cleanly at lower rim.
-    const float fsz = 18.0F * s;
-    const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, "P2");
-    DrawChunkyMarioText(canvas, fsz, ex - m.W * 0.5F, ey + badgeR - m.H * 0.56F, white, "P2", s);
 }
 
 // Bottom-right corner: completely empty during active 2P play AND while P2's 3D
