@@ -26,9 +26,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace Sm3dlSwitch {
@@ -431,6 +434,28 @@ std::vector<uint8_t> GenerateShoulderCapRgba8(uint32_t w, uint32_t h, bool right
 }
 
 struct CoopOverlayAssets {
+    struct StagedImage {
+        std::vector<uint8_t> Rgba8{};
+        uint32_t Width = 0U;
+        uint32_t Height = 0U;
+    };
+
+    struct StagedBundle {
+        uint64_t Generation = ~uint64_t{0ULL};
+        StagedImage MarioHead{};
+        StagedImage LuigiHead{};
+        float MarioHeadAspect = 1.0F;
+        float LuigiHeadAspect = 1.0F;
+        StagedImage ItemFrame{};
+        StagedImage ItemShadow{};
+        StagedImage Bubble{};
+        StagedImage PinRed{};
+        StagedImage PinGreen{};
+        StagedImage PinBlue{};
+        StagedImage CapL{};
+        StagedImage CapR{};
+    };
+
     uint64_t Generation = ~uint64_t{0ULL};
     bool AttemptedLoad = false;
 
@@ -449,6 +474,14 @@ struct CoopOverlayAssets {
     uint32_t CapLTex = 0U;        // 128x96 angled Switch/3DS L shoulder cap
     uint32_t CapRTex = 0U;        // 128x96 angled Switch/3DS R shoulder cap
 
+    std::mutex StagingMutex{};
+    std::atomic<bool> CancelWorker{false};
+    bool WorkerInFlight = false;
+    bool StagedReady = false;
+    uint64_t StagedGeneration = ~uint64_t{0ULL};
+    StagedBundle Staged{};
+    std::thread Worker{};
+
     static void ReleaseTex(uint32_t& tex) noexcept {
         if (tex != 0U) {
             StarboardCtr::UnregisterTitleOverlayTexture(tex);
@@ -456,35 +489,19 @@ struct CoopOverlayAssets {
         }
     }
 
-    void Release() noexcept {
-        ReleaseTex(MarioHeadTex);
-        ReleaseTex(LuigiHeadTex);
-        ReleaseTex(ItemFrameTex);
-        ReleaseTex(ItemShadowTex);
-        ReleaseTex(BubbleTex);
-        ReleaseTex(PinRedTex);
-        ReleaseTex(PinGreenTex);
-        ReleaseTex(PinBlueTex);
-        ReleaseTex(CapLTex);
-        ReleaseTex(CapRTex);
-        AttemptedLoad = false;
+    static void UploadStagedTex(uint32_t& dstTex, StagedImage& img) noexcept {
+        if (!img.Rgba8.empty() && img.Width > 0U && img.Height > 0U) {
+            dstTex = StarboardCtr::RegisterTitleOverlayTexture(dstTex, img.Rgba8, img.Width, img.Height);
+        }
+        img = {};
     }
 
-    static void LoadLayoutTex(uint32_t& dstTex, std::string_view archive,
-                              std::string_view member, uint32_t maxExtent) noexcept {
-        if (auto img = StarboardCtr::ReadTitleLayoutImage(archive, member, maxExtent);
-            img.has_value() && img->Width > 0U && img->Height > 0U) {
-            dstTex = StarboardCtr::RegisterTitleOverlayTexture(dstTex, img->Rgba8, img->Width, img->Height);
-        }
-    }
-
-    void EnsureLoaded() noexcept {
-        const uint64_t gen = StarboardCtr::TitleOverlayAssetGeneration();
-        if (AttemptedLoad && gen == Generation) {
-            return;
-        }
-        Generation = gen;
-        AttemptedLoad = true;
+    static StagedBundle BuildStagedBundle(uint64_t gen, const std::atomic<bool>* cancel) noexcept {
+        StagedBundle out{};
+        out.Generation = gen;
+        const auto cancelled = [cancel]() noexcept {
+            return cancel != nullptr && cancel->load(std::memory_order_relaxed);
+        };
 
         // 1. Official painted 3D Mario ('S') and Luigi ('T') head icons from PictureFont20.bcfnt.
         static constexpr std::array<std::string_view, 15> kFontArchives{{
@@ -505,47 +522,165 @@ struct CoopOverlayAssets {
             "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
         }};
         for (const std::string_view fontArchive : kFontArchives) {
+            if (cancelled()) {
+                return out;
+            }
             auto marioHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'S', 128U);
             if (!marioHead.has_value() || marioHead->Width == 0U || marioHead->Height == 0U) {
                 continue;
             }
             StarboardCtr::TrimRgba8AlphaBounds(marioHead->Rgba8, marioHead->Width, marioHead->Height, 12U, 2U);
-            MarioHeadAspect = static_cast<float>(marioHead->Width) / static_cast<float>(std::max(1U, marioHead->Height));
-            MarioHeadTex = StarboardCtr::RegisterTitleOverlayTexture(
-                MarioHeadTex, marioHead->Rgba8, marioHead->Width, marioHead->Height);
-            if (auto luigiHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'T', 128U);
-                luigiHead.has_value() && luigiHead->Width > 0U && luigiHead->Height > 0U) {
-                StarboardCtr::TrimRgba8AlphaBounds(luigiHead->Rgba8, luigiHead->Width, luigiHead->Height, 12U, 2U);
-                LuigiHeadAspect = static_cast<float>(luigiHead->Width) / static_cast<float>(std::max(1U, luigiHead->Height));
-                LuigiHeadTex = StarboardCtr::RegisterTitleOverlayTexture(
-                    LuigiHeadTex, luigiHead->Rgba8, luigiHead->Width, luigiHead->Height);
+            out.MarioHeadAspect = static_cast<float>(marioHead->Width) / static_cast<float>(std::max(1U, marioHead->Height));
+            out.MarioHead = {std::move(marioHead->Rgba8), marioHead->Width, marioHead->Height};
+            if (!cancelled()) {
+                if (auto luigiHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'T', 128U);
+                    luigiHead.has_value() && luigiHead->Width > 0U && luigiHead->Height > 0U) {
+                    StarboardCtr::TrimRgba8AlphaBounds(luigiHead->Rgba8, luigiHead->Width, luigiHead->Height, 12U, 2U);
+                    out.LuigiHeadAspect = static_cast<float>(luigiHead->Width) / static_cast<float>(std::max(1U, luigiHead->Height));
+                    out.LuigiHead = {std::move(luigiHead->Rgba8), luigiHead->Width, luigiHead->Height};
+                }
             }
             break;
         }
 
         // 2. Official SM3DL HUD chrome ring & shadow (4x UI-upscaled & HD-pack aware).
-        LoadLayoutTex(ItemFrameTex, "LayoutData/ButtonItemStock.szs", "timg/MyItemFrame.bclim", 256U);
-        LoadLayoutTex(ItemShadowTex, "LayoutData/ButtonItemStock.szs", "timg/MyItemShadow.bclim", 64U);
+        if (!cancelled()) {
+            if (auto img = StarboardCtr::ReadTitleLayoutImage("LayoutData/ButtonItemStock.szs",
+                                                              "timg/MyItemFrame.bclim", 256U);
+                img.has_value() && img->Width > 0U && img->Height > 0U) {
+                out.ItemFrame = {std::move(img->Rgba8), img->Width, img->Height};
+            }
+        }
+        if (!cancelled()) {
+            if (auto img = StarboardCtr::ReadTitleLayoutImage("LayoutData/ButtonItemStock.szs",
+                                                              "timg/MyItemShadow.bclim", 64U);
+                img.has_value() && img->Width > 0U && img->Height > 0U) {
+                out.ItemShadow = {std::move(img->Rgba8), img->Width, img->Height};
+            }
+        }
         StarboardCtr::ReleaseTitleLayoutArchive();
 
         // 3. Precomputed volumetric soap bubble + unified glossy Nintendo pins + angled L/R caps.
-        const auto bubbleRgba = GenerateSoapBubbleRgba8(256U);
-        BubbleTex = StarboardCtr::RegisterTitleOverlayTexture(BubbleTex, bubbleRgba, 256U, 256U);
+        if (!cancelled()) {
+            out.Bubble = {GenerateSoapBubbleRgba8(256U), 256U, 256U};
+        }
+        if (!cancelled()) {
+            out.PinRed = {GeneratePlayerPinRgba8(256U, 168U, {1.00F, 0.28F, 0.22F}, {0.84F, 0.09F, 0.08F}), 256U, 168U};
+        }
+        if (!cancelled()) {
+            out.PinGreen = {GeneratePlayerPinRgba8(256U, 168U, {0.28F, 0.90F, 0.36F}, {0.08F, 0.64F, 0.16F}), 256U, 168U};
+        }
+        if (!cancelled()) {
+            out.PinBlue = {GeneratePlayerPinRgba8(256U, 168U, {0.26F, 0.72F, 1.00F}, {0.08F, 0.44F, 0.88F}), 256U, 168U};
+        }
+        if (!cancelled()) {
+            out.CapL = {GenerateShoulderCapRgba8(128U, 96U, false), 128U, 96U};
+        }
+        if (!cancelled()) {
+            out.CapR = {GenerateShoulderCapRgba8(128U, 96U, true), 128U, 96U};
+        }
+        return out;
+    }
 
-        const auto pinRed = GeneratePlayerPinRgba8(256U, 168U, {1.00F, 0.28F, 0.22F}, {0.84F, 0.09F, 0.08F});
-        PinRedTex = StarboardCtr::RegisterTitleOverlayTexture(PinRedTex, pinRed, 256U, 168U);
+    void AdoptBundle(StagedBundle&& bundle) noexcept {
+        Generation = bundle.Generation;
+        AttemptedLoad = true;
+        MarioHeadAspect = bundle.MarioHeadAspect;
+        LuigiHeadAspect = bundle.LuigiHeadAspect;
+        UploadStagedTex(MarioHeadTex, bundle.MarioHead);
+        UploadStagedTex(LuigiHeadTex, bundle.LuigiHead);
+        UploadStagedTex(ItemFrameTex, bundle.ItemFrame);
+        UploadStagedTex(ItemShadowTex, bundle.ItemShadow);
+        UploadStagedTex(BubbleTex, bundle.Bubble);
+        UploadStagedTex(PinRedTex, bundle.PinRed);
+        UploadStagedTex(PinGreenTex, bundle.PinGreen);
+        UploadStagedTex(PinBlueTex, bundle.PinBlue);
+        UploadStagedTex(CapLTex, bundle.CapL);
+        UploadStagedTex(CapRTex, bundle.CapR);
+    }
 
-        const auto pinGreen = GeneratePlayerPinRgba8(256U, 168U, {0.28F, 0.90F, 0.36F}, {0.08F, 0.64F, 0.16F});
-        PinGreenTex = StarboardCtr::RegisterTitleOverlayTexture(PinGreenTex, pinGreen, 256U, 168U);
+    void StopWorker() noexcept {
+        std::thread workerToJoin;
+        {
+            std::lock_guard<std::mutex> lock(StagingMutex);
+            CancelWorker.store(true, std::memory_order_relaxed);
+            workerToJoin = std::move(Worker);
+            StagedReady = false;
+            Staged = {};
+        }
+        if (workerToJoin.joinable()) {
+            workerToJoin.join();
+        }
+    }
 
-        const auto pinBlue = GeneratePlayerPinRgba8(256U, 168U, {0.26F, 0.72F, 1.00F}, {0.08F, 0.44F, 0.88F});
-        PinBlueTex = StarboardCtr::RegisterTitleOverlayTexture(PinBlueTex, pinBlue, 256U, 168U);
+    void Release() noexcept {
+        StopWorker();
+        ReleaseTex(MarioHeadTex);
+        ReleaseTex(LuigiHeadTex);
+        ReleaseTex(ItemFrameTex);
+        ReleaseTex(ItemShadowTex);
+        ReleaseTex(BubbleTex);
+        ReleaseTex(PinRedTex);
+        ReleaseTex(PinGreenTex);
+        ReleaseTex(PinBlueTex);
+        ReleaseTex(CapLTex);
+        ReleaseTex(CapRTex);
+        AttemptedLoad = false;
+        Generation = ~uint64_t{0ULL};
+    }
 
-        const auto capL = GenerateShoulderCapRgba8(128U, 96U, false);
-        CapLTex = StarboardCtr::RegisterTitleOverlayTexture(CapLTex, capL, 128U, 96U);
+    void EnsureLoaded(bool synchronous = false) noexcept {
+        const uint64_t gen = StarboardCtr::TitleOverlayAssetGeneration();
+        if (AttemptedLoad && gen == Generation) {
+            return;
+        }
+        if (synchronous) {
+            StopWorker();
+            AdoptBundle(BuildStagedBundle(gen, nullptr));
+            return;
+        }
 
-        const auto capR = GenerateShoulderCapRgba8(128U, 96U, true);
-        CapRTex = StarboardCtr::RegisterTitleOverlayTexture(CapRTex, capR, 128U, 96U);
+        // Non-blocking adoption / background staging: RomFS SZS decode, 4x UI
+        // upscaling, and procedural SDF sprite synthesis never stall live frames.
+        std::thread prevWorker;
+        bool launchWorker = false;
+        {
+            std::unique_lock<std::mutex> lock(StagingMutex);
+            if (StagedReady && StagedGeneration == gen) {
+                StagedBundle ready = std::move(Staged);
+                StagedReady = false;
+                Staged = {};
+                lock.unlock();
+                AdoptBundle(std::move(ready));
+                return;
+            }
+            if (!WorkerInFlight) {
+                prevWorker = std::move(Worker);
+                WorkerInFlight = true;
+                StagedReady = false;
+                StagedGeneration = gen;
+                CancelWorker.store(false, std::memory_order_relaxed);
+                launchWorker = true;
+            }
+        }
+        if (!launchWorker) {
+            return;
+        }
+        if (prevWorker.joinable()) {
+            prevWorker.join();
+        }
+        std::thread spawned([this, gen]() noexcept {
+            StagedBundle built = BuildStagedBundle(gen, &CancelWorker);
+            std::lock_guard<std::mutex> lock(StagingMutex);
+            if (!CancelWorker.load(std::memory_order_relaxed)) {
+                Staged = std::move(built);
+                StagedGeneration = gen;
+                StagedReady = true;
+            }
+            WorkerInFlight = false;
+        });
+        std::lock_guard<std::mutex> lock(StagingMutex);
+        Worker = std::move(spawned);
     }
 };
 
@@ -1027,6 +1162,12 @@ TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) n
     auto& rt = Overlay();
     rt.HideHud = input.HideHud;
     rt.Blocked = input.Blocked;
+    // Start background decoding early while on Title/World Map so sprites are
+    // already staged before entering a course (zero live-frame hitch).
+    const auto snap = Sm3dlCoopReadHudSnapshot(1.0F);
+    if (snap.Enabled) {
+        rt.Assets.EnsureLoaded(/*synchronous=*/false);
+    }
     return {};
 }
 
@@ -1048,7 +1189,7 @@ void DrawCoopOverlay(TitleOverlayCanvas& canvas, double seconds) noexcept {
     if (!snap.Enabled || !snap.InCourse || !snap.HudInPlay || !snap.CamValid) {
         return;
     }
-    rt.Assets.EnsureLoaded();
+    rt.Assets.EnsureLoaded(/*synchronous=*/false);
     const float s = canvas.Height() / 720.0F;
 
     // 1. 3D-projected volumetric Fresnel soap bubble & pop sparkle burst.
@@ -1085,7 +1226,7 @@ void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
     if (!snap.Enabled || !snap.InCourse || !snap.HudInPlay || !snap.CamValid) {
         return;
     }
-    rt.Assets.EnsureLoaded();
+    rt.Assets.EnsureLoaded(/*synchronous=*/true);
     const float s = canvas.Height() / 720.0F;
     DrawSoapBubble3D(canvas, snap, rt.Assets, seconds, s);
     DrawPopBurst3D(canvas, snap, rt, seconds, s);
