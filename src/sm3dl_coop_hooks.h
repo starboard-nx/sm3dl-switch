@@ -512,6 +512,7 @@ class CoopHooks {
     [[nodiscard]] BubbleReason CurrentBubbleReason() const noexcept { return mBubbleReason; }
     [[nodiscard]] sc::Vec3 BubblePos() const noexcept { return mBubblePos; }
     [[nodiscard]] const CoopHudSnapshot& HudSnapshot() const noexcept { return mHudSnapshot; }
+    [[nodiscard]] const sc::CameraJitterStats& CameraJitter() const noexcept { return mCamera.JitterStats(); }
     [[nodiscard]] const HookStats& Stats() const noexcept { return mStats; }
     [[nodiscard]] const sc::GuestScope& Scope() const noexcept { return mScope; }
     [[nodiscard]] uint32_t Pc(uint32_t index) const noexcept { return mConfig.PcBase + 4U * index; }

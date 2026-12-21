@@ -64,6 +64,9 @@ struct ProbeSample {
     bool OutOfPlay = false;
     uint64_t TicksFromP2 = 0;
     uint64_t OutOfPlayFrames = 0;
+    float CamMaxStepDelta = 0.0F;
+    uint64_t CamJumpEvents = 0;
+    uint64_t CamJitterFlips = 0;
 
     [[nodiscard]] bool SameShape(const ProbeSample& o) const noexcept {
         return RealTrigger == o.RealTrigger && RealHold == o.RealHold &&
@@ -107,6 +110,10 @@ class CoopProbe {
         s.GrabsFiltered = engine.Stats().GrabsFiltered;
         s.TicksFromP2 = engine.Stats().TicksFromP2;
         s.OutOfPlayFrames = engine.Stats().CameraOutOfPlay;
+        const auto& cj = engine.CameraJitter();
+        s.CamMaxStepDelta = cj.MaxStepDelta;
+        s.CamJumpEvents = cj.JumpEvents;
+        s.CamJitterFlips = cj.JitterFlips;
         s.TickFromP2 = s.TicksFromP2 != mLastTicksFromP2;
         s.OutOfPlay = s.OutOfPlayFrames != mLastOutOfPlay;
         mLastTicksFromP2 = s.TicksFromP2;
@@ -232,7 +239,8 @@ class CoopProbe {
             "p1pos=%.1f,%.1f,%.1f p2pos=%.1f,%.1f,%.1f m=%u:%08x:%08x@%.1f,%.1f,%.1f b=%.1f,%.1f,%.1f "
             "camE=%.1f,%.1f,%.1f camA=%.1f,%.1f,%.1f fov=%.3f "
             "real=%06x/%06x shdw=%06x/%06x sp=%llu end=%llu rev=%llu tpop=%llu mbub=%llu "
-            "bnc=%llu bmp=%llu chg=%llu warp=%llu grab=%llu sf=%llu cf=%llu out=%u",
+            "bnc=%llu bmp=%llu chg=%llu warp=%llu grab=%llu sf=%llu cf=%llu out=%u "
+            "cmax=%.1f cjmp=%llu cjit=%llu",
             static_cast<unsigned long long>(s.Frame), s.P1, s.P2, s.Scene,
             static_cast<unsigned>(s.State), static_cast<unsigned>(s.Reason),
             static_cast<unsigned>(s.P2DeadFlag), s.P2MissCount,
@@ -253,7 +261,10 @@ class CoopProbe {
             static_cast<unsigned long long>(s.LivesCharged),
             static_cast<unsigned long long>(s.Warped), static_cast<unsigned long long>(s.GrabsFiltered),
             static_cast<unsigned long long>(s.ScopeFaults), static_cast<unsigned long long>(s.ChainFaults),
-            s.OutOfPlay ? 1U : 0U);
+            s.OutOfPlay ? 1U : 0U,
+            static_cast<double>(s.CamMaxStepDelta),
+            static_cast<unsigned long long>(s.CamJumpEvents),
+            static_cast<unsigned long long>(s.CamJitterFlips));
         if (n < 0 || size == 0U) {
             return 0;
         }
