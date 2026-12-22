@@ -57,6 +57,15 @@
         { "name": "AeabiF2ulz", "address": "0x003A0094", "in_gpr_mask": "0x4001", "out_gpr_mask": "0x0003", "in_flags": false, "out_flags": false, "touches_vfp": false }
       ],
       "excluded_literal_ranges": []
+    },
+    {
+      "name": "China (CTR-N-JREC, title 0004000000089F00)",
+      "code_sha256": "11ca2f6fa7e8b9553737830899787e7236f4fdbf8b96ed03c99fbe6a8939b37d",
+      "exheader_sha256": "7086a76e5f059bbfdd4d8133346899944c8087c82f6e741b73db487fc311b168",
+      "external_access": [
+        { "name": "AeabiF2ulz", "address": "0x003A0094", "in_gpr_mask": "0x4001", "out_gpr_mask": "0x0003", "in_flags": false, "out_flags": false, "touches_vfp": false }
+      ],
+      "excluded_literal_ranges": []
     }
   ],
   "external_access": [
