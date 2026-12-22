@@ -255,6 +255,7 @@ struct HookStats {
     uint64_t Relearnt = 0;
     uint64_t MirrorRestored = 0;
     uint64_t P1Jumps = 0;
+    uint64_t P1BubblesDropped = 0;
 };
 
 class CoopHooks {
@@ -2156,6 +2157,16 @@ class CoopHooks {
             const uint32_t a[] = {mP2};
             return Call(mTick, r, Virtual(m, mP2, kActorMakeDeadSlot), kTickAfterHide, a);
         }
+        // A bubble Player 1 was owed when the course left play (it took the
+        // goal pole in the frame of the hit, or Player 2 ran off screen during
+        // the goal sequence): dropped, like a pull that is no longer wanted.
+        // Player 1 could not leave a bubble there, and the game needs it.
+        if (mWantP1Bubble && !mP1Bubbled && !InActiveCoursePlayNerve(m)) {
+            mWantP1Bubble = false;
+            mP1Died = false;
+            mPendingBubbleReason = BubbleReason::None;
+            ++mStats.P1BubblesDropped;
+        }
         if (mWantP1Bubble && !mP1Bubbled && mP2State == P2State::Active && Live() && !mSitsOut) {
             mBubbleActor = mP1;
             const uint32_t a[] = {mP1};
@@ -2440,7 +2451,12 @@ class CoopHooks {
             return original;
         }
         if (self == mP1) {
-            if (index == kV5Receive && !mP1Bubbled && mP2State == P2State::Active && Live() && !mSitsOut) {
+            // Only while the course is in play: once Player 1 holds the goal
+            // pole or the course is ending, the game's own handler decides,
+            // as it does without co-op. A bubble then would leave Player 1
+            // hidden with no way out (pops need the course in play).
+            if (index == kV5Receive && !mP1Bubbled && mP2State == P2State::Active && Live() && !mSitsOut &&
+                InActiveCoursePlayNerve(m)) {
                 const uint32_t msgId = r[1];
                 const bool isDamageMsg = msgId == kMsgEnemyAttack ||
                                          msgId == kMsgEnemyAttackNeedle ||

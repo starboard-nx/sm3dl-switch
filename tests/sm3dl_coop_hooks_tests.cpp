@@ -3405,6 +3405,86 @@ void TestStateCarriesBlock(const co::CoopBuild& b) {
 // Pipes, warp boxes and doors only take Player 1. When Player 1 comes out
 // far away while Player 2 is the one moving, Player 2 is brought along; the
 // leash must not pull Player 1 back out of its trip.
+// Player 1 is never put into a bubble once the course has left play: a hit
+// on the goal pole goes to the game's own handler, and a bubble that was
+// owed when Player 1 took the pole (or that the camera asks for during the
+// goal sequence) is dropped. In a bubble there Player 1 could not pop out.
+void TestNoPlayer1BubbleOutOfPlay(const co::CoopBuild& b) {
+    const uint32_t goalNerve = b.CourseNervePlay + 12U;  // neither play nor its two hit-stop nerves
+    auto makeSmall = [](Guest& g) {
+        const uint32_t holder = g.M.W(g.P1 + co::kPlayerStateHolder);
+        const uint32_t figDir = g.Alloc(8U);
+        g.M.S(figDir, co::kFigureMini);
+        g.M.S(holder + co::kStateHolderFigureDirector, figDir);
+    };
+    auto hitP1 = [](Rig& r, uint32_t* nextOut, uint32_t* r0Out) {
+        Guest& g = r.G;
+        const uint32_t recvSensor = g.Alloc(16U);
+        g.M.S(recvSensor + 4U, 1U);
+        uint32_t regs[16]{};
+        regs[0] = g.P1;
+        regs[1] = co::kMsgEnemyAttack;
+        regs[3] = recvSensor;
+        regs[14] = 0x00100600U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV5Receive), regs, g.M, nextOut));
+        *r0Out = regs[0];
+    };
+    {
+        // The hit and the goal pole in one frame: the hit was swallowed while
+        // the course was still in play, the pole then ended play.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        makeSmall(g);
+        const int lives = g.Lives();
+        uint32_t next = 0U;
+        uint32_t r0 = 1U;
+        hitP1(r, &next, &r0);
+        CHECK(next == 0x00100600U && r0 == 0U);  // swallowed
+        g.SetSceneNerve(goalNerve);
+        g.Frames(4);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && r.H.Stats().P1BubblesDropped == 1U);
+        CHECK(r.H.State() == co::P2State::Active && r.H.Stats().Hidden == 0U);
+        // Back in play (the model has no course end): nothing is owed any more.
+        g.SetSceneNerve(b.CourseNervePlay);
+        g.Frames(4);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && g.Lives() == lives);
+        CHECK(r.H.Stats().LivesCharged == 0U && Clean(g));
+    }
+    {
+        // A hit while Player 1 is already on the pole: not swallowed, the
+        // game's handler gets the message as it does in single player.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        makeSmall(g);
+        g.SetSceneNerve(goalNerve);
+        uint32_t next = 0U;
+        uint32_t r0 = 0U;
+        hitP1(r, &next, &r0);
+        CHECK(next == b.PlayerReceiveMsg.Original && r0 == g.P1);
+        g.Frames(4);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && r.H.Stats().DeadSeen == 0U);
+        CHECK(r.H.Stats().P1BubblesDropped == 0U);
+    }
+    {
+        // The hit-stop nerves still count as play: the death bubble is kept.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        makeSmall(g);
+        uint32_t next = 0U;
+        uint32_t r0 = 1U;
+        hitP1(r, &next, &r0);
+        g.SetSceneNerve(b.CourseNervePlay + 4U);
+        g.Frames(2);
+        CHECK(r.H.Player1Bubbled() && g.Dead(g.P1) && r.H.Stats().P1BubblesDropped == 0U);
+    }
+}
+
 // The shipped threshold for a jump of Player 1's own: above the fastest
 // player constant with room to spare, and below the leash, so a jump that is
 // missed cannot by itself put the players past the leash.
@@ -3752,6 +3832,7 @@ int main() {
         {"equal players and zero camera snap", TestEqualPlayersAndZeroCameraSnap},
         {"a save state carries the block", TestStateCarriesBlock},
         {"Player 1 leads after a warp of its own", TestPlayer1WarpLeads},
+        {"no Player 1 bubble once the course left play", TestNoPlayer1BubbleOutOfPlay},
         {"requests that meet in one frame", TestRequestsInOneFrame},
         {"character flag after a load", TestCharacterFlagAfterLoad},
     };
