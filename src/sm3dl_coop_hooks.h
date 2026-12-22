@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <type_traits>
 
@@ -94,6 +95,11 @@ struct HookConfig {
     // the co-op HUD, so the yellow "WORLD X-Y" intro curtain finishes sliding
     // completely off-screen before the P2 tag and bottom-right pills appear.
     uint32_t CourseIntroHudDelaySteps = 26U;
+    // Keep a copy of the engine's block in guest memory, right behind Player 2
+    // and its shadow, so a save state carries it and a load continues where
+    // the state left off (a bubbled Player 1 stays poppable, a death still
+    // costs its life). Off: a load only finds Player 2 again.
+    bool GuestMirror = true;
     sc::FramingParams Framing = kGameFraming;
 };
 
@@ -184,6 +190,13 @@ struct PersistBlock {
 };
 static_assert(std::is_trivially_copyable_v<PersistBlock>);
 static_assert(sizeof(PersistBlock) == 104U, "the block is stored as 104 bytes");
+static_assert(sizeof(PersistBlock) % 4U == 0U, "the guest copy is written word by word");
+
+// Player 2's allocation: the actor, its shadow controller, then the guest
+// copy of the engine's block (HookConfig::GuestMirror).
+inline constexpr uint32_t kP2MirrorOffset = kP2BlockSize;
+inline constexpr uint32_t kP2MirrorWords = static_cast<uint32_t>(sizeof(PersistBlock) / 4U);
+inline constexpr uint32_t kP2AllocSize = kP2BlockSize + static_cast<uint32_t>(sizeof(PersistBlock));
 
 struct HookStats {
     uint64_t Frames = 0;
@@ -217,6 +230,7 @@ struct HookStats {
     uint64_t ChainFaults = 0;
     uint64_t RestoreRejected = 0;
     uint64_t Relearnt = 0;
+    uint64_t MirrorRestored = 0;
 };
 
 class CoopHooks {
@@ -355,6 +369,7 @@ class CoopHooks {
             ProcessRestore(memory);
         }
         ApplyInstallPolicy(memory);
+        WriteMirror(memory);
         RefreshHudSnapshot(memory);
     }
 
@@ -381,45 +396,12 @@ class CoopHooks {
             ApplyInstallPolicy(memory);
             RefreshHudSnapshot(memory);
         };
-        if (saved->Magic != PersistBlock::kMagic || saved->Version != PersistBlock::kVersion ||
-            saved->State > static_cast<uint8_t>(P2State::Hidden)) {
+        if (!BlockFitsGuest(memory, *saved)) {
             return reject();
         }
-        if (saved->P2 != 0U && !IsP2Block(memory, saved->P2)) {
-            return reject();
-        }
-        if ((saved->P1 != 0U && Word(memory, saved->P1) != PlayerVt()) ||
-            (saved->Scene != 0U && Word(memory, saved->Scene) != SceneVt())) {
-            return reject();
-        }
-        mP2 = saved->P2;
-        mShadow = mP2 == 0U ? 0U : mP2 + kPlayerActorSize;
-        mP1 = mP2 == 0U ? 0U : saved->P1;
-        mScene = mP2 == 0U ? 0U : saved->Scene;
-        mBasis = mP2 == 0U ? 0U : saved->Basis;
-        mHiddenFrames = saved->HiddenFrames;
-        mP2State = mP2 == 0U ? P2State::None : static_cast<P2State>(saved->State);
-        mDied = saved->Died != 0U;
-        mWantBubble = saved->WantBubble != 0U;
-        mWantWarp = saved->WantWarp != 0U;
-        mHaveLastPos = saved->HaveLastPos != 0U;
-        mChargePending = saved->ChargePending != 0U;
-        mSitsOut = saved->SitsOut != 0U;
-        mP2Luigi = (saved->Luigi & 1U) != 0U;
-        mP2CategoryAdded = static_cast<uint8_t>((saved->Luigi >> 1U) & 3U);
-        mP1Luigi = (saved->Luigi & 8U) != 0U;
-        mP1Bubbled = mP2 != 0U && (saved->P1Flags & 1U) != 0U;
-        mP1Died = (saved->P1Flags & 2U) != 0U;
-        mWantP1Bubble = (saved->P1Flags & 4U) != 0U;
-        mWantP1Warp = (saved->P1Flags & 8U) != 0U;
-        mP1ChargePending = (saved->P1Flags & 16U) != 0U;
-        mP1HaveLastPos = (saved->P1Flags & 32U) != 0U;
-        mLastPos = saved->LastPos;
-        mCamera.LoadState(saved->Camera);
-        mBubbleReason = (mP1Bubbled || mP2State == P2State::Hidden)
-                            ? (Live() ? BubbleReason::Manual : BubbleReason::Waiting)
-                            : BubbleReason::None;
-        mBubblePosValid = false;
+        AdoptBlock(*saved);
+        // Only a Player 2 this engine's layout made has room behind it.
+        mMirrorOk = mP2 != 0U && MirrorFits(memory, mP2);
         mRelearn = mP2 == 0U;
         ApplyInstallPolicy(memory);
         RefreshHudSnapshot(memory);
@@ -589,6 +571,90 @@ class CoopHooks {
         const uint32_t shadow = p2 + kPlayerActorSize;
         return Word(m, p2) == PlayerVt() && Word(m, shadow) == CtrlVt() &&
                Word(m, shadow + kCtrlManager) == Manager(m);
+    }
+
+    // Does a block (handed over with a state, or read from the guest copy)
+    // describe objects this guest really holds?
+    template <typename Memory>
+    bool BlockFitsGuest(Memory& m, const PersistBlock& saved) const noexcept {
+        if (saved.Magic != PersistBlock::kMagic || saved.Version != PersistBlock::kVersion ||
+            saved.State > static_cast<uint8_t>(P2State::Hidden)) {
+            return false;
+        }
+        if (saved.P2 != 0U && !IsP2Block(m, saved.P2)) {
+            return false;
+        }
+        return (saved.P1 == 0U || Word(m, saved.P1) == PlayerVt()) &&
+               (saved.Scene == 0U || Word(m, saved.Scene) == SceneVt());
+    }
+
+    void AdoptBlock(const PersistBlock& saved) noexcept {
+        mP2 = saved.P2;
+        mShadow = mP2 == 0U ? 0U : mP2 + kPlayerActorSize;
+        mP1 = mP2 == 0U ? 0U : saved.P1;
+        mScene = mP2 == 0U ? 0U : saved.Scene;
+        mBasis = mP2 == 0U ? 0U : saved.Basis;
+        mHiddenFrames = saved.HiddenFrames;
+        mP2State = mP2 == 0U ? P2State::None : static_cast<P2State>(saved.State);
+        mDied = saved.Died != 0U;
+        mWantBubble = saved.WantBubble != 0U;
+        mWantWarp = saved.WantWarp != 0U;
+        mHaveLastPos = saved.HaveLastPos != 0U;
+        mChargePending = saved.ChargePending != 0U;
+        mSitsOut = saved.SitsOut != 0U;
+        mP2Luigi = (saved.Luigi & 1U) != 0U;
+        mP2CategoryAdded = static_cast<uint8_t>((saved.Luigi >> 1U) & 3U);
+        mP1Luigi = (saved.Luigi & 8U) != 0U;
+        mP1Bubbled = mP2 != 0U && (saved.P1Flags & 1U) != 0U;
+        mP1Died = (saved.P1Flags & 2U) != 0U;
+        mWantP1Bubble = (saved.P1Flags & 4U) != 0U;
+        mWantP1Warp = (saved.P1Flags & 8U) != 0U;
+        mP1ChargePending = (saved.P1Flags & 16U) != 0U;
+        mP1HaveLastPos = (saved.P1Flags & 32U) != 0U;
+        mLastPos = saved.LastPos;
+        mCamera.LoadState(saved.Camera);
+        mBubbleReason = (mP1Bubbled || mP2State == P2State::Hidden)
+                            ? (Live() ? BubbleReason::Manual : BubbleReason::Waiting)
+                            : BubbleReason::None;
+        mBubblePosValid = false;
+    }
+
+    // The guest copy of the block behind Player 2 (HookConfig::GuestMirror).
+    template <typename Memory>
+    bool ReadMirror(Memory& m, uint32_t p2, PersistBlock* out) const noexcept {
+        std::array<uint32_t, kP2MirrorWords> words{};
+        for (uint32_t i = 0; i < kP2MirrorWords; ++i) {
+            if (!m.Read32(p2 + kP2MirrorOffset + 4U * i, &words[i])) {
+                return false;
+            }
+        }
+        std::memcpy(static_cast<void*>(out), words.data(), sizeof(PersistBlock));
+        return true;
+    }
+
+    // A copy that names this very Player 2: only this layout writes one, so
+    // the allocation has room for it.
+    template <typename Memory>
+    bool MirrorFits(Memory& m, uint32_t p2) const noexcept {
+        PersistBlock b;
+        return mConfig.GuestMirror && ReadMirror(m, p2, &b) && b.P2 == p2 && BlockFitsGuest(m, b);
+    }
+
+    template <typename Memory>
+    void WriteMirror(Memory& m) noexcept {
+        if (!mConfig.GuestMirror || !mMirrorOk || mP2 == 0U || mRestorePending || !CourseAlive(m)) {
+            return;
+        }
+        const PersistBlock b = SaveState();
+        std::array<uint32_t, kP2MirrorWords> words{};
+        std::memcpy(words.data(), static_cast<const void*>(&b), sizeof(PersistBlock));
+        for (uint32_t i = 0; i < kP2MirrorWords; ++i) {
+            if (words[i] != mMirrorWords[i] || !mMirrorWritten) {
+                (void)m.Write32(mP2 + kP2MirrorOffset + 4U * i, words[i]);
+            }
+        }
+        mMirrorWords = words;
+        mMirrorWritten = true;
     }
 
     template <typename Memory>
@@ -819,6 +885,8 @@ class CoopHooks {
         mBounceFlagActive = false;
         mBounceFlagSaved = 0U;
         mP1World = {};
+        mMirrorOk = false;
+        mMirrorWritten = false;
         mCamera.Reset();
         mTickFrame = mFrameNo - 1U;
     }
@@ -2006,6 +2074,7 @@ class CoopHooks {
     uint32_t FinishTick(uint32_t* r, Memory& m) noexcept {
         EndBounceCharFlag(m);
         (void)mTick.Finish(r, true);
+        WriteMirror(m);
         const uint32_t original = mBuild->PlayerMovement.Original;
         if (mTickForP2) {
             mTickForP2 = false;
@@ -2056,7 +2125,7 @@ class CoopHooks {
         switch (index) {
             case kV3AfterP1: {
                 (void)mV3.Returned(r);
-                const uint32_t a[] = {kP2BlockSize};
+                const uint32_t a[] = {kP2AllocSize};
                 return Call(mV3, r, mBuild->OperatorNewHeapPc, kV3AfterAlloc, a);
             }
             case kV3AfterAlloc: {
@@ -2150,6 +2219,7 @@ class CoopHooks {
                 mCourseIntroHudSteps = mConfig.CourseIntroHudDelaySteps;
                 ++mStats.ShadowCreated;
                 ++mStats.Spawned;
+                mMirrorOk = true;  // made with kP2AllocSize
                 EmitEvent(CoopEvent::Spawned);
                 if (!Live()) {
                     // P2 has not joined yet: hide P2 immediately before frame 1 renders
@@ -2157,6 +2227,7 @@ class CoopHooks {
                     const uint32_t a[] = {mV3P2};
                     return Call(mV3, r, Virtual(m, mV3P2, kActorMakeDeadSlot), kV3AfterHide, a);
                 }
+                WriteMirror(m);
                 return mV3.Finish(r, false);
             }
             case kV3AfterHide: {
@@ -2167,24 +2238,26 @@ class CoopHooks {
                         return Call(mV3, r, hideFn, kV3AfterHideModel, a);
                     }
                 }
-                return CompleteV3Hide(r);
+                return CompleteV3Hide(r, m);
             }
             case kV3AfterHideModel: {
                 (void)mV3.Returned(r);
-                return CompleteV3Hide(r);
+                return CompleteV3Hide(r, m);
             }
             default:
                 return 0U;
         }
     }
 
-    uint32_t CompleteV3Hide(uint32_t* r) noexcept {
+    template <typename Memory>
+    uint32_t CompleteV3Hide(uint32_t* r, Memory& m) noexcept {
         mP2State = P2State::Hidden;
         mModelHidden = true;
         mBubbleReason = BubbleReason::Waiting;
         mNeedsInitialOffset = false;
         mHiddenFrames = 0U;
         ++mStats.Hidden;
+        WriteMirror(m);
         return mV3.Finish(r, false);
     }
 
@@ -2215,6 +2288,18 @@ class CoopHooks {
             return;
         }
         if (current == 0U || !IsP2Block(m, self)) {
+            return;
+        }
+        // The state's own copy of the block, when this layout wrote one: the
+        // course carries on as it was saved (who is in a bubble and why,
+        // lives owed, characters, the camera's smoothing).
+        if (PersistBlock mirror; mConfig.GuestMirror && ReadMirror(m, self, &mirror) &&
+                                 mirror.P2 == self && mirror.P1 == current && BlockFitsGuest(m, mirror)) {
+            AdoptBlock(mirror);
+            mMirrorOk = true;
+            mRelearn = false;
+            ++mStats.Relearnt;
+            ++mStats.MirrorRestored;
             return;
         }
         mP1 = current;
@@ -2795,6 +2880,9 @@ class CoopHooks {
     bool mP1SafePosValid = false;
     uint32_t mP1ReviveGraceSteps = 0U;
     uint32_t mBubbleActor = 0U;
+    bool mMirrorOk = false;      // Player 2's allocation has room for the guest copy
+    bool mMirrorWritten = false; // mMirrorWords is what the guest copy holds
+    std::array<uint32_t, kP2MirrorWords> mMirrorWords{};
     bool mWantBubble = false;
     bool mWantWarp = false;
     bool mDied = false;

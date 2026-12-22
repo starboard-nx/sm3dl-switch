@@ -772,6 +772,14 @@ co::HookConfig ModelConfig() {
     return c;
 }
 
+// A state from a build that kept no copy of the engine's block in the guest:
+// a load only finds Player 2 again.
+co::HookConfig LegacyConfig() {
+    co::HookConfig c = ModelConfig();
+    c.GuestMirror = false;
+    return c;
+}
+
 // A guest with the hooks installed and a course scene created.
 struct Rig {
     explicit Rig(const co::CoopBuild& b, co::HookConfig cfg = ModelConfig()) : G(b), H(cfg) {
@@ -878,7 +886,7 @@ void TestSpawn(const co::CoopBuild& b) {
         CHECK(g.M.W(p2 + kRecInfo) == g.Info);
         CHECK(g.M.W(p2 + kRecBlock) == 0xB10C0001U);
         CHECK(g.M.W(p2 + co::kPlayerCameraBasis) == g.M.W(g.P1 + co::kPlayerCameraBasis));
-        CHECK(g.WrongHeap == 0U && g.HeapAllocs == 2U && g.LastNewSize == co::kP2BlockSize);
+        CHECK(g.WrongHeap == 0U && g.HeapAllocs == 2U && g.LastNewSize == co::kP2AllocSize);
         // Its shadow is the controller V3 built right behind it, in the same block.
         const uint32_t shadow = r.H.Shadow();
         CHECK(shadow == p2 + co::kPlayerActorSize && g.M.W(shadow) == g.CtrlVt);
@@ -1478,9 +1486,22 @@ void TestStateAcrossSessions(const co::CoopBuild& b) {
         r.H.SetPort1({0x4U, 0.0F, 0.0F});
         r.G.Frames(2);
         CHECK(r.H.Player2() == p2 && r.H.State() == co::P2State::Active && r.H.Stats().Relearnt == 1U);
-        CHECK(r.H.Shadow() == p2 + co::kPlayerActorSize && r.H.Scene() == 0U);
+        // the state's own copy of the block names the course scene too
+        CHECK(r.H.Shadow() == p2 + co::kPlayerActorSize && r.H.Scene() == r.G.SceneObj);
+        CHECK(r.H.Stats().MirrorRestored == 1U);
         CHECK(r.G.M.W(p2 + kRecPad) == r.H.Shadow() && r.G.M.W(r.H.Shadow() + co::kCtrlHold) == 0x4U);
         CHECK(!r.G.Dead(p2) && Clean(r.G));
+    }
+    {
+        // The same into an engine that reads no copy: found, scene not known.
+        Rig r(b, LegacyConfig());
+        r.G.Restore(snap);
+        r.H.NoteStateRestored(r.G.M, nullptr);
+        r.H.SetPort1({0x4U, 0.0F, 0.0F});
+        r.G.Frames(2);
+        CHECK(r.H.Player2() == p2 && r.H.State() == co::P2State::Active && r.H.Stats().Relearnt == 1U);
+        CHECK(r.H.Scene() == 0U && r.H.Stats().MirrorRestored == 0U);
+        CHECK(r.G.M.W(p2 + kRecPad) == r.H.Shadow() && !r.G.Dead(p2) && Clean(r.G));
     }
     {
         // Saved without co-op, loaded with co-op on: the hooks are in, P2
@@ -1597,9 +1618,9 @@ void TestSceneLifetime(const co::CoopBuild& b) {
         CHECK(r.H.Player2() != 0U && r.H.Stats().Spawned == 2U && !g.Dead(r.H.Player2()) && Clean(g));
     }
     {
-        // Re-learnt after a load without a block, the scene is not known:
-        // any course scene's end then ends P2.
-        Rig r(b);
+        // Re-learnt after a load without a block or a guest copy of it, the
+        // scene is not known: any course scene's end then ends P2.
+        Rig r(b, LegacyConfig());
         r.G.CreateCourse();
         r.G.Frames(2);
         const Guest::Snapshot snap = r.G.Take();
@@ -1611,6 +1632,24 @@ void TestSceneLifetime(const co::CoopBuild& b) {
         r.G.M.S(other, r.G.SceneVt);
         r.G.CallVirtual(other, co::kVtSceneDelete, {});
         CHECK(r.H.Player2() == 0U && Clean(r.G));
+    }
+    {
+        // With the guest copy the scene is known again after the load: some
+        // other course scene's end leaves P2 alone, its own ends it.
+        Rig r(b);
+        r.G.CreateCourse();
+        r.G.Frames(2);
+        const Guest::Snapshot snap = r.G.Take();
+        r.G.Restore(snap);
+        r.H.NoteStateRestored(r.G.M, nullptr);
+        r.G.Frames(2);
+        CHECK(r.H.Stats().MirrorRestored == 1U && r.H.Scene() == r.G.SceneObj && r.H.Player2() != 0U);
+        const uint32_t other = r.G.Alloc(0x9CU);
+        r.G.M.S(other, r.G.SceneVt);
+        r.G.CallVirtual(other, co::kVtSceneDelete, {});
+        CHECK(r.H.Player2() != 0U);
+        r.G.EndScene();
+        CHECK(r.H.Player2() == 0U && r.H.Stats().SceneEnded == 1U && Clean(r.G));
     }
 }
 
@@ -1725,9 +1764,22 @@ void TestOutOfPlay(const co::CoopBuild& b) {
     CHECK(!g.Dead(p2) && r.H.Stats().Revived == revived + 1U && Clean(g));
     g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{30.0F, 0.0F, 0.0F});
     g.Frames(60);
-    // After a relearn the scene is not known: whatever its nerve, it counts
-    // as in play, as before the gate.
-    Rig q(b);
+    // After a load with the guest copy the scene is known, and its staging
+    // is still Player 1's alone.
+    {
+        Rig m(b);
+        m.G.Restore(g.Take());
+        m.H.NoteStateRestored(m.G.M, nullptr);
+        m.G.M.S(m.G.M.W(m.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, b.CourseNervePlay + 4U);
+        m.G.Frames(200);
+        const sc::Vec3 mGame = m.G.Pos(m.G.P1) + sc::Vec3{0.0F, 5.0F, 20.0F};
+        CHECK(m.H.Stats().MirrorRestored == 1U && m.H.Scene() == m.G.SceneObj);
+        CHECK(m.H.Stats().CameraOutOfPlay >= 190U);
+        CHECK(sc::Length(m.G.M.V(m.G.BasisCam + co::kLookAtPos) - mGame) < 0.5F && Clean(m.G));
+    }
+    // After a relearn without the copy the scene is not known: whatever its
+    // nerve, it counts as in play, as before the gate.
+    Rig q(b, LegacyConfig());
     q.G.Restore(g.Take());
     q.H.NoteStateRestored(q.G.M, nullptr);
     q.G.M.S(q.G.M.W(q.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, b.CourseNervePlay + 4U);
@@ -1981,6 +2033,19 @@ void TestRelearnWindow(const co::CoopBuild& b) {
         CHECK(r.H.State() == co::P2State::Active && !r.G.Dead(p2) && r.H.Stats().Revived == 1U);
         CHECK(Near(r.G.Pos(p2), r.G.Pos(r.G.P1) + sc::Vec3{-2.0F, 0.0F, 0.0F}, 1.0F));
         r.G.Frames(3);
+        // the state's copy of the block says P2 died: the rescue costs its life
+        CHECK(r.G.Lives() == lives - 1 && r.H.Stats().LivesCharged == 1U && Clean(r.G));
+    }
+    {
+        // Without the copy what put P2 there is not known: that rescue is free.
+        Rig r(b, LegacyConfig());
+        r.G.Restore(snap);
+        r.H.NoteStateRestored(r.G.M, nullptr);
+        const int lives = r.G.Lives();
+        r.G.Frames(42);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        r.G.Frames(6);
+        CHECK(r.H.State() == co::P2State::Active && !r.G.Dead(p2) && r.H.Stats().Revived == 1U);
         CHECK(r.G.Lives() == lives && r.H.Stats().LivesCharged == 0U && Clean(r.G));
     }
     {
@@ -3105,6 +3170,182 @@ void TestEqualPlayersAndZeroCameraSnap(const co::CoopBuild& b) {
     g.EndScene();
 }
 
+// A save state carries the engine's block in the guest, behind Player 2 and
+// its shadow, so today's runtime (which hands no block over at a load)
+// continues the course as it was saved.
+void TestStateCarriesBlock(const co::CoopBuild& b) {
+    const uint32_t mirrorAt = co::kP2MirrorOffset;
+    {
+        // Player 1 in its bubble when the state is saved. Without the copy
+        // the loading engine would not know, and Player 1 would stay hidden
+        // for the rest of the course.
+        Rig a(b);
+        a.G.CreateCourse();
+        a.G.Frames(3);
+        a.G.HwBits = co::kGameBubbleChordMask;
+        a.G.Frame();
+        a.G.HwBits = 0U;
+        a.G.Frames(5);
+        const uint32_t p1 = a.G.P1;
+        const uint32_t p2 = a.H.Player2();
+        CHECK(a.H.Player1Bubbled() && a.G.Dead(p1) && !a.G.Dead(p2));
+        CHECK(a.G.M.W(p2 + mirrorAt) == co::PersistBlock::kMagic && a.G.M.W(p2 + mirrorAt + 8U) == p2);
+        const Guest::Snapshot snap = a.G.Take();
+        {
+            // today's runtime: the notice carries nothing, the hooks pass one frame
+            Rig r(b);
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(nullptr);
+            r.G.Frames(3);
+            CHECK(r.H.Player2() == p2 && r.H.Player1() == p1 && r.H.Stats().MirrorRestored == 1U);
+            CHECK(r.H.Player1Bubbled() && r.G.Dead(p1) && r.H.State() == co::P2State::Active);
+            CHECK(r.H.HudSnapshot().BubbledPlayer == 1U);
+            r.G.Frames(40);  // past the revive delay
+            CHECK(r.H.Player1Bubbled() && r.G.Dead(p1));
+            r.G.HwBits = 0x1U;
+            r.G.Frame();
+            r.G.HwBits = 0U;
+            r.G.Frame();
+            CHECK(!r.H.Player1Bubbled() && !r.G.Dead(p1) && r.H.Stats().Revived == 1U);
+            CHECK(Near(r.G.Pos(p1).x, r.G.Pos(p2).x - 2.0F, 1.0F) && Clean(r.G));
+            r.G.EndScene();
+            CHECK(r.H.Player2() == 0U && r.H.Stats().SceneEnded == 1U && Clean(r.G));
+        }
+        {
+            // loaded with co-op off: Player 1 wakes at once, Player 2 waits in its bubble
+            Rig r(b);
+            r.H.SetEnabled(false);
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(nullptr);
+            r.G.Frames(4);
+            CHECK(!r.H.Player1Bubbled() && !r.G.Dead(p1) && r.G.Dead(p2));
+            CHECK(r.H.State() == co::P2State::Hidden && Clean(r.G));
+            CHECK(EndsClean(b, r.G, r.H));
+        }
+        {
+            // loaded with Player 2's controller gone: the same
+            Rig r(b);
+            r.H.SetPort1({0U, 0.0F, 0.0F, false, true, false});
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(r.G.M, nullptr);
+            r.G.Frames(4);
+            CHECK(!r.H.Player1Bubbled() && !r.G.Dead(p1) && r.G.Dead(p2) && Clean(r.G));
+        }
+        {
+            // an engine that reads no copy leaves Player 1 where the state had it
+            Rig r(b, LegacyConfig());
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(r.G.M, nullptr);
+            r.G.Frames(3);
+            CHECK(r.H.Player2() == p2 && !r.H.Player1Bubbled() && r.H.Stats().MirrorRestored == 0U);
+        }
+    }
+    {
+        // The characters and what the course owes. Player 1 is Luigi, so
+        // Player 2 is Mario; Player 2 dies and waits in its bubble.
+        Rig a(b);
+        Guest& g = a.G;
+        const uint32_t hhPtr = g.Alloc(8U);
+        const uint32_t hh = g.Alloc(0x20U);
+        g.M.S(g.App + co::kAppHeapHolder, hhPtr);
+        g.M.S(hhPtr, hh);
+        g.M.S(hh + co::kHeapHolderSceneResource, 0x1A2B3C40U);
+        g.Def(b.AddResourceCategoryPc, [] { return 0U; });
+        g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223301U);
+        g.CreateCourse();
+        g.Frames(2);
+        const uint32_t p2 = a.H.Player2();
+        g.M.S(g.M.W(p2 + co::kPlayerStateObject) + 8U, 1U);
+        g.Frame();
+        g.M.S(g.M.W(p2 + co::kPlayerStateObject) + 8U, 0U);
+        CHECK(a.H.State() == co::P2State::Hidden && a.H.HudSnapshot().P1Luigi && !a.H.HudSnapshot().P2Luigi);
+        const Guest::Snapshot snap = g.Take();
+
+        Rig r(b);
+        uint32_t removeCalls = 0U, lastRemoveStr = 0U;
+        r.G.Def(b.AddResourceCategoryPc, [] { return 0U; });
+        r.G.Def(b.RemoveResourceCategoryPc, [&] {
+            ++removeCalls;
+            lastRemoveStr = r.G.M.W(r.G.Cpu[0] + 4U);
+            return 0U;
+        });
+        r.G.Restore(snap);
+        r.H.NoteStateRestored(nullptr);
+        const int lives = r.G.Lives();
+        r.G.Frames(45);
+        CHECK(r.H.Stats().MirrorRestored == 1U && r.H.State() == co::P2State::Hidden);
+        CHECK(r.H.HudSnapshot().P1Luigi && !r.H.HudSnapshot().P2Luigi);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        r.G.Frame();
+        r.H.SetPort1({});
+        r.G.Frames(3);
+        CHECK(r.H.State() == co::P2State::Active && !r.G.Dead(p2));
+        CHECK(r.G.Lives() == lives - 1 && r.H.Stats().LivesCharged == 1U);
+        // Player 2 moves on Mario's constants, Player 1 on Luigi's
+        CHECK(r.G.M.W(p2 + kRecConst) == b.MarioConst && r.G.M.W(r.G.P1 + kRecConst) == b.LuigiConst);
+        // and the course's end takes Mario's resource category out again
+        r.G.EndScene();
+        CHECK(removeCalls == 1U && lastRemoveStr == b.MarioCategoryStr && Clean(r.G));
+    }
+    {
+        // A Player 2 with no copy behind it (an older layout, or bytes that
+        // are not this Player 2's block): found as before, and the engine
+        // never writes there.
+        Rig a(b);
+        a.G.CreateCourse();
+        a.G.Frames(4);
+        const uint32_t p2 = a.H.Player2();
+        Guest::Snapshot snap = a.G.Take();
+        for (uint32_t w = 0; w < co::kP2MirrorWords; ++w) {
+            (void)snap.Mem.Host32(p2 + mirrorAt + 4U * w, 0xFEEDF00DU);
+        }
+        Rig r(b);
+        r.G.Restore(snap);
+        r.H.NoteStateRestored(nullptr);
+        r.H.SetPort1({0x4U, 0.5F, 0.0F});
+        r.G.Frames(20);
+        CHECK(r.H.Player2() == p2 && r.H.Stats().Relearnt == 1U && r.H.Stats().MirrorRestored == 0U);
+        CHECK(r.H.Scene() == 0U && r.H.State() == co::P2State::Active);
+        bool untouched = true;
+        for (uint32_t w = 0; w < co::kP2MirrorWords; ++w) {
+            untouched = untouched && r.G.M.W(p2 + mirrorAt + 4U * w) == 0xFEEDF00DU;
+        }
+        CHECK(untouched && Clean(r.G));
+        // a copy that names another address is not this Player 2's either
+        Guest::Snapshot moved = a.G.Take();
+        (void)moved.Mem.Host32(p2 + mirrorAt + 8U, p2 + 4U);
+        Rig q(b);
+        q.G.Restore(moved);
+        q.H.NoteStateRestored(nullptr);
+        q.G.Frames(3);
+        CHECK(q.H.Player2() == p2 && q.H.Stats().MirrorRestored == 0U && Clean(q.G));
+    }
+    {
+        // The copy follows the engine: every frame's block is what a load
+        // would read back.
+        Rig r(b);
+        r.G.CreateCourse();
+        bool same = true;
+        for (int i = 0; i < 60; ++i) {
+            r.G.HwStickX = static_cast<float>(i % 5 - 2) * 0.3F;
+            r.H.SetPort1({i == 30 ? co::kGameBubbleChordMask : 0U, static_cast<float>(i % 3 - 1) * 0.9F, 0.0F});
+            r.G.Frame();
+            const co::PersistBlock block = r.H.SaveState();
+            std::array<uint32_t, co::kP2MirrorWords> words{};
+            std::memcpy(words.data(), &block, sizeof block);
+            for (uint32_t w = 0; w < co::kP2MirrorWords; ++w) {
+                same = same && r.G.M.W(r.H.Player2() + mirrorAt + 4U * w) == words[w];
+            }
+        }
+        CHECK(same && r.H.State() == co::P2State::Hidden && Clean(r.G));
+        // and nothing is written once the course is gone
+        r.G.EndScene();
+        r.G.CreateWorldMap();
+        r.G.Frames(3);
+        CHECK(r.G.M.PoisonTouches == 0U && Clean(r.G));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3161,6 +3402,7 @@ int main() {
         {"resource category lifecycle and P1-dead HUD", TestResourceCategoryAndP1DeadHud},
         {"player bounce, solid bump, and Luigi scope", TestPlayerBounceSolidBumpAndCharacterScope},
         {"equal players and zero camera snap", TestEqualPlayersAndZeroCameraSnap},
+        {"a save state carries the block", TestStateCarriesBlock},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
