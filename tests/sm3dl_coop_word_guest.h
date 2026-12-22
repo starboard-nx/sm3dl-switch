@@ -22,6 +22,7 @@ inline constexpr uint32_t kRodataEnd = 0x003A2000U + 0x0003EE50U;
 struct WordGuest {
     std::unordered_map<uint32_t, uint32_t> Words;
     int GuestRodataWrites = 0;
+    int GuestWrites = 0;
     int HostWrites = 0;
 
     static WordGuest& Self(void* ctx) noexcept { return *static_cast<WordGuest*>(ctx); }
@@ -43,6 +44,7 @@ struct WordGuest {
                 return false;
             }
             Self(ctx).Words[addr] = value;
+            ++Self(ctx).GuestWrites;
             return true;
         };
         m.WriteHostBytesFn = [](void* ctx, uint32_t addr, std::span<const uint8_t> bytes) noexcept {

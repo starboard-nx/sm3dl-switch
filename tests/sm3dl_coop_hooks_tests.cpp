@@ -839,6 +839,9 @@ void TestInstall(const co::CoopBuild& b) {
     g.M.S(b.CtrlSample.Slot, b.CtrlSample.Original + 4U);
     co::CoopHooks h3{ModelConfig()};
     CHECK(!h3.Install(g.M) && h3.Build() == nullptr);
+    CHECK(h3.Support() == co::BuildSupport::Unsupported);
+    CHECK(h.Support() == co::BuildSupport::Supported);
+    CHECK(co::CoopHooks{ModelConfig()}.Support() == co::BuildSupport::NotChecked);
 }
 
 void TestOffIsTransparent(const co::CoopBuild& b) {

@@ -5,10 +5,11 @@
 // load with no block. Needs the runtime header folder (see build.sh).
 #include "sm3dl_coop.h"
 #include "sm3dl_coop_word_guest.h"
+#include "starboard_coop_input.h"
 
 #include <cstdio>
-#include <string_view>
-#include <vector>
+#include <cstring>
+#include <string>
 
 namespace {
 
@@ -48,10 +49,12 @@ void RunBuild(const co::CoopBuild& b) {
     CHECK(!Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF028CU) && !Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF0100U));
     CHECK(!Sm3dlSwitch::Sm3dlCoopOnSettingChanged("cheat_invincible", 1));
 
-    // On: the next Update patches every slot through the host path.
+    // On: the next Update patches every slot through the host path, and
+    // controller 2 is Player 2's.
     CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
     CHECK(Sm3dlSwitch::Sm3dlCoopWantsUpdate());
     Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    CHECK(StarboardCtr::CoopExtraPorts() == 1U && Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
     int patched = 0;
     for (const co::SlotHook& s : slots) {
         patched += Sm3dlSwitch::Sm3dlCoopHandlesPc(g.Words[s.Slot]) ? 1 : 0;
@@ -75,6 +78,7 @@ void RunBuild(const co::CoopBuild& b) {
         original += g.Words[s.Slot] == s.Original ? 1 : 0;
     }
     CHECK(original == 24 && g.GuestRodataWrites == 0 && !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    CHECK(StarboardCtr::CoopExtraPorts() == 0U && !Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
 
     // A load with no block while off: the hooks go in to look for a Player 2
     // and stay in until Player 1 has moved a few times without one or the
@@ -104,6 +108,72 @@ void RunBuild(const co::CoopBuild& b) {
     CHECK(Sm3dlSwitch::kSm3dlCoopRows.size() == 2U &&
           Sm3dlSwitch::kSm3dlCoopRows[0].Options.empty() &&
           Sm3dlSwitch::kSm3dlCoopRows[1].Options.size() == 2U);
+}
+
+// A game build the engine has no addresses for (Korea, Taiwan and China are
+// separate builds): switching co-op on changes nothing in the guest, and the
+// second controller is not taken away for a Player 2 that cannot appear.
+void TestUnsupportedBuild() {
+    std::printf("a build without a co-op table\n");
+    WordGuest g;
+    // Readable code and data that match neither table: the words where the
+    // known builds keep their code check word and slots hold something else.
+    for (const co::CoopBuild& b : co::kCoopBuilds) {
+        g.Words[b.CtrlUpdate.Original] = b.CodeCheckWord ^ 0x00010000U;
+        for (const co::SlotHook& s : AllSlots(b)) {
+            g.Words[s.Slot] = s.Original ^ 0x00000100U;
+        }
+    }
+    const std::unordered_map<uint32_t, uint32_t> before = g.Words;
+    const StarboardCtr::TitleCheatMemory mem = g.View();
+    const StarboardCtr::TitleCheatsProvider provider = Sm3dlSwitch::WithSm3dlCoop({});
+
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
+    for (int i = 0; i < 5; ++i) {
+        Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    }
+    CHECK(g.Words == before && g.HostWrites == 0 && g.GuestWrites == 0 && g.GuestRodataWrites == 0);
+    CHECK(StarboardCtr::CoopExtraPorts() == 0U);
+    CHECK(!Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
+    CHECK(Sm3dlSwitch::Sm3dlCoopPlayer2State() == co::P2State::None);
+    CHECK(provider.CurrentModeMarker != nullptr && std::string(provider.CurrentModeMarker()) == "solo");
+    char line[128] = {};
+    CHECK(provider.FormatPerfMetrics != nullptr && provider.FormatPerfMetrics(line, sizeof line) > 0U);
+    CHECK(std::strstr(line, "coop_build=unsupported") != nullptr);
+
+    // A hook PC reached anyway is declined, not run.
+    uint32_t regs[16] = {};
+    StarboardCtr::TitleCheatGuestState state{regs};
+    uint32_t next = 0x1234U;
+    CHECK(!Sm3dlSwitch::Sm3dlCoopExecuteHook(0xFFFF0300U, state, mem, &next) && next == 0x1234U);
+
+    // A load in that state patches nothing either.
+    Sm3dlSwitch::Sm3dlCoopNoteStateRestored();
+    for (int i = 0; i < 3; ++i) {
+        Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    }
+    CHECK(g.Words == before && g.HostWrites == 0 && g.GuestWrites == 0);
+
+    // Off again: as it was.
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 0));
+    Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+    CHECK(StarboardCtr::CoopExtraPorts() == 0U && g.Words == before);
+
+    // The same process on a known build afterwards: co-op runs.
+    WordGuest known;
+    const co::CoopBuild& b = co::kCoopBuilds[0];
+    known.Words[b.CtrlUpdate.Original] = b.CodeCheckWord;
+    for (const co::SlotHook& s : AllSlots(b)) {
+        known.Words[s.Slot] = s.Original;
+    }
+    const StarboardCtr::TitleCheatMemory knownMem = known.View();
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
+    Sm3dlSwitch::Sm3dlCoopUpdate(knownMem);
+    CHECK(known.HostWrites == 24 && StarboardCtr::CoopExtraPorts() == 1U);
+    CHECK(Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
+    CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 0));
+    Sm3dlSwitch::Sm3dlCoopUpdate(knownMem);
+    CHECK(StarboardCtr::CoopExtraPorts() == 0U && !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
 }
 
 // The Settings rows and their translations: every string a row shows has an
@@ -232,6 +302,7 @@ int main() {
     // other on fresh guests, and the engine finds each build again.
     RunBuild(co::kCoopBuilds[0]);
     RunBuild(co::kCoopBuilds[1]);
+    TestUnsupportedBuild();
     TestSettingsText();
     TestPort1Input();
     std::printf("%d checks, %d failures\n", gChecks, gFailures);

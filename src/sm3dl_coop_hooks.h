@@ -207,6 +207,11 @@ inline constexpr uint32_t kP2MirrorOffset = kP2BlockSize;
 inline constexpr uint32_t kP2MirrorWords = static_cast<uint32_t>(sizeof(PersistBlock) / 4U);
 inline constexpr uint32_t kP2AllocSize = kP2BlockSize + static_cast<uint32_t>(sizeof(PersistBlock));
 
+// Whether this game build is one the engine has addresses for. Korea, Taiwan
+// and China are separate builds with their own code layout: there the engine
+// patches nothing and the runtime leaves controller 2 alone.
+enum class BuildSupport : uint8_t { NotChecked, Supported, Unsupported };
+
 struct HookStats {
     uint64_t Frames = 0;
     uint64_t Ticks = 0;
@@ -285,8 +290,14 @@ class CoopHooks {
         }
         mBuild = DetectBuild(memory);
         if (mBuild == nullptr) {
+            // Only a guest whose code can be read says anything about the build.
+            uint32_t code = 0U;
+            if (memory.Read32(kCoopBuilds[0].CtrlUpdate.Original, &code)) {
+                mSupport = BuildSupport::Unsupported;
+            }
             return false;
         }
+        mSupport = BuildSupport::Supported;
         const auto specs = Specs();
         std::size_t applied = 0;
         for (; applied < specs.size(); ++applied) {
@@ -522,6 +533,7 @@ class CoopHooks {
     [[nodiscard]] const CoopBuild* Build() const noexcept { return mBuild; }
     [[nodiscard]] bool Installed() const noexcept { return mInstalled; }
     [[nodiscard]] bool Enabled() const noexcept { return mEnabled; }
+    [[nodiscard]] BuildSupport Support() const noexcept { return mSupport; }
     [[nodiscard]] bool WantsUpdate() const noexcept {
         return mEnabled || mInstalled || mRestorePending || mRelearn;
     }
@@ -756,7 +768,7 @@ class CoopHooks {
     template <typename Memory>
     void RefreshHudSnapshot(Memory& m) noexcept {
         CoopHudSnapshot snap{};
-        snap.Enabled = mEnabled;
+        snap.Enabled = mEnabled && mSupport != BuildSupport::Unsupported;
         snap.InCourse = mP2 != 0U && mP1 != 0U;
         snap.Port1Joined = mPort1.Joined;
         snap.Port1Connected = mPort1.Connected;
@@ -2893,6 +2905,7 @@ class CoopHooks {
 
     HookConfig mConfig;
     const CoopBuild* mBuild = nullptr;
+    BuildSupport mSupport = BuildSupport::NotChecked;
     bool mInstalled = false;
     bool mEnabled = true;
     bool mP1Luigi = false;

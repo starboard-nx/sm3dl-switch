@@ -26,7 +26,23 @@ struct Sm3dlCoopRuntimeState {
     sm3dl::coop::CoopHudSnapshot PrevHudSnapshot{};
     sm3dl::coop::CoopHudSnapshot HudSnapshot{};
     std::atomic<uint8_t> ModeMarker{0U};
+    std::atomic<uint8_t> PortsAsked{0xFFU};  // what SetCoopExtraPorts last got
 };
+
+// Controller 2 is Player 2's only while co-op can run. On a game build the
+// engine has no addresses for (Korea, Taiwan, China) the setting stays
+// without effect, and the second controller stays with the runtime.
+inline bool CoopCanRun(const Sm3dlCoopRuntimeState& state) noexcept {
+    return state.Engine.Enabled() &&
+           state.Engine.Support() != sm3dl::coop::BuildSupport::Unsupported;
+}
+
+inline void SyncCoopExtraPorts(Sm3dlCoopRuntimeState& state) noexcept {
+    const uint8_t want = CoopCanRun(state) ? 1U : 0U;
+    if (state.PortsAsked.exchange(want, std::memory_order_relaxed) != want) {
+        StarboardCtr::SetCoopExtraPorts(want);
+    }
+}
 
 inline void UpdateCoopModeMarker(Sm3dlCoopRuntimeState& state,
                                  bool enabled,
@@ -194,6 +210,7 @@ void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept {
     auto& s = CoopState();
     auto mem = memory;
     s.Engine.Update(mem);
+    SyncCoopExtraPorts(s);
     {
         const std::lock_guard<std::mutex> lock(s.HudLock);
         const auto next = s.Engine.HudSnapshot();
@@ -203,7 +220,7 @@ void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept {
             s.PrevHudSnapshot = s.HudSnapshot;
         }
         s.HudSnapshot = next;
-        UpdateCoopModeMarker(s, s.Engine.Enabled(), next);
+        UpdateCoopModeMarker(s, CoopCanRun(s), next);
     }
     if (CheckCoopProbeEnabled(s)) {
         const auto sample = s.Probe.Sample(mem, s.Engine);
@@ -223,11 +240,11 @@ bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept {
     auto& s = CoopState();
     if (key == "coop_enabled") {
         s.Engine.SetEnabled(valueIndex == 1);
-        StarboardCtr::SetCoopExtraPorts(valueIndex == 1 ? 1U : 0U);
+        SyncCoopExtraPorts(s);
         {
             const std::lock_guard<std::mutex> lock(s.HudLock);
-            s.HudSnapshot.Enabled = (valueIndex == 1);
-            UpdateCoopModeMarker(s, valueIndex == 1, s.HudSnapshot);
+            s.HudSnapshot.Enabled = CoopCanRun(s);
+            UpdateCoopModeMarker(s, s.HudSnapshot.Enabled, s.HudSnapshot);
         }
         return true;
     }
@@ -309,6 +326,10 @@ StarboardCtr::TitleCheatsProvider WithSm3dlCoop(
         const auto& jit = s.Engine.CameraJitter();
         if (!s.Engine.Enabled() && jit.Steps == 0U) {
             return 0U;
+        }
+        if (s.Engine.Enabled() && !CoopCanRun(s)) {
+            const int n = std::snprintf(out, size, "coop=0 coop_build=unsupported");
+            return n > 0 ? static_cast<size_t>(n) : 0U;
         }
         const int n = std::snprintf(
             out, size,
