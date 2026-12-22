@@ -3,6 +3,7 @@
 // jump/touch-to-pop by Player 1, and live 3D HUD/camera snapshot publishing.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -95,6 +96,13 @@ struct HookConfig {
     // the co-op HUD, so the yellow "WORLD X-Y" intro curtain finishes sliding
     // completely off-screen before the P2 tag and bottom-right pills appear.
     uint32_t CourseIntroHudDelaySteps = 26U;
+    // Pipes, warp boxes and doors only take Player 1 (Player 2's grabs are
+    // filtered), so a jump of Player 1's own position in one step is a trip
+    // only it could make: Player 1 then leads the camera and the leash for a
+    // while, and Player 2 is brought along instead of Player 1 being pulled
+    // back. Far above any run, fall or launch speed; 0 switches it off.
+    float P1WarpStepDistance = 600.0F;
+    uint32_t P1WarpLeadSteps = 90U;       // 3.0s at 30 Hz; at most 255
     // Keep a copy of the engine's block in guest memory, right behind Player 2
     // and its shadow, so a save state carries it and a load continues where
     // the state left off (a bubbled Player 1 stays poppable, a death still
@@ -184,7 +192,8 @@ struct PersistBlock {
     uint8_t SitsOut = 0U;
     uint8_t Luigi = 1U;
     uint8_t P1Flags = 0U;
-    std::array<uint8_t, 3> Reserved{};
+    uint8_t P1LeadSteps = 0U;
+    std::array<uint8_t, 2> Reserved{};
     sc::Vec3 LastPos{};
     sc::SharedCameraState Camera{};
 };
@@ -231,6 +240,7 @@ struct HookStats {
     uint64_t RestoreRejected = 0;
     uint64_t Relearnt = 0;
     uint64_t MirrorRestored = 0;
+    uint64_t P1Jumps = 0;
 };
 
 class CoopHooks {
@@ -357,6 +367,7 @@ class CoopHooks {
         b.P1Flags = static_cast<uint8_t>((mP1Bubbled ? 1U : 0U) | (mP1Died ? 2U : 0U) |
                                          (mWantP1Bubble ? 4U : 0U) | (mWantP1Warp ? 8U : 0U) |
                                          (mP1ChargePending ? 16U : 0U) | (mP1HaveLastPos ? 32U : 0U));
+        b.P1LeadSteps = static_cast<uint8_t>(std::min<uint32_t>(mP1LeadSteps, 255U));
         b.Reserved = {};
         b.LastPos = mLastPos;
         b.Camera = mCamera.SaveState();
@@ -611,6 +622,8 @@ class CoopHooks {
         mWantP1Warp = (saved.P1Flags & 8U) != 0U;
         mP1ChargePending = (saved.P1Flags & 16U) != 0U;
         mP1HaveLastPos = (saved.P1Flags & 32U) != 0U;
+        mP1LeadSteps = saved.P1LeadSteps;
+        mP1TrackValid = false;
         mLastPos = saved.LastPos;
         mCamera.LoadState(saved.Camera);
         mBubbleReason = (mP1Bubbled || mP2State == P2State::Hidden)
@@ -857,6 +870,9 @@ class CoopHooks {
         mP1SafePos = {};
         mP1SafePosValid = false;
         mP1ReviveGraceSteps = 0U;
+        mP1TrackPos = {};
+        mP1TrackValid = false;
+        mP1LeadSteps = 0U;
         mBubbleActor = 0U;
         mHiddenFrames = 0U;
         mReviveGraceSteps = 0U;
@@ -1328,6 +1344,7 @@ class CoopHooks {
                     const uint32_t p1t = TransAddr(m, mP1);
                     const sc::Vec3 oldP1 = p1t != 0U ? ReadVec(m, p1t) : mP1SafePos;
                     (void)SetPlayerPos(m, mP1, mP1SafePos, true);
+                    mP1TrackValid = false;
                     mCamera.ShiftAnchor(mP1SafePos - oldP1);
                 }
                 ++mPopBurstSeq;
@@ -2039,6 +2056,9 @@ class CoopHooks {
         mPopBurstPos = at;
         mPopBurstPos.y += centerOff;
         const bool ok = SetPlayerPos(m, movingActor, at, true);
+        if (movingActor == mP1) {
+            mP1TrackValid = false;  // the engine's move, not a trip of Player 1's own
+        }
         if (ok && movingActor == mP1 && haveOldMoving) {
             mCamera.ShiftAnchor(at - oldMoving);
         }
@@ -2628,6 +2648,7 @@ class CoopHooks {
             const bool p2Out = mP2State == P2State::Active;
             if (!Live() && !p2Out && !mP1Bubbled && !mCamera.Started()) {
                 // Keep live camera vectors fresh for 3D overlay projection even while idle.
+                mP1TrackValid = false;
                 mLastCamEye = pose.Eye;
                 mLastCamTarget = pose.Target;
                 mLastCamUp = pose.Up;
@@ -2658,17 +2679,38 @@ class CoopHooks {
             const bool p1Active = !mP1Bubbled;
             const bool p1GameHidden = p1Active && IsActorDeadOrMissed(m, mP1);
             const bool p2Active = p2Out && inPlay;
+            const sc::Vec3 p1Pos = ReadVec(m, t1);
+            // A jump of Player 1's own (a pipe, a warp box, a door): it leads
+            // from here, and a pull back to Player 2 asked for before the trip
+            // is dropped. The engine's own placements of Player 1 are not
+            // seen here (they clear the tracked position).
+            if (!p1Active) {
+                mP1TrackValid = false;
+            } else {
+                if (mP1TrackValid && mConfig.P1WarpStepDistance > 0.0F &&
+                    sc::Length(p1Pos - mP1TrackPos) > mConfig.P1WarpStepDistance) {
+                    mP1LeadSteps = mConfig.P1WarpLeadSteps;
+                    mWantP1Warp = false;
+                    ++mStats.P1Jumps;
+                }
+                mP1TrackPos = p1Pos;
+                mP1TrackValid = true;
+            }
+            const bool p1Leads = p1Active && mP1LeadSteps > 0U;
+            if (mP1LeadSteps > 0U) {
+                --mP1LeadSteps;
+            }
             std::array<sc::CoopTarget, 2> targets{};
-            targets[0].Position = ReadVec(m, t1);
+            targets[0].Position = p1Pos;
             targets[0].Radius = mConfig.PlayerRadius;
             targets[0].Active = p1Active;
             targets[0].Progress =
-                (p1GameHidden || (p1Move > 0.25F && p2Move <= 0.15F)) ? 1.0F : 0.0F;
+                (p1GameHidden || p1Leads || (p1Move > 0.25F && p2Move <= 0.15F)) ? 1.0F : 0.0F;
             targets[1].Position = ReadVec(m, t2);
             targets[1].Radius = mConfig.PlayerRadius;
             targets[1].Active = p2Active;
             targets[1].Progress =
-                (!p1GameHidden && p2Move > 0.25F && p1Move <= 0.15F) ? 1.0F : 0.0F;
+                (!p1GameHidden && !p1Leads && p2Move > 0.25F && p1Move <= 0.15F) ? 1.0F : 0.0F;
             const sc::FramingResult result = mCamera.Update(mConfig.GameStepSeconds, pose, targets);
             mEyeDelta = result.Pose.Eye - pose.Eye;
             mTargetDelta = result.Pose.Target - pose.Target;
@@ -2879,6 +2921,9 @@ class CoopHooks {
     sc::Vec3 mP1SafePos{};
     bool mP1SafePosValid = false;
     uint32_t mP1ReviveGraceSteps = 0U;
+    sc::Vec3 mP1TrackPos{};        // Player 1 at the last camera call
+    bool mP1TrackValid = false;
+    uint32_t mP1LeadSteps = 0U;    // Player 1 leads after a jump of its own
     uint32_t mBubbleActor = 0U;
     bool mMirrorOk = false;      // Player 2's allocation has room for the guest copy
     bool mMirrorWritten = false; // mMirrorWords is what the guest copy holds

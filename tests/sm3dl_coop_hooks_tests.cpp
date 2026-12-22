@@ -3346,6 +3346,109 @@ void TestStateCarriesBlock(const co::CoopBuild& b) {
     }
 }
 
+// Pipes, warp boxes and doors only take Player 1. When Player 1 comes out
+// far away while Player 2 is the one moving, Player 2 is brought along; the
+// leash must not pull Player 1 back out of its trip.
+void TestPlayer1WarpLeads(const co::CoopBuild& b) {
+    co::HookConfig cfg = ModelConfig();
+    cfg.P1WarpStepDistance = 20.0F;
+    cfg.P1WarpLeadSteps = 30U;
+    {
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        // Player 2 runs about, Player 1 stands in the pipe with its stick let go.
+        g.HwStickX = 0.0F;
+        r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
+        g.Frames(4);
+        CHECK(r.H.Stats().Warped == 0U && r.H.Stats().P1Jumps == 0U);
+        const sc::Vec3 exit = g.Pos(p1) + sc::Vec3{200.0F, 0.0F, 0.0F};
+        g.M.SV(g.Trans(p1), exit);  // the pipe's other end, past the leash
+        g.Frames(2);
+        CHECK(r.H.Stats().P1Jumps == 1U && r.H.Stats().Warped == 1U);
+        CHECK(Near(g.Pos(p1), exit, 0.0F));  // Player 1 stays where the pipe put it
+        CHECK(std::fabs(g.Pos(p2).x - exit.x) < 5.0F && r.H.State() == co::P2State::Active);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(p1) && !g.Dead(p2));
+        // While Player 1 leads, Player 2 running past the leash is the one brought back.
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
+        g.Frames(2);
+        CHECK(r.H.Stats().Warped == 2U && Near(g.Pos(p1), exit, 0.0F));
+        CHECK(std::fabs(g.Pos(p2).x - exit.x) < 5.0F);
+        // After the lead time the players are equal again: Player 2 moving,
+        // Player 1 idle and past the leash, Player 1 is brought to Player 2.
+        r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+        g.Frames(40);
+        r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
+        g.Frames(2);  // the shadow controller holds Player 2's stick from here
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
+        g.Frames(2);
+        CHECK(r.H.Stats().Warped == 3U && std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
+        CHECK(g.Pos(p1).x > exit.x + 40.0F);
+        // That move was the engine's: it is not taken for a trip of Player 1's.
+        CHECK(r.H.Stats().P1Jumps == 1U && Clean(g));
+    }
+    {
+        // Popping out of a bubble next to a far Player 2 is the engine's move too.
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        g.HwBits = co::kGameBubbleChordMask;
+        g.Frame();
+        g.HwBits = 0U;
+        CHECK(r.H.Player1Bubbled());
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{30.0F, 0.0F, 0.0F});
+        g.Frames(40);
+        g.HwBits = 0x1U;
+        g.Frame();
+        g.HwBits = 0U;
+        g.Frames(3);
+        CHECK(!r.H.Player1Bubbled() && std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
+        CHECK(r.H.Stats().P1Jumps == 0U && Clean(g));
+    }
+    {
+        // The lead time is part of the block a save state carries.
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        g.M.SV(g.Trans(g.P1), g.Pos(g.P1) + sc::Vec3{30.0F, 0.0F, 0.0F});
+        g.Frames(2);
+        CHECK(r.H.Stats().P1Jumps == 1U);
+        const co::PersistBlock block = r.H.SaveState();
+        CHECK(block.P1LeadSteps == 28U);
+        co::CoopHooks h{cfg};
+        Guest q(b);
+        q.H = &h;
+        q.Restore(g.Take());
+        h.NoteStateRestored(q.M, &block);
+        CHECK(h.SaveState().P1LeadSteps == 28U && Clean(q));
+    }
+    {
+        // Off: the old rule, whoever moves leads.
+        co::HookConfig off = cfg;
+        off.P1WarpStepDistance = 0.0F;
+        Rig r(b, off);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        g.HwStickX = 0.0F;
+        r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
+        g.Frames(4);
+        g.M.SV(g.Trans(g.P1), g.Pos(g.P1) + sc::Vec3{200.0F, 0.0F, 0.0F});
+        g.Frames(2);
+        CHECK(r.H.Stats().P1Jumps == 0U && r.H.Stats().Warped == 1U);
+        CHECK(std::fabs(g.Pos(g.P1).x - g.Pos(r.H.Player2()).x) < 5.0F && g.Pos(g.P1).x < 100.0F);
+    }
+    // The default is in the game's units and far above a player's own speed.
+    CHECK(co::HookConfig{}.P1WarpStepDistance >= 300.0F && co::HookConfig{}.P1WarpLeadSteps <= 255U);
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3403,6 +3506,7 @@ int main() {
         {"player bounce, solid bump, and Luigi scope", TestPlayerBounceSolidBumpAndCharacterScope},
         {"equal players and zero camera snap", TestEqualPlayersAndZeroCameraSnap},
         {"a save state carries the block", TestStateCarriesBlock},
+        {"Player 1 leads after a warp of its own", TestPlayer1WarpLeads},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
