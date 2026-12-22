@@ -21,7 +21,7 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 2> kSm3dlCoopP2Damag
 }};
 
 inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kSm3dlCoopRows{{
-    {"coop_enabled", "coop_enabled", "SM3DL_COOP", "Two-player co-op",
+    {"coop_enabled", "coop_enabled", "SM3DL_COOP", "Two-player co-op (Experimental)",
      "Mario & Luigi couch co-op (press L+R or SL+SR on controller 2)",
      {}, "Controls"},
     {"coop_p2_damage", "coop_p2_damage", "SM3DL_COOP_P2_NO_DAMAGE", "Player 2 damage",

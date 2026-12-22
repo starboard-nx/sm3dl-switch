@@ -7,6 +7,8 @@
 #include "sm3dl_coop_word_guest.h"
 
 #include <cstdio>
+#include <string_view>
+#include <vector>
 
 namespace {
 
@@ -104,6 +106,64 @@ void RunBuild(const co::CoopBuild& b) {
           Sm3dlSwitch::kSm3dlCoopRows[1].Options.size() == 2U);
 }
 
+// The Settings rows and their translations: every string a row shows has an
+// entry in each of the eleven translated languages, in valid UTF-8, and the
+// co-op row says that it is experimental.
+void TestSettingsText() {
+    std::printf("settings text\n");
+    const char* const langs[] = {"de", "fr", "es", "it", "nl", "pt", "ru", "ja", "ko", "zh-Hans", "zh-Hant"};
+    auto validUtf8 = [](const char* s) {
+        const auto* p = reinterpret_cast<const unsigned char*>(s);
+        while (*p != 0U) {
+            int extra = 0;
+            if (*p < 0x80U) {
+                extra = 0;
+            } else if ((*p & 0xE0U) == 0xC0U) {
+                extra = 1;
+            } else if ((*p & 0xF0U) == 0xE0U) {
+                extra = 2;
+            } else if ((*p & 0xF8U) == 0xF0U) {
+                extra = 3;
+            } else {
+                return false;
+            }
+            ++p;
+            for (int i = 0; i < extra; ++i, ++p) {
+                if ((*p & 0xC0U) != 0x80U) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+    CHECK(Sm3dlSwitch::kSm3dlCoopRows[0].Label == std::string_view("Two-player co-op (Experimental)"));
+    for (const auto& row : Sm3dlSwitch::kSm3dlCoopRows) {
+        std::vector<std::string_view> texts{row.Label, row.Description};
+        for (const auto& option : row.Options) {
+            texts.push_back(option.Name);
+        }
+        for (const std::string_view text : texts) {
+            if (text == "Normal") {
+                continue;  // translated by the runtime's shared table
+            }
+            CHECK(!text.empty());
+            for (const char c : text) {
+                CHECK(static_cast<unsigned char>(c) < 0x80U);  // English keys are plain ASCII
+            }
+            CHECK(Sm3dlSwitch::TranslateSm3dlUiText(text, "en") == nullptr);
+            for (const char* lang : langs) {
+                const char* t = Sm3dlSwitch::TranslateSm3dlUiText(text, lang);
+                CHECK(t != nullptr && t[0] != '\0');
+                CHECK(t == nullptr || (validUtf8(t) && std::string_view(t) != text));
+            }
+        }
+    }
+    // The old label is gone from every table, so no row falls back to English.
+    for (const char* lang : langs) {
+        CHECK(Sm3dlSwitch::TranslateSm3dlUiText("Two-player co-op", lang) == nullptr);
+    }
+}
+
 // Player 2's pad: the runtime's port 1 in the guest pad's HID layout ->
 // the game's own controller bits and stick floats.
 void TestPort1Input() {
@@ -172,6 +232,7 @@ int main() {
     // other on fresh guests, and the engine finds each build again.
     RunBuild(co::kCoopBuilds[0]);
     RunBuild(co::kCoopBuilds[1]);
+    TestSettingsText();
     TestPort1Input();
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
