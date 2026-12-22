@@ -9,6 +9,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 > - **Japan** Rev 0 / Rev 1 / Rev 2 (`CTR-P-AREJ`)
 > - **Korea** (`CTR-P-AREK`)
 > - **Taiwan** (`CTR-P-AREW`)
+> - **China** (`CTR-N-JREC`)
 >
 > Accepted formats: `.3ds`, `.cci`, `.cia`, `.cxi`, or an extracted folder. Encrypted dumps are rejected.
 
