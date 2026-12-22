@@ -283,7 +283,58 @@ void TestPort1Input() {
     // The co-op row asks the runtime for one extra port, and gives it back.
     CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 1) && StarboardCtr::CoopExtraPorts() == 1U);
     StarboardCtr::TitleCheatsProvider base{};
+    static int sBaseRestoredCalls = 0;
+    sBaseRestoredCalls = 0;
+    base.NoteStateRestored = []() noexcept { ++sBaseRestoredCalls; };
     auto wrapped = WithSm3dlCoop(base);
+    CHECK(wrapped.SaveStateBlob != nullptr && wrapped.NoteStateRestoredWithBlob != nullptr);
+    uint8_t blob[sizeof(co::PersistBlock)]{};
+    CHECK(wrapped.SaveStateBlob(blob, sizeof(blob)) == 0U);  // outside a course: nothing to persist
+    // Restoring a valid PersistBlock with P2 hidden/waiting must restore P2 on frame 0
+    // directly via Update without waiting for kV4 (which dead/hidden actors never run).
+    {
+        const co::CoopBuild& b = co::kCoopBuilds[0];
+        WordGuest g;
+        g.Words[b.CtrlUpdate.Original] = b.CodeCheckWord;
+        for (const co::SlotHook& s : AllSlots(b)) {
+            g.Words[s.Slot] = s.Original;
+        }
+        constexpr uint32_t kMgr = 0x00410000U;
+        constexpr uint32_t kP1 = 0x00420000U;
+        constexpr uint32_t kP2 = 0x00430000U;
+        constexpr uint32_t kScene = 0x00440000U;
+        constexpr uint32_t kBasis = 0x00450000U;
+        g.Words[b.ControllerManagerPtr] = kMgr;
+        g.Words[kP1] = b.PlayerInit.Slot - co::kVtInit;
+        g.Words[kP2] = b.PlayerInit.Slot - co::kVtInit;
+        g.Words[kP2 + co::kPlayerActorSize] = b.CtrlUpdate.Slot - co::kVtCtrlUpdate;
+        g.Words[kP2 + co::kPlayerActorSize + co::kCtrlManager] = kMgr;
+        g.Words[kScene] = b.StageSceneDelete.Slot - co::kVtSceneDelete;
+        co::PersistBlock saved{};
+        saved.P1 = kP1;
+        saved.P2 = kP2;
+        saved.Scene = kScene;
+        saved.Basis = kBasis;
+        saved.State = static_cast<uint8_t>(co::P2State::Hidden);
+        std::memcpy(blob, &saved, sizeof(saved));
+        wrapped.NoteStateRestoredWithBlob(blob, sizeof(blob));
+        CHECK(sBaseRestoredCalls == 1);
+        wrapped.Update(g.View());
+        CHECK(Sm3dlCoopPlayer2State() == co::P2State::Hidden);
+        const auto snap = Sm3dlCoopReadHudSnapshot();
+        CHECK(snap.InCourse && snap.State == co::P2State::Hidden);
+        uint8_t roundTrip[sizeof(co::PersistBlock)]{};
+        CHECK(wrapped.SaveStateBlob(roundTrip, sizeof(roundTrip)) == sizeof(co::PersistBlock));
+        co::PersistBlock out{};
+        std::memcpy(&out, roundTrip, sizeof(out));
+        CHECK(out.P1 == kP1 && out.P2 == kP2 && out.Scene == kScene &&
+              out.State == static_cast<uint8_t>(co::P2State::Hidden));
+        // Clean up host state back to outside-course.
+        wrapped.NoteStateRestored();
+        CHECK(sBaseRestoredCalls == 2);
+        wrapped.Update(g.View());
+        CHECK(Sm3dlCoopPlayer2State() == co::P2State::None);
+    }
     CHECK(wrapped.CurrentModeMarker != nullptr &&
           std::string_view(wrapped.CurrentModeMarker()) == "coop_enabled");
     char perfBuf[256]{};

@@ -47,6 +47,10 @@ void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept;
 
 void Sm3dlCoopNoteStateRestored() noexcept;
 
+size_t Sm3dlCoopSaveStateBlob(uint8_t* out, size_t capacity) noexcept;
+
+void Sm3dlCoopNoteStateRestoredWithBlob(const uint8_t* data, size_t size) noexcept;
+
 bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept;
 
 void Sm3dlCoopSetPort1Source(sm3dl::coop::CoopHooks::Port1Source source,

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <span>
@@ -236,6 +237,29 @@ void Sm3dlCoopNoteStateRestored() noexcept {
     CoopState().Engine.NoteStateRestored(nullptr);
 }
 
+size_t Sm3dlCoopSaveStateBlob(uint8_t* out, size_t capacity) noexcept {
+    if (out == nullptr || capacity < sizeof(sm3dl::coop::PersistBlock)) {
+        return 0U;
+    }
+    const auto& engine = CoopState().Engine;
+    if (engine.Player2() == 0U) {
+        return 0U;
+    }
+    const sm3dl::coop::PersistBlock block = engine.SaveState();
+    std::memcpy(out, &block, sizeof(block));
+    return sizeof(block);
+}
+
+void Sm3dlCoopNoteStateRestoredWithBlob(const uint8_t* data, size_t size) noexcept {
+    if (data != nullptr && size == sizeof(sm3dl::coop::PersistBlock)) {
+        sm3dl::coop::PersistBlock block{};
+        std::memcpy(&block, data, sizeof(block));
+        CoopState().Engine.NoteStateRestored(&block);
+        return;
+    }
+    CoopState().Engine.NoteStateRestored(nullptr);
+}
+
 bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept {
     auto& s = CoopState();
     if (key == "coop_enabled") {
@@ -302,6 +326,13 @@ StarboardCtr::TitleCheatsProvider WithSm3dlCoop(
             fn();
         }
         Sm3dlCoopNoteStateRestored();
+    };
+    p.SaveStateBlob = &Sm3dlCoopSaveStateBlob;
+    p.NoteStateRestoredWithBlob = [](const uint8_t* data, size_t size) noexcept {
+        if (const auto fn = CoopWrappedProvider().NoteStateRestored) {
+            fn();
+        }
+        Sm3dlCoopNoteStateRestoredWithBlob(data, size);
     };
     p.HandlesPc = [](uint32_t pc) noexcept {
         const auto fn = CoopWrappedProvider().HandlesPc;
