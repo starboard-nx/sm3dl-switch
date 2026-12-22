@@ -17,11 +17,12 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 
 | | |
 | --- | --- |
-| **Performance** | Locked 1080p60 docked and 720p60 handheld with low input latency (~30 ms avg) and fast stage loading |
+| **Performance** | Locked 1080p60 docked and 720p60 handheld with low input latency and fast stage loading |
 | **Visuals** | Native 16:9 widescreen with massively extended draw distance (no pop-in), optional FXAA, Distance Fog toggle, and Hide HUD |
 | **Single-Screen UI** | Redesigned *Super Mario 3D World*-style HUD with full controller navigation for File Select, World Map, Reserve Item, and Photo Album |
 | **Controls** | Joy-Con and Pro Controller with custom remapping, right-stick camera, handheld and docked gyro binocular aiming, and tuned HD Rumble |
-| **Extras** | Save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), and in-game settings & updater (**Hold L3 + R3**) |
+| **Co-op** | Experimental two-player co-op as Mario and Luigi (**Settings > Controls**), with drop-in and drop-out, shared lives, and bubbles |
+| **Extras** | Save states (`L3 + L` / `L3 + R`), multi-pack [Azahar](https://github.com/azahar-emu/azahar)/Citra HD textures (`textures/`), LayeredFS mods (`mods/`), cheats (`cheats/`), in-game settings & updater (**Hold L3 + R3**), and settings menus in 11 languages |
 
 ## What you need
 

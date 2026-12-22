@@ -1,6 +1,6 @@
 # sm3dl-switch Architecture
 
-Thin per-game Nintendo Switch port repository for *Super Mario 3D Land* (EUR v0, USA v0.3.0, JPN v0), built on `deps/starboard-ctr` (shared 3DS runtime) and `deps/starboard-recomp` (ARM32-to-AArch64 static recompiler).
+Thin per-game Nintendo Switch port repository for *Super Mario 3D Land* (Europe, North America, Japan, Korea, Taiwan, China), built on `deps/starboard-ctr` (shared 3DS runtime) and `deps/starboard-recomp` (ARM32-to-AArch64 static recompiler).
 
 ## Source Map
 
@@ -8,10 +8,10 @@ Thin per-game Nintendo Switch port repository for *Super Mario 3D Land* (EUR v0,
 | --- | --- |
 | `src/sm3dl_switch_hooks.h` | `RegisterSm3dlTitleHooks()`: title identity, `SelectSm3dlProfile`, `MiiSaveSlots` layout, Settings menu theme/rows, 154-entry DSP haptic table, cheats, and co-op provider/overlay registration |
 | `src/sm3dl_cheats_entry.h` | Lightweight declaration header (`MakeSm3dlCheatsProvider`, `IsSm3dlGameplayHapticsSuppressed`) included by `sm3dl_switch_hooks.h` so cheat edits do not recompile `sm3dl_native_game.cpp` |
-| `src/sm3dl_cheats.h` / `src/sm3dl_cheats_runtime.cpp` | Verified EUR/USA/JPN signatures, RAM-only built-in cheats, stage/world tracking (`CurrentStageName`), course timer suppression, repeat Star Medal HUD pulse events, and out-of-line runtime provider (~1.9s cold compile) |
+| `src/sm3dl_cheats.h` / `src/sm3dl_cheats_runtime.cpp` | Verified EUR/USA/JPN signatures (built-in cheats are off on Korea / Taiwan / China), RAM-only built-in cheats, stage/world tracking (`CurrentStageName`), course timer suppression, repeat Star Medal HUD pulse events, and out-of-line runtime provider (~1.9s cold compile) |
 | `src/sm3dl_coop_entry.h` | Lightweight declaration header (`WithSm3dlCoop`) included by `sm3dl_switch_hooks.h` so co-op edits do not recompile `sm3dl_native_game.cpp` |
 | `src/sm3dl_coop.h` / `src/sm3dl_coop_runtime.cpp` | Out-of-line SM3DL co-op runtime wiring, settings rows (`Two-player co-op (Experimental)`, `Player 2 damage`), Mario+Luigi / Luigi+Mario auto-pairing (`P2Character::AutoPartner`), HD Rumble events, interpolated HUD snapshots, and optional probe logging (`config/coop_probe=1`) |
-| `src/sm3dl_coop_build.h` | Compile-time verified EUR/JPN and USA (`EU - 8`) guest addresses, 13 ExecuteTable capacity patches, 15 `GrabFilter` vtable slots, `ResourceSystem` category helpers, and region-invariant `PlayerTrigger`/`PlayerSeKeeper`/`PlayerAnimator` offsets |
+| `src/sm3dl_coop_build.h` | Compile-time verified EUR/JPN and USA (`EU - 8`) guest addresses, a separate Korea / Taiwan / China table, 13 ExecuteTable capacity patches, 15 `GrabFilter` vtable slots, `ResourceSystem` category helpers, and region-invariant `PlayerTrigger`/`PlayerSeKeeper`/`PlayerAnimator` offsets |
 | `src/sm3dl_coop_hooks.h` | Core 2-player hook engine (V1-V8): P2 spawn/despawn, `SceneHeapResource` opposite-character category lifecycle, `ScopeP2` `SaveFile::mIsLuigi` swap for authentic Luigi/Mario animations and voice lines, 3D World player-to-player head-stomp bounce + solid bump, bubble enter/pop SFX and character voice lines, shared camera framing, smooth soap-bubble glide/touch-pop/revive, shared lives + native HUD refresh, and P1-dead HUD suppression |
 | `src/sm3dl_coop_input.h` | Maps universal `StarboardCtr::CoopPortInput` port 1 to SM3DL shadow controller bits and circle pad axes |
 | `src/sm3dl_coop_overlay.h` / `src/sm3dl_coop_overlay.cpp` | Out-of-line native 3D World-style HUD (painted Nintendo Mario/Luigi head icons from `PictureFont20.bcfnt` with `CourseSelectMario.szs` fallback, clean single-pass `MarioFont32`, precomputed volumetric Fresnel soap bubble + glossy `(A)` pop cap, unified glossy `P1`/`P2` overhead badge, angled `[L]`+`[R]` Join Pill, and off-screen edge medallion) |
