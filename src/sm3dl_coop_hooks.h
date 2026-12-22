@@ -256,11 +256,15 @@ class CoopHooks {
         kTickAfterShowModelOnHide, kTickAfterBubbleEnterSe,
         kTickAfterAlive, kTickAfterShowModel, kTickAfterBubblePopSe, kTickAfterBubblePopVoice,
         kTickAfterShowBubbleModel, kTickAfterHideBubbleModel, kTickAfterLives, kTickAfterDec,
-        kTickAfterRefreshLives, kTickAfterHolder, kTickAfterSaveFile,
+        kTickAfterRefreshLives,
         kV6,
         kV8, kV8AfterRemoveCategory,
         kV7First,
-        kCount = kV7First + 15U,
+        kV7End = kV7First + 15U,
+        // Added after the first co-op builds: appended, so every PC above
+        // keeps its value (full save states hold them in the vtable slots).
+        kTickAfterHolder = kV7End, kTickAfterSaveFile,
+        kCount,
     };
     static_assert(kCount <= 64U, "co-op PC range holds 64 PCs");
     static constexpr std::size_t kSlotCount = 24U;
@@ -464,6 +468,12 @@ class CoopHooks {
         }
         if (next != 0U) {
             // handled above
+        } else if (index >= kV7End) {
+            next = OnTick(index, r, memory);
+            if (next == 0U && mTick.Active()) {
+                ++mStats.ChainFaults;
+                next = FinishTick(r, memory);
+            }
         } else if (index >= kV7First) {
             next = OnGrab(index - kV7First, r);
         } else if (index == kV1) {
@@ -477,7 +487,7 @@ class CoopHooks {
             }
         } else if (index <= kScopePost) {
             next = OnScope(index, r, memory);
-        } else if (index <= kTickAfterSaveFile) {
+        } else if (index <= kTickAfterRefreshLives) {
             next = OnTick(index, r, memory);
             if (next == 0U && mTick.Active()) {
                 ++mStats.ChainFaults;

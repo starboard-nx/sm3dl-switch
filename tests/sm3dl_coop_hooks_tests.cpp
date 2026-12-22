@@ -27,6 +27,13 @@
 namespace co = sm3dl::coop;
 namespace sc = starboard::coop;
 
+// The PCs a patched vtable slot holds are part of a full save state, so the
+// entry hooks keep their places; new chain steps go after the grab filter.
+static_assert(co::CoopHooks::kV1 == 0U && co::CoopHooks::kV2 == 1U && co::CoopHooks::kV3 == 2U);
+static_assert(co::CoopHooks::kV4 == 14U && co::CoopHooks::kV5Attack == 15U && co::CoopHooks::kV5Receive == 16U);
+static_assert(co::CoopHooks::kV6 == 38U && co::CoopHooks::kV8 == 39U && co::CoopHooks::kV7First == 41U);
+static_assert(co::CoopHooks::kTickAfterHolder == co::CoopHooks::kV7First + 15U);
+
 namespace {
 
 int gChecks = 0;
