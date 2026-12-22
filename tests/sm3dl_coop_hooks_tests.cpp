@@ -3403,6 +3403,14 @@ void TestStateCarriesBlock(const co::CoopBuild& b) {
 // Pipes, warp boxes and doors only take Player 1. When Player 1 comes out
 // far away while Player 2 is the one moving, Player 2 is brought along; the
 // leash must not pull Player 1 back out of its trip.
+// The shipped threshold for a jump of Player 1's own: above the fastest
+// player constant with room to spare, and below the leash, so a jump that is
+// missed cannot by itself put the players past the leash.
+inline constexpr float kFastestPlayerStep = 100.0F;  // largest speed-like player constant
+static_assert(co::HookConfig{}.P1WarpStepDistance >= 4.0F * kFastestPlayerStep);
+static_assert(co::HookConfig{}.P1WarpStepDistance < co::kGameFraming.LeashDistance);
+static_assert(co::HookConfig{}.P1WarpLeadSteps <= 255U);
+
 void TestPlayer1WarpLeads(const co::CoopBuild& b) {
     co::HookConfig cfg = ModelConfig();
     cfg.P1WarpStepDistance = 20.0F;

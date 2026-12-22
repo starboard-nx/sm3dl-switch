@@ -101,7 +101,15 @@ struct HookConfig {
     // filtered), so a jump of Player 1's own position in one step is a trip
     // only it could make: Player 1 then leads the camera and the leash for a
     // while, and Player 2 is brought along instead of Player 1 being pulled
-    // back. Far above any run, fall or launch speed; 0 switches it off.
+    // back. 0 switches it off.
+    // Why 600: the game's player constant table (267 values behind the
+    // getters at 0x00328BAC..0x0032AE0C in the Europe image) was read from
+    // the code image. Which value is which is not known; most lie below 60
+    // and the rest are 70, 75, 80, 100, 150, 160 (twice), 200, 250, 1000 and
+    // 1500. Taking 100 as the fastest per-step speed (the larger ones read as
+    // distances), 600 leaves a factor of six. It also has to stay below the
+    // leash distance: a jump short enough to be missed then leaves two
+    // players who stood together inside the leash, so nobody is pulled.
     float P1WarpStepDistance = 600.0F;
     uint32_t P1WarpLeadSteps = 90U;       // 3.0s at 30 Hz; at most 255
     // Keep a copy of the engine's block in guest memory, right behind Player 2
