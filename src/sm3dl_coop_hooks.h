@@ -1407,7 +1407,14 @@ class CoopHooks {
             const bool inPlay = InPlay(m);
             const bool partnerAlive = Live() && mP2State == P2State::Active && !mSitsOut &&
                                       !IsActorDeadOrMissed(m, mP2);
-            if (!partnerAlive) {
+            // If the course leaves play (e.g. Mystery Box end, Time Up, or P2
+            // finishing a boss arena) while P1 floats in a bubble, wake P1
+            // immediately so the end sequence never waits forever on a dead P1.
+            // Pause (CourseNervePlay + 0x10) is not an end sequence: keep P1 bubbled.
+            const uint32_t nerve = CurrentSceneNerve(m);
+            const bool courseLeftPlay =
+                !InActiveCoursePlayNerve(m) && nerve != mBuild->CourseNervePlay + 0x10U;
+            if (!partnerAlive || courseLeftPlay) {
                 // Co-op ended or P2 dropped/died while P1 was bubbled: wake P1 immediately so
                 // the course can never softlock with both players inactive.
                 mLastPopByTouch = false;

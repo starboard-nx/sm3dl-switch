@@ -3482,6 +3482,15 @@ void TestNoPlayer1BubbleOutOfPlay(const co::CoopBuild& b) {
         g.SetSceneNerve(b.CourseNervePlay + 4U);
         g.Frames(2);
         CHECK(r.H.Player1Bubbled() && g.Dead(g.P1) && r.H.Stats().P1BubblesDropped == 0U);
+        // Pause (CourseNervePlay + 0x10) keeps P1 bubbled without popping early.
+        g.SetSceneNerve(b.CourseNervePlay + 0x10U);
+        g.Frames(3);
+        CHECK(r.H.Player1Bubbled() && g.Dead(g.P1));
+        // Leaving play (Mystery Box end, Time Up, or boss victory) wakes a bubbled
+        // Player 1 beside Player 2 so the end sequence cannot hang on a dead P1.
+        g.SetSceneNerve(goalNerve);
+        g.Frames(2);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && Clean(g));
     }
 }
 
