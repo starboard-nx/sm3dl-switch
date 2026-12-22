@@ -69,14 +69,19 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Run SM3DL cheats unit tests
+      - name: Run SM3DL cheats and co-op unit tests
         run: |
-          g++ -std=c++20 -O2 -Wall -Wextra -Werror \
-            -I deps/starboard-ctr/tools/sm3dl/native_game_runtime \
-            -I src \
-            tests/sm3dl_cheats_tests.cpp \
-            -o "$RUNNER_TEMP/sm3dl_cheats_tests"
+          FLAGS="-std=c++20 -O2 -Wall -Wextra -Wpedantic -Werror -I deps/starboard-ctr/tools/sm3dl/native_game_runtime -I deps/starboard-ctr/runtime/three_ds_recomp/include -I src"
+          g++ $FLAGS tests/sm3dl_cheats_tests.cpp src/sm3dl_cheats_runtime.cpp -o "$RUNNER_TEMP/sm3dl_cheats_tests"
           "$RUNNER_TEMP/sm3dl_cheats_tests"
+          g++ $FLAGS tests/sm3dl_coop_hooks_tests.cpp -o "$RUNNER_TEMP/sm3dl_coop_hooks_tests"
+          "$RUNNER_TEMP/sm3dl_coop_hooks_tests"
+          g++ $FLAGS tests/sm3dl_coop_provider_tests.cpp src/sm3dl_coop_runtime.cpp -o "$RUNNER_TEMP/sm3dl_coop_provider_tests"
+          "$RUNNER_TEMP/sm3dl_coop_provider_tests"
+          g++ $FLAGS tests/sm3dl_coop_overlay_tests.cpp src/sm3dl_cheats_runtime.cpp src/sm3dl_coop_overlay.cpp src/sm3dl_coop_runtime.cpp -o "$RUNNER_TEMP/sm3dl_coop_overlay_tests"
+          "$RUNNER_TEMP/sm3dl_coop_overlay_tests"
+          g++ $FLAGS tests/sm3dl_coop_route_a_tests.cpp src/sm3dl_cheats_runtime.cpp src/sm3dl_coop_runtime.cpp -o "$RUNNER_TEMP/sm3dl_coop_route_a_tests"
+          "$RUNNER_TEMP/sm3dl_coop_route_a_tests"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
