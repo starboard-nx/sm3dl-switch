@@ -3449,6 +3449,106 @@ void TestPlayer1WarpLeads(const co::CoopBuild& b) {
     CHECK(co::HookConfig{}.P1WarpStepDistance >= 300.0F && co::HookConfig{}.P1WarpLeadSteps <= 255U);
 }
 
+// Requests that meet in one frame. Player 1's bubble needs Player 2 out, so
+// a request left open when Player 2 goes into its own bubble must not wait
+// there and fire when Player 2 comes back; and a life owed is still owed.
+void TestRequestsInOneFrame(const co::CoopBuild& b) {
+    // A small Player 1 takes a fatal hit (the engine swallows the message
+    // and owes Player 1 a death bubble at the next tick).
+    auto fatalHitOnP1 = [&](Rig& r) {
+        Guest& g = r.G;
+        const uint32_t holder = g.M.W(g.P1 + co::kPlayerStateHolder);
+        const uint32_t figDir = g.Alloc(8U);
+        const uint32_t recvSensor = g.Alloc(16U);
+        g.M.S(figDir, co::kFigureMini);
+        g.M.S(holder + co::kStateHolderFigureDirector, figDir);
+        g.M.S(recvSensor + 4U, 1U);
+        uint32_t regs[16]{};
+        regs[0] = g.P1;
+        regs[1] = co::kMsgEnemyAttack;
+        regs[3] = recvSensor;
+        regs[14] = 0x00100600U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV5Receive), regs, g.M, &next));
+        CHECK(next == 0x00100600U && regs[0] == 0U);
+    };
+    {
+        // Player 2 asks for its own bubble in the same frame: Player 1's
+        // death bubble comes first and Player 2 stays out to pop it.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        const uint32_t p2 = r.H.Player2();
+        fatalHitOnP1(r);
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Death);
+        CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2) && g.Dead(g.P1));
+        const int lives = g.Lives();
+        g.Frames(40);
+        g.HwBits = 0x1U;
+        g.Frame();
+        g.HwBits = 0U;
+        g.Frames(3);
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && g.Lives() == lives - 1 && Clean(g));
+    }
+    {
+        // Player 2's controller goes away in that frame instead: Player 2
+        // waits in its bubble, and Player 1's request is dropped with it.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        const uint32_t p2 = r.H.Player2();
+        const int lives = g.Lives();
+        fatalHitOnP1(r);
+        r.H.SetPort1({0U, 0.0F, 0.0F, false, true, false});
+        g.Frames(3);
+        CHECK(r.H.State() == co::P2State::Hidden && g.Dead(p2) && !r.H.Player1Bubbled() && !g.Dead(g.P1));
+        // The controller is back and Player 2 pops out: Player 1 plays on.
+        r.H.SetPort1({});
+        g.Frames(40);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        g.Frames(5);
+        CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(g.P1) && r.H.Stats().Hidden == 1U);
+        CHECK(g.Lives() == lives && r.H.Stats().LivesCharged == 0U && Clean(g));
+    }
+    {
+        // Player 2 dies, pops out, and goes back into a bubble of its own
+        // before the life is taken: the life is taken after the next pop.
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frames(3);
+        const uint32_t p2 = r.H.Player2();
+        const int lives = g.Lives();
+        g.M.S(g.M.W(p2 + co::kPlayerStateObject) + 8U, 1U);
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Death);
+        g.Frames(40);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        g.Frame();  // pops out; the model's makeActorAlive clears the death
+        CHECK(r.H.State() == co::P2State::Active && g.Lives() == lives);
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+        g.Frame();  // back in, before the charge tick
+        r.H.SetPort1({});
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Manual);
+        CHECK(g.Lives() == lives);
+        g.Frames(40);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        g.Frames(4);
+        CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
+        CHECK(g.Lives() == lives - 1 && r.H.Stats().LivesCharged == 1U && Clean(g));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3507,6 +3607,7 @@ int main() {
         {"equal players and zero camera snap", TestEqualPlayersAndZeroCameraSnap},
         {"a save state carries the block", TestStateCarriesBlock},
         {"Player 1 leads after a warp of its own", TestPlayer1WarpLeads},
+        {"requests that meet in one frame", TestRequestsInOneFrame},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {

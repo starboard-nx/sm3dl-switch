@@ -1195,11 +1195,18 @@ class CoopHooks {
             mWantP1Bubble = false;
             mWantP1Warp = false;
             mP1HaveLastPos = false;
+            mWantWarp = false;  // Player 2 is the only one out: nothing to bring it to
         } else {
             mP2State = P2State::Hidden;
             mWantBubble = false;
             mWantWarp = false;
             mHaveLastPos = false;
+            // Player 1 can only be bubbled or brought along while Player 2 is
+            // out. A request still open now would otherwise wait and fire,
+            // with its reason long gone, the moment Player 2 pops out again.
+            mWantP1Bubble = false;
+            mWantP1Warp = false;
+            mP1Died = false;
         }
         mModelHidden = modelHidden;
         mBubbleReason = mPendingBubbleReason != BubbleReason::None
@@ -1262,7 +1269,9 @@ class CoopHooks {
             mP1Bubbled = false;
             mWantP1Bubble = false;
             mWantP1Warp = false;
-            mP1ChargePending = mP1Died;
+            // "||": a life still owed from an earlier pop is not forgotten when
+            // the player went back into a bubble before the charge was taken.
+            mP1ChargePending = mP1ChargePending || mP1Died;
             mP1Died = false;
             mP1ReviveGraceSteps = mConfig.ReviveGraceSteps;
             mP1HaveLastPos = false;
@@ -1270,7 +1279,7 @@ class CoopHooks {
             mP2State = P2State::Active;
             mWantBubble = false;
             mWantWarp = false;
-            mChargePending = mDied;
+            mChargePending = mChargePending || mDied;
             mDied = false;
             mReviveGraceSteps = mConfig.ReviveGraceSteps;
         }
@@ -1573,7 +1582,9 @@ class CoopHooks {
                 mHaveLastPos = false;
             }
         }
-        if (mConfig.EnableManualBubble && manualChordRising && InPlay(m)) {
+        // A bubble Player 1 is owed (a fatal hit taken last frame) comes first:
+        // Player 2 stays out to pop it.
+        if (mConfig.EnableManualBubble && manualChordRising && InPlay(m) && !mWantP1Bubble) {
             mWantBubble = true;
             mPendingBubbleReason = BubbleReason::Manual;
             ++mStats.ManualBubbles;
