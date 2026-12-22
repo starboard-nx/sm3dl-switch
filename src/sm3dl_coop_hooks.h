@@ -256,7 +256,7 @@ class CoopHooks {
         kTickAfterShowModelOnHide, kTickAfterBubbleEnterSe,
         kTickAfterAlive, kTickAfterShowModel, kTickAfterBubblePopSe, kTickAfterBubblePopVoice,
         kTickAfterShowBubbleModel, kTickAfterHideBubbleModel, kTickAfterLives, kTickAfterDec,
-        kTickAfterRefreshLives,
+        kTickAfterRefreshLives, kTickAfterHolder, kTickAfterSaveFile,
         kV6,
         kV8, kV8AfterRemoveCategory,
         kV7First,
@@ -477,7 +477,7 @@ class CoopHooks {
             }
         } else if (index <= kScopePost) {
             next = OnScope(index, r, memory);
-        } else if (index <= kTickAfterRefreshLives) {
+        } else if (index <= kTickAfterSaveFile) {
             next = OnTick(index, r, memory);
             if (next == 0U && mTick.Active()) {
                 ++mStats.ChainFaults;
@@ -891,6 +891,7 @@ class CoopHooks {
         mP1Luigi = false;
         mP2CategoryAdded = 0U;
         mSaveFile = 0U;
+        mSaveFileAsked = false;
         mBounceCooldownSteps = 0U;
         mHavePrevPlayerY = false;
         mPrevP1Y = 0.0F;
@@ -1027,6 +1028,25 @@ class CoopHooks {
         switch (index) {
             case kTickAfterShadow:
                 (void)mTick.Returned(r);
+                // After a load the save file is not known (it is no part of
+                // the block): ask the game once, as the spawn did, so each
+                // player keeps its own character's animations and voice.
+                if (mSaveFile == 0U && !mSaveFileAsked && mP2 != 0U && mP1Luigi != mP2Luigi &&
+                    mBuild->GetGameDataHolderPc != 0U && mBuild->GetCurrentSaveFilePc != 0U) {
+                    mSaveFileAsked = true;
+                    return Call0(mTick, r, mBuild->GetGameDataHolderPc, kTickAfterHolder);
+                }
+                return P2Checks(r, m);
+            case kTickAfterHolder: {
+                const uint32_t holder = mTick.Returned(r);
+                if (holder == 0U) {
+                    return P2Checks(r, m);
+                }
+                const uint32_t a[] = {holder};
+                return Call(mTick, r, mBuild->GetCurrentSaveFilePc, kTickAfterSaveFile, a);
+            }
+            case kTickAfterSaveFile:
+                mSaveFile = mTick.Returned(r);
                 return P2Checks(r, m);
             case kTickAfterBounceSe:
                 (void)mTick.Returned(r);
@@ -2346,7 +2366,13 @@ class CoopHooks {
         mBubblePosValid = false;
         mHiddenFrames = 0U;
         mDied = false;
-        mP2Luigi = mConfig.Player2Luigi;
+        // The characters, as the spawn chose them: Player 1's is the one
+        // whose constants the game holds outside Player 2's scope.
+        const uint32_t constHolder = Word(m, mBuild->PlayerConstHolderPtr);
+        mP1Luigi = constHolder != 0U && Word(m, constHolder + kConstHolderActive) == mBuild->LuigiConst;
+        mP2Luigi = mConfig.P2Char == P2Character::AutoPartner
+                       ? (mConfig.Player2Luigi && !mP1Luigi)
+                       : mConfig.P2Char == P2Character::Luigi;
         mRelearn = false;
         ++mStats.Relearnt;
     }
@@ -2899,6 +2925,7 @@ class CoopHooks {
     uint32_t mP2 = 0U;
     uint32_t mShadow = 0U;
     uint32_t mSaveFile = 0U;
+    bool mSaveFileAsked = false;  // the tick asked the game for it after a load
     uint32_t mHiddenFrames = 0U;
     uint32_t mReviveGraceSteps = 0U;
     uint32_t mBounceCooldownSteps = 0U;

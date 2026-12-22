@@ -3549,6 +3549,85 @@ void TestRequestsInOneFrame(const co::CoopBuild& b) {
     }
 }
 
+// After a load the engine asks the game for the save file again, once, so
+// Player 2 keeps running under its own character flag (its animations and
+// voice), and Player 1 under its own.
+void TestCharacterFlagAfterLoad(const co::CoopBuild& b) {
+    auto watch = [&](Guest& g, co::CoopHooks& h, uint32_t* seenP1, uint32_t* seenP2) {
+        g.Def(b.PlayerMovement.Original, [&g, &h, seenP1, seenP2] {
+            const uint32_t flag = g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU;
+            if (g.Cpu[0] == g.P1) {
+                *seenP1 = flag;
+            } else if (g.Cpu[0] == h.Player2()) {
+                *seenP2 = flag;
+            }
+            return 0U;
+        });
+    };
+    for (const uint32_t p1Flag : {0U, 1U}) {  // Player 1 Mario, then Luigi
+        Rig a(b);
+        a.G.M.S(a.G.Save + co::kSaveLuigiFlag, 0x11223300U | p1Flag);
+        a.G.CreateCourse();
+        a.G.Frames(3);
+        const uint32_t p2 = a.H.Player2();
+        const Guest::Snapshot snap = a.G.Take();
+        for (const bool mirror : {true, false}) {
+            Rig r(b, mirror ? ModelConfig() : LegacyConfig());
+            uint32_t seenP1 = 0xFFU, seenP2 = 0xFFU;
+            uint64_t holderCalls = 0U;
+            r.G.Def(b.GetGameDataHolderPc, [&] {
+                ++holderCalls;
+                return r.G.Holder;
+            });
+            watch(r.G, r.H, &seenP1, &seenP2);
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(nullptr);
+            r.G.Frames(4);
+            CHECK(r.H.Player2() == p2 && r.H.Stats().Relearnt == 1U);
+            CHECK(r.H.HudSnapshot().P1Luigi == (p1Flag != 0U) && r.H.HudSnapshot().P2Luigi == (p1Flag == 0U));
+            CHECK(seenP1 == p1Flag && seenP2 == (p1Flag ^ 1U));
+            r.G.Frames(20);
+            CHECK(holderCalls == 1U);  // asked once, not every tick
+            CHECK(r.G.M.W(r.G.Save + co::kSaveLuigiFlag) == (0x11223300U | p1Flag) && Clean(r.G));
+        }
+        {
+            // The game has no save file to give: asked once, nothing swapped.
+            Rig r(b);
+            uint32_t seenP1 = 0xFFU, seenP2 = 0xFFU;
+            uint64_t holderCalls = 0U;
+            r.G.Def(b.GetGameDataHolderPc, [&] {
+                ++holderCalls;
+                return r.G.Holder;
+            });
+            r.G.FailSaveGetter = true;
+            watch(r.G, r.H, &seenP1, &seenP2);
+            r.G.Restore(snap);
+            r.H.NoteStateRestored(nullptr);
+            r.G.Frames(10);
+            CHECK(holderCalls == 1U && seenP1 == p1Flag && seenP2 == p1Flag);
+            CHECK(r.H.Stats().ChainFaults == 0U && Clean(r.G));
+        }
+    }
+    {
+        // Both players the same character: there is no flag to swap, and no call.
+        co::HookConfig cfg = ModelConfig();
+        cfg.Player2Luigi = false;
+        Rig a(b, cfg);
+        a.G.CreateCourse();
+        a.G.Frames(3);
+        Rig r(b, cfg);
+        uint64_t holderCalls = 0U;
+        r.G.Def(b.GetGameDataHolderPc, [&] {
+            ++holderCalls;
+            return r.G.Holder;
+        });
+        r.G.Restore(a.G.Take());
+        r.H.NoteStateRestored(nullptr);
+        r.G.Frames(6);
+        CHECK(r.H.Player2() != 0U && holderCalls == 0U && Clean(r.G));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3608,6 +3687,7 @@ int main() {
         {"a save state carries the block", TestStateCarriesBlock},
         {"Player 1 leads after a warp of its own", TestPlayer1WarpLeads},
         {"requests that meet in one frame", TestRequestsInOneFrame},
+        {"character flag after a load", TestCharacterFlagAfterLoad},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
