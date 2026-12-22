@@ -219,6 +219,7 @@ class Sm3dlCheats {
 
     struct BuildInfo {
         std::array<std::array<uint32_t, 2>, 8> Words{};
+        uint32_t AppGlobalPtr = kAppGlobalPtr;
         uint32_t PartsMakeActorDeadSlot = 0U;
         uint32_t PartsMakeActorAlivePc = 0U;
         uint32_t PartsMakeActorDeadPc = 0U;
@@ -302,7 +303,7 @@ class Sm3dlCheats {
         uint32_t CoinCollectReceiveMsgKillRetPc = 0U;
     };
 
-    static constexpr std::array<BuildInfo, 2> kKnownBuilds{{
+    static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
         // Europe v0 (CTR-P-AREP) and Japan v0 (CTR-P-AREJ).
         {
             {{
@@ -315,6 +316,7 @@ class Sm3dlCheats {
                 {0x0025B5E4U, 0xE3A02063U}, // mov r2, #99          (coin clamp)
                 {0x00138C54U, 0xE1D013FEU}, // ldrsh r1, [r0, #0x3E] (lives)
             }},
+            0x003E23C4U, // getApplication global pointer
             0x003D7994U, // PartsModel::vtable[6] (makeActorDead)
             0x0027EA40U, // LiveActor::makeActorAlive (PartsModel::vtable[4])
             0x0027D250U, // LiveActor::makeActorDead
@@ -405,6 +407,7 @@ class Sm3dlCheats {
                 {0x0025B5DCU, 0xE3A02063U},
                 {0x00138C4CU, 0xE1D013FEU},
             }},
+            0x003E23C4U,
             0x003D7994U,
             0x0027EA38U,
             0x0027D248U,
@@ -482,6 +485,97 @@ class Sm3dlCheats {
             0x003C5B18U,
             0x0027EBE8U,
             0x0012AB10U,
+        },
+        // Korea v0 (CTR-P-AREK), Taiwan v0 (CTR-P-AREW), and China v0 (CTR-N-JREC).
+        {
+            {{
+                {0x0028D6C8U, 0x003E8D30U},
+                {0x00290718U, 0xE59001B0U},
+                {0x0029071CU, 0xE5900020U},
+                {0x0025AFD8U, 0xE5900024U},
+                {0x0025AFB8U, 0xE1C000D4U},
+                {0x0025ACC0U, 0xE5900018U},
+                {0x0025AA4CU, 0xE3A02063U},
+                {0x001391CCU, 0xE1D013FEU},
+            }},
+            0x003E8D30U,
+            0x003D6BD0U,
+            0x0027DE54U,
+            0x0027C888U,
+            0x001590ECU,
+            0x003C54F0U,
+            0x00375280U,
+            0x0018B4B4U,
+            0x00276BECU,
+            0x0011C2F4U,
+            0x00225B60U,
+            0x003761C4U,
+            0x002926F8U,
+            0x00153AD8U,
+            0x0027E278U,
+            0x0027E7A8U,
+            0x00271EC0U,
+            0x0027A540U,
+            0x00272368U,
+            0x001530BCU,
+            0x003F980CU,
+            0x003F9810U,
+            0x003C8594U,
+            0x003C85C4U,
+            0x00152F6CU,
+            0x003C85C8U,
+            0x00152E14U,
+            0x003BE184U,
+            0x00189974U,
+            0x001A0064U,
+            0x003D8EDCU,
+            0x0018B1C0U,
+            0x00153064U,
+            0x003DF84CU,
+            0x003DA8ACU,
+            0x003CBD54U,
+            0x003CBD48U,
+            0x003C8F84U,
+            0x001BE778U,
+            0x00158F64U,
+            0x003F7D44U,
+            0x003F7D4CU,
+            0x003F7D50U,
+            0x003F7D60U,
+            0x002421D0U,
+            0x0028F8D8U,
+            0x0028F888U,
+            0x0027F2B0U,
+            0x00270084U,
+            0x001E8848U,
+            0x0024F308U,
+            0x00261D4CU,
+            0x003B6960U,
+            0x00368210U,
+            0x003B6970U,
+            0x003681B0U,
+            0x003B6980U,
+            0x00368124U,
+            0x003CD898U,
+            0x003F84ACU,
+            0x003F84B0U,
+            0x003F84A4U,
+            0x0012BEA8U,
+            0x003CFB94U,
+            0x0032CB84U,
+            0x00182684U,
+            0x003F7DD8U,
+            0x003CD8ACU,
+            0x003B14A0U,
+            0x0018D278U,
+            0x003B14B0U,
+            0x0036835CU,
+            0x003F7D9CU,
+            0x003B14D0U,
+            0x0036828CU,
+            0x003C4D48U,
+            0x0027E004U,
+            0x0012B0A4U,
         },
     }};
 
@@ -1942,13 +2036,37 @@ class Sm3dlCheats {
     }
 
     template <typename Memory>
-    static bool ResolveGameSystem(Memory& memory, uint32_t& outGameSys) noexcept {
+    static const BuildInfo* FindMatchingBuild(Memory& memory) noexcept {
+        for (const auto& build : kKnownBuilds) {
+            bool matched = true;
+            for (const auto& [addr, expected] : build.Words) {
+                uint32_t actual = 0U;
+                if (!ReadU32(memory, addr, actual) || actual != expected) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                return &build;
+            }
+        }
+        return nullptr;
+    }
+
+    template <typename Memory>
+    bool ResolveGameSystem(Memory& memory, uint32_t& outGameSys) const noexcept {
+        uint32_t appGlobalPtr = kAppGlobalPtr;
+        if (mBuild != nullptr) {
+            appGlobalPtr = mBuild->AppGlobalPtr;
+        } else if (const BuildInfo* detected = FindMatchingBuild(memory); detected != nullptr) {
+            appGlobalPtr = detected->AppGlobalPtr;
+        }
         uint32_t app = 0U;
         uint32_t a1 = 0U;
         uint32_t a2 = 0U;
         uint32_t a3 = 0U;
         uint32_t gameSys = 0U;
-        if (!ReadU32(memory, kAppGlobalPtr, app) || !IsValidHeapPtr(app) ||
+        if (!ReadU32(memory, appGlobalPtr, app) || !IsValidHeapPtr(app) ||
             !ReadU32(memory, app + 0x14U, a1) || !IsValidHeapPtr(a1) ||
             !ReadU32(memory, a1 + 0x1CU, a2) || !IsValidHeapPtr(a2) ||
             !ReadU32(memory, a2 + 0x90U, a3) || !IsValidHeapPtr(a3) ||
@@ -2478,24 +2596,9 @@ class Sm3dlCheats {
             return mStats.SignatureMatches;
         }
         mStats.SignatureChecked = true;
-        for (const auto& build : kKnownBuilds) {
-            bool matched = true;
-            for (const auto& [addr, expected] : build.Words) {
-                uint32_t actual = 0U;
-                if (!ReadU32(memory, addr, actual) || actual != expected) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) {
-                mBuild = &build;
-                mStats.SignatureMatches = true;
-                return true;
-            }
-        }
-        mBuild = nullptr;
-        mStats.SignatureMatches = false;
-        return false;
+        mBuild = FindMatchingBuild(memory);
+        mStats.SignatureMatches = (mBuild != nullptr);
+        return mStats.SignatureMatches;
     }
 
     void PublishStageName(const std::array<char, 64>& name) noexcept {

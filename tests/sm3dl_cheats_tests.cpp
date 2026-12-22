@@ -175,7 +175,7 @@ struct SyntheticSm3dl {
         const uint32_t gameSys = GameSys;
         const uint32_t holder = 0x08600000U;
         const uint32_t fileArray = 0x09001000U;
-        Mem.PutU32(Sm3dlCheats::kAppGlobalPtr, app);
+        Mem.PutU32(build.AppGlobalPtr, app);
         Mem.PutU32(app + 0x14U, a1);
         Mem.PutU32(a1 + 0x1CU, a2);
         Mem.PutU32(a2 + 0x90U, a3);
@@ -2024,6 +2024,56 @@ int main() {
         cheats.NoteStateRestored();
         Require(std::string_view(cheats.CurrentStageName()).empty(),
                 "NoteStateRestored must clear CurrentStageName to empty string");
+    }
+
+    // 11. Korea / Taiwan / China build (build index 2): signature matching,
+    //     per-build AppGlobalPtr (0x003E8D30), negative word-0 mismatch check,
+    //     non-zero field verification, live cheats + Invincible + stage info.
+    {
+        const auto& kr = Sm3dlCheats::kKnownBuilds[2U];
+        Require(kr.AppGlobalPtr == 0x003E8D30U &&
+                kr.Words[0][0] == 0x0028D6C8U && kr.Words[0][1] == 0x003E8D30U &&
+                kr.DeclareSuperStarPc == 0x0011C2F4U && kr.TryGetSuperStarPc == 0x00225B60U &&
+                kr.PlayerNoDamageIsNoDamageSlot == 0x003CFB94U &&
+                kr.PlayerNoDamageIsNoDamageOrigPc == 0x0032CB84U &&
+                kr.CoinCollectKillSlot == 0x003C4D48U,
+                "Korea/Taiwan/China build entry must carry verified addresses");
+
+        // Negative signature check: Korea words 1..7 with EU value in word 0 must not match.
+        {
+            SyntheticSm3dl mismatch(2U);
+            mismatch.Mem.PutU32(kr.Words[0][0], Sm3dlCheats::kAppGlobalPtr);
+            Sm3dlCheats badCheats;
+            Sm3dlCheatConfig cfg{};
+            cfg.InfiniteLives = true;
+            badCheats.Update(mismatch.Mem, cfg);
+            Require(badCheats.GetStats().SignatureChecked && !badCheats.GetStats().SignatureMatches,
+                    "Korea words 1..7 with EU word 0 must fail signature match");
+        }
+
+        // Full positive check on Korea/Taiwan/China synthetic memory (using 0x003E8D30, NOT 0x003E23C4).
+        SyntheticSm3dl krSim(2U);
+        Sm3dlCheats krCheats;
+        Sm3dlCheatConfig krCfg{};
+        krCfg.InfiniteLives = true;
+        krCfg.FreezeTimer = true;
+        krCfg.Invincible = true;
+        krCheats.Update(krSim.Mem, krCfg);
+        Require(krCheats.GetStats().SignatureMatches &&
+                krSim.Mem.GetS16(krSim.FileSlot1 + 0x3EU) == Sm3dlCheats::kMinInfiniteLives &&
+                krCheats.GetStats().InvincibleHookPatched &&
+                krSim.Mem.GetU32(kr.PlayerNoDamageIsNoDamageSlot) == Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "Korea/Taiwan/China build must apply cheats and Invincible via 0x003E8D30");
+
+        // Stage observation works on Korea/Taiwan/China even before Update() runs.
+        constexpr uint32_t kKrStageName = 0x097A0000U;
+        krSim.Mem.PutCString(kKrStageName, "FirstStage");
+        krSim.Mem.PutU32(krSim.SceneState + 0x20U, kKrStageName);
+        krSim.Mem.PutS32(krSim.SceneState + 0x24U, 1);
+        Sm3dlCheats freshKr;
+        Require(freshKr.ObserveStageTransition(krSim.Mem) &&
+                std::string_view(freshKr.CurrentStageName()) == "FirstStage",
+                "ObserveStageTransition must auto-detect Korea/Taiwan/China AppGlobalPtr");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");
