@@ -51,6 +51,10 @@
     {
       "region": "Taiwan",
       "serial": "CTR-P-AREW"
+    },
+    {
+      "region": "China",
+      "serial": "CTR-N-JREC"
     }
   ],
   "project": "sm3dl-switch",
