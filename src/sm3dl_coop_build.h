@@ -6,6 +6,17 @@
 // a 12-word signature, data is identical. Region rule: Japan equals Europe;
 // North America code is Europe minus 8; data, bss and vtable slot addresses
 // are the same in all three. docs/coop/README.md says what each group is for.
+//
+// Korea, Taiwan and China are one build: their code.bin images differ in
+// three region words only (0x0010067C, 0x0011AE6C, 0x0011BC80), none of them
+// in this table. That build links the same game code against newer system
+// libraries, in another order, so it has no shift rule: each entry was found
+// by its Europe signature (code), by the vtable around it (slots) or by the
+// code that loads it (data), and each slot was read back from the image.
+// Every hooked function is word for word the Europe one apart from branch
+// targets and literal addresses, except: the controller sample reads the pad
+// device 8 bytes further on (not a Controller field), the player init drops
+// one call, and the course scene destructor makes one more call.
 #pragma once
 
 #include <array>
@@ -20,6 +31,7 @@ struct SlotHook {
 };
 
 // Capacity bumps for SM3DL's static ExecuteTable player update/draw lists.
+// Addr is the Europe address; CoopBuild::ExecuteTableShift moves the table.
 // Single-player SM3DL sizes e.g. Player[Movement] to 1 and PlayerModel to 8
 // (~7 models per player), which overflows the fixed array when P2 registers.
 struct TableCapacityPatch {
@@ -158,9 +170,11 @@ struct CoopBuild {
     // Tells the builds apart when every slot holds a synthetic PC: the first
     // code word of CtrlUpdate.Original in this build (code is readable).
     uint32_t CodeCheckWord = 0U;
+    // Added to every kExecuteTableCapacityPatches address in this build.
+    int32_t ExecuteTableShift = 0;
 };
 
-inline constexpr std::array<CoopBuild, 2> kCoopBuilds{{
+inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
     CoopBuild{
         "Europe v0 / Japan v0",
         0x003E23C4U,  // AppPtr
@@ -221,6 +235,7 @@ inline constexpr std::array<CoopBuild, 2> kCoopBuilds{{
             SlotHook{0x003D56D0U, 0x00323FC8U},  // Telescope
         }},
         0xE92D47F0U,  // CodeCheckWord
+        0,  // ExecuteTableShift
     },
     CoopBuild{
         "North America",
@@ -282,6 +297,69 @@ inline constexpr std::array<CoopBuild, 2> kCoopBuilds{{
             SlotHook{0x003D56D0U, 0x00323FC0U},  // Telescope
         }},
         0xE92D47F0U,  // CodeCheckWord
+        0,  // ExecuteTableShift
+    },
+    CoopBuild{
+        "Korea / Taiwan / China",
+        0x003E8D30U,  // AppPtr
+        0x003E90B8U,  // ControllerManagerPtr
+        0x003F6B8CU,  // PlayerConstHolderPtr
+        0x003F6B9CU,  // LuigiConst
+        0x003F6B98U,  // MarioConst
+        0x003F7CA0U,  // CourseNervePlay
+        0x003D8EDCU,  // SafeStringVtable
+        0x003A8098U,  // LuigiCategoryStr
+        0x003A80A4U,  // MarioCategoryStr
+        0x0029070CU,  // GetGameDataHolderPc
+        0x0025AFB8U,  // GetCurrentSaveFilePc
+        0x00290724U,  // ControllerAllocPc
+        0x002D99F0U,  // ControllerCtorPc
+        0x002926F8U,  // OperatorNewHeapPc
+        0x00275ED8U,  // PlayerActorCtorPc
+        0x00275EB0U,  // BuildPlayerInitBlockPc
+        0x0028FACCU,  // AddResourceCategoryPc
+        0x001CB5E0U,  // RemoveResourceCategoryPc
+        0x0026C858U,  // DeathAreaTestPc
+        0x00276850U,  // GetLivesPc
+        0x001391B8U,  // DecLivesPc
+        0x00136D90U,  // RefreshLivesHudPc
+        0x00277318U,  // IsPlayingLuigiPc
+        0x0031675CU,  // GoalPoleCtorPc
+        SlotHook{0x003D8A8CU, 0x002D7DD0U},  // CtrlUpdate
+        SlotHook{0x003D8A94U, 0x002D9790U},  // CtrlSample
+        SlotHook{0x003C5AB8U, 0x00132040U},  // PlayerInit
+        SlotHook{0x003C5A74U, 0x00132FD8U},  // PlayerMovement
+        SlotHook{0x003C5A88U, 0x001309BCU},  // PlayerAttackSensor
+        SlotHook{0x003C5A8CU, 0x00130850U},  // PlayerReceiveMsg
+        SlotHook{0x003D88C8U, 0x0036C454U},  // LookAtCalcView
+        SlotHook{0x003D8844U, 0x0036C454U},  // LookAtCalcViewSub
+        SlotHook{0x003CFB94U, 0x0032CB84U},  // PlayerNoDamage
+        SlotHook{0x003C4500U, 0x00124A24U},  // StageSceneDelete
+        0x00123860U,  // CourseInitReturnPc
+        0x00125E54U,  // TitleInitReturnPc
+        0x0017FB10U,  // ToadHouseInitReturnPc
+        0x0031973CU,  // CinemaInitReturnPc
+        0x00276DCCU,  // CameraBasisReturnPc
+        0x00276E9CU,  // CameraMainReturnPc
+        {{
+            SlotHook{0x003C40E4U, 0x00120CF4U},  // PhotoAlbum
+            SlotHook{0x003C49DCU, 0x00128210U},  // WarpPorter
+            SlotHook{0x003C5694U, 0x0012EA40U},  // KoopaSwitch
+            SlotHook{0x003C6394U, 0x0013AA18U},  // GyroLauncher
+            SlotHook{0x003C7320U, 0x00141EE8U},  // KoopaDoorLast
+            SlotHook{0x003C7970U, 0x00145B20U},  // WarpAreaPoint
+            SlotHook{0x003C8020U, 0x0014AE60U},  // world warp pipe
+            SlotHook{0x003D14D8U, 0x002F3E2CU},  // Dokan
+            SlotHook{0x003D317CU, 0x00313D48U},  // Toad House door
+            SlotHook{0x003D33B4U, 0x00314DA0U},  // GoalPole
+            SlotHook{0x003D3644U, 0x003172A8U},  // WarpCube
+            SlotHook{0x003D36DCU, 0x00317AC4U},  // WarpDoor
+            SlotHook{0x003D3774U, 0x003181ACU},  // WarpLift
+            SlotHook{0x003D404CU, 0x0031D174U},  // KoopaDoor
+            SlotHook{0x003D4908U, 0x00322610U},  // Telescope
+        }},
+        0xE92D47F0U,  // CodeCheckWord
+        -0xEA0,  // ExecuteTableShift
     },
 }};
 
@@ -337,6 +415,28 @@ static_assert([] {
     }
     return true;
 }());
+
+// Korea / Taiwan / China has no shift rule. What can be checked here: no
+// code address or slot is shared with another build (so one image can never
+// pass for two tables), and the two camera slots hold one function.
+static_assert([] {
+    const CoopBuild& k = kCoopBuilds[2];
+    for (std::size_t b = 0; b < 2; ++b) {
+        const CoopBuild& o = kCoopBuilds[b];
+        if (k.CtrlUpdate.Slot == o.CtrlUpdate.Slot || k.CtrlUpdate.Original == o.CtrlUpdate.Original ||
+            k.PlayerInit.Slot == o.PlayerInit.Slot || k.StageSceneDelete.Slot == o.StageSceneDelete.Slot ||
+            k.AppPtr == o.AppPtr || k.ControllerManagerPtr == o.ControllerManagerPtr) {
+            return false;
+        }
+        for (std::size_t i = 0; i < k.GrabFilter.size(); ++i) {
+            if (k.GrabFilter[i].Slot == o.GrabFilter[i].Slot) return false;
+        }
+    }
+    return k.LookAtCalcView.Original == k.LookAtCalcViewSub.Original && k.LuigiConst == k.MarioConst + 4U &&
+           k.PlayerConstHolderPtr + 0xCU == k.MarioConst;
+}());
+static_assert(detail::kEu.LuigiConst == detail::kEu.MarioConst + 4U &&
+              detail::kEu.PlayerConstHolderPtr + 0xCU == detail::kEu.MarioConst);
 
 // Grab objects left unpatched on purpose (P2 may use them): Trampoline,
 // BlockNoteSuper, Pole, Rope, TreeA (docs/coop/README.md, grab objects).

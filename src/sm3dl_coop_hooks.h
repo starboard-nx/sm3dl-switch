@@ -22,6 +22,7 @@ namespace sc = starboard::coop;
 
 static_assert(kCoopBuilds[0].LookAtCalcView.Original == kCoopBuilds[0].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[1].LookAtCalcView.Original == kCoopBuilds[1].LookAtCalcViewSub.Original);
+static_assert(kCoopBuilds[2].LookAtCalcView.Original == kCoopBuilds[2].LookAtCalcViewSub.Original);
 
 inline constexpr uint32_t kVtMovement = 0x1CU;      // PlayerActor vtable offsets
 inline constexpr uint32_t kVtAttackSensor = 0x30U;
@@ -714,17 +715,29 @@ class CoopHooks {
         return nullptr;
     }
 
+    // The table sits at another address in some builds (ExecuteTableShift).
+    [[nodiscard]] sc::SlotPatchSpec CapacitySpec(const TableCapacityPatch& p) const noexcept {
+        const uint32_t shift = mBuild == nullptr ? 0U : static_cast<uint32_t>(mBuild->ExecuteTableShift);
+        return sc::SlotPatchSpec{p.Addr + shift, p.Original, p.Expanded};
+    }
+
     template <typename Memory>
     void ApplyCapacityPatches(Memory& m) noexcept {
+        if (mBuild == nullptr) {
+            return;
+        }
         for (const auto& p : kExecuteTableCapacityPatches) {
-            (void)sc::ApplySlotPatch(m, sc::SlotPatchSpec{p.Addr, p.Original, p.Expanded});
+            (void)sc::ApplySlotPatch(m, CapacitySpec(p));
         }
     }
 
     template <typename Memory>
     void RevertCapacityPatches(Memory& m) noexcept {
+        if (mBuild == nullptr) {
+            return;
+        }
         for (const auto& p : kExecuteTableCapacityPatches) {
-            (void)sc::RevertSlotPatch(m, sc::SlotPatchSpec{p.Addr, p.Original, p.Expanded});
+            (void)sc::RevertSlotPatch(m, CapacitySpec(p));
         }
     }
 

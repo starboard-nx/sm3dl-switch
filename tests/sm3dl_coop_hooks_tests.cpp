@@ -798,6 +798,50 @@ struct Rig {
 };
 
 // ------------------------------------------------------------ cases
+// The ExecuteTable capacity words sit at another address in the Korea /
+// Taiwan / China build: installing widens this build's words and no other
+// build's, and uninstalling puts them back.
+void TestCapacityTable(const co::CoopBuild& b) {
+    Guest g(b);
+    const auto shift = static_cast<uint32_t>(b.ExecuteTableShift);
+    for (const co::TableCapacityPatch& p : co::kExecuteTableCapacityPatches) {
+        g.M.S(p.Addr + shift, p.Original);
+    }
+    // Where another build keeps its first entry: the same value there is not ours to change.
+    const uint32_t otherShift = shift == 0U ? static_cast<uint32_t>(co::kCoopBuilds[2].ExecuteTableShift) : 0U;
+    const uint32_t other = co::kExecuteTableCapacityPatches[0].Addr + otherShift;
+    CHECK(shift != otherShift);
+    g.M.S(other, co::kExecuteTableCapacityPatches[0].Original);
+    co::CoopHooks h{ModelConfig()};
+    CHECK(h.Install(g.M));
+    for (const co::TableCapacityPatch& p : co::kExecuteTableCapacityPatches) {
+        CHECK(g.M.W(p.Addr + shift) == p.Expanded);
+    }
+    CHECK(g.M.W(other) == co::kExecuteTableCapacityPatches[0].Original);
+    CHECK(h.Uninstall(g.M));
+    for (const co::TableCapacityPatch& p : co::kExecuteTableCapacityPatches) {
+        CHECK(g.M.W(p.Addr + shift) == p.Original);
+    }
+    CHECK(g.M.W(other) == co::kExecuteTableCapacityPatches[0].Original);
+}
+
+// No two build tables can be taken for one another: the engine picks the
+// build whose code check word and slots the guest holds, and only that one.
+void TestBuildsAreDistinct(const co::CoopBuild& b) {
+    Guest g(b);
+    co::CoopHooks h{ModelConfig()};
+    CHECK(h.Install(g.M) && h.Build() == &b);
+    for (const co::CoopBuild& o : co::kCoopBuilds) {
+        if (&o == &b) {
+            continue;
+        }
+        CHECK(o.CtrlUpdate.Original != b.CtrlUpdate.Original);
+        CHECK(o.PlayerInit.Original != b.PlayerInit.Original);
+        CHECK(o.CourseInitReturnPc != b.CourseInitReturnPc);
+    }
+    CHECK(h.Uninstall(g.M));
+}
+
 void TestInstall(const co::CoopBuild& b) {
     Guest g(b);
     co::CoopHooks h{ModelConfig()};
@@ -3648,6 +3692,8 @@ struct Case {
 int main() {
     const Case cases[] = {
         {"install and uninstall", TestInstall},
+        {"capacity table of the build", TestCapacityTable},
+        {"build tables are distinct", TestBuildsAreDistinct},
         {"off is transparent", TestOffIsTransparent},
         {"spawn", TestSpawn},
         {"input and scopes", TestInputAndScopes},

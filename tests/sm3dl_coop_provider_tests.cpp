@@ -302,6 +302,7 @@ int main() {
     // other on fresh guests, and the engine finds each build again.
     RunBuild(co::kCoopBuilds[0]);
     RunBuild(co::kCoopBuilds[1]);
+    RunBuild(co::kCoopBuilds[2]);
     TestUnsupportedBuild();
     TestSettingsText();
     TestPort1Input();
