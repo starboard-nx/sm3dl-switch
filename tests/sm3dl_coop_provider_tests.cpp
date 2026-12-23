@@ -35,13 +35,15 @@ void RunBuild(const co::CoopBuild& b) {
         g.Words[s.Slot] = s.Original;
         CHECK(s.Slot >= kRodataBegin && s.Slot < kRodataEnd);
     }
-    CHECK(slots.size() == co::CoopHooks::kSlotCount && slots.size() == 24U);
+    const std::size_t expectedSlots =
+        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : (co::CoopHooks::kSlotCount - 13U);
+    CHECK(slots.size() == expectedSlots);
     const StarboardCtr::TitleCheatMemory mem = g.View();
 
     // Off by default: no update wanted, nothing patched, PCs still claimed.
     CHECK(!Sm3dlSwitch::Sm3dlCoopWantsUpdate());
     // The engine claims the PCs it uses, from the start of its reserved
-    // range 0xFFFF0300..0xFFFF03FF; the cheats' and the widescreen filter's
+    // range 0xFFFF0300..0xFFFF047F; the cheats' and the widescreen filter's
     // stay theirs.
     const uint32_t last = 0xFFFF0300U + 4U * (co::CoopHooks::kCount - 1U);
     CHECK(Sm3dlSwitch::Sm3dlCoopHandlesPc(0xFFFF0300U) && Sm3dlSwitch::Sm3dlCoopHandlesPc(last));
@@ -59,7 +61,8 @@ void RunBuild(const co::CoopBuild& b) {
     for (const co::SlotHook& s : slots) {
         patched += Sm3dlSwitch::Sm3dlCoopHandlesPc(g.Words[s.Slot]) ? 1 : 0;
     }
-    CHECK(patched == 24 && g.GuestRodataWrites == 0 && g.HostWrites == 24);
+    CHECK(patched == static_cast<int>(expectedSlots) && g.GuestRodataWrites == 0 &&
+          g.HostWrites == static_cast<int>(expectedSlots));
 
     // A hook with the engine's guest state view: the controller update for a
     // controller that is not controller 0 goes straight to the original.
@@ -77,7 +80,8 @@ void RunBuild(const co::CoopBuild& b) {
     for (const co::SlotHook& s : slots) {
         original += g.Words[s.Slot] == s.Original ? 1 : 0;
     }
-    CHECK(original == 24 && g.GuestRodataWrites == 0 && !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+    CHECK(original == static_cast<int>(expectedSlots) && g.GuestRodataWrites == 0 &&
+          !Sm3dlSwitch::Sm3dlCoopWantsUpdate());
     CHECK(StarboardCtr::CoopExtraPorts() == 0U && !Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
 
     // A load with no block while off: the hooks go in to look for a Player 2
@@ -169,7 +173,8 @@ void TestUnsupportedBuild() {
     const StarboardCtr::TitleCheatMemory knownMem = known.View();
     CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
     Sm3dlSwitch::Sm3dlCoopUpdate(knownMem);
-    CHECK(known.HostWrites == 24 && StarboardCtr::CoopExtraPorts() == 1U);
+    CHECK(known.HostWrites == static_cast<int>(co::CoopHooks::kSlotCount) &&
+          StarboardCtr::CoopExtraPorts() == 1U);
     CHECK(Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled);
     CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 0));
     Sm3dlSwitch::Sm3dlCoopUpdate(knownMem);
@@ -329,9 +334,26 @@ void TestPort1Input() {
         std::memcpy(&out, roundTrip, sizeof(out));
         CHECK(out.P1 == kP1 && out.P2 == kP2 && out.Scene == kScene &&
               out.State == static_cast<uint8_t>(co::P2State::Hidden));
+        // World Map PersistBlock round-trips through SaveStateBlob even when P2 == 0.
+        constexpr uint32_t kMapP1 = 0x00460000U;
+        constexpr uint32_t kMapP2 = 0x00460080U;
+        g.Words[kMapP1] = 0x003CDFCCU;
+        g.Words[kMapP2] = 0x003CDFCCU;
+        co::PersistBlock mapSaved{};
+        mapSaved.MapP1 = kMapP1;
+        mapSaved.MapP2 = kMapP2;
+        mapSaved.MapCategoryAdded = b.LuigiCategoryStr;
+        mapSaved.MapFlags = 1U;
+        std::memcpy(blob, &mapSaved, sizeof(mapSaved));
+        wrapped.NoteStateRestoredWithBlob(blob, sizeof(blob));
+        wrapped.Update(g.View());
+        CHECK(wrapped.SaveStateBlob(roundTrip, sizeof(roundTrip)) == sizeof(co::PersistBlock));
+        std::memcpy(&out, roundTrip, sizeof(out));
+        CHECK(out.MapP1 == kMapP1 && out.MapP2 == kMapP2 &&
+              out.MapCategoryAdded == b.LuigiCategoryStr && out.MapFlags == 1U);
         // Clean up host state back to outside-course.
         wrapped.NoteStateRestored();
-        CHECK(sBaseRestoredCalls == 2);
+        CHECK(sBaseRestoredCalls == 3);
         wrapped.Update(g.View());
         CHECK(Sm3dlCoopPlayer2State() == co::P2State::None);
     }
@@ -346,6 +368,105 @@ void TestPort1Input() {
     CHECK(!Sm3dlCoopReadPort1(nullptr).Present);
 }
 
+// Visual-frame commit sync (zero-lag 60 Hz 3D World bubble):
+// - Sm3dlCoopUpdate writes Latest only (never shifting VisPrev/VisCurr early).
+// - When delayedPipeline == false, Sm3dlCoopReadHudSnapshot returns Latest immediately.
+// - When delayedPipeline == true, Sm3dlCoopOnVisualFrameCommitted shifts VisPrev = VisCurr,
+//   VisCurr = Latest, and Sm3dlCoopReadHudSnapshot(alpha) interpolates VisPrev -> VisCurr
+//   even while Latest advances to the next logical step.
+void TestVisualFrameCommittedSync() {
+    std::printf("visual frame committed sync\n");
+    using namespace Sm3dlSwitch;
+    const co::CoopBuild& b = co::kCoopBuilds[0];
+    WordGuest g;
+    SeedBuild(g, b);
+    constexpr uint32_t kApp = 0x00405000U;
+    constexpr uint32_t kMgr = 0x00410000U;
+    constexpr uint32_t kP1 = 0x00420000U;
+    constexpr uint32_t kP2 = 0x00430000U;
+    constexpr uint32_t kP1Pose = 0x00421000U;
+    constexpr uint32_t kP2Pose = 0x00431000U;
+    constexpr uint32_t kScene = 0x00440000U;
+    constexpr uint32_t kBasis = 0x00450000U;
+    constexpr uint32_t kMainCam = 0x00452000U;
+    g.Words[b.AppPtr] = kApp;
+    g.Words[kApp + co::kAppPlayerActor] = kP1;
+    g.Words[b.ControllerManagerPtr] = kMgr;
+    g.Words[kP1] = b.PlayerInit.Slot - co::kVtInit;
+    g.Words[kP2] = b.PlayerInit.Slot - co::kVtInit;
+    g.Words[kP1 + co::kActorPoseKeeper] = kP1Pose;
+    g.Words[kP2 + co::kActorPoseKeeper] = kP2Pose;
+    g.Words[kP2 + co::kPlayerActorSize] = b.CtrlUpdate.Slot - co::kVtCtrlUpdate;
+    g.Words[kP2 + co::kPlayerActorSize + co::kCtrlManager] = kMgr;
+    g.Words[kScene] = b.StageSceneDelete.Slot - co::kVtSceneDelete;
+
+    auto putVec = [&](uint32_t addr, starboard::coop::Vec3 v) {
+        g.Words[addr + 0U] = std::bit_cast<uint32_t>(v.x);
+        g.Words[addr + 4U] = std::bit_cast<uint32_t>(v.y);
+        g.Words[addr + 8U] = std::bit_cast<uint32_t>(v.z);
+    };
+    auto setCam = [&](float eyeX, float atX) {
+        putVec(kMainCam + co::kLookAtPos, {eyeX, 100.0F, 500.0F});
+        putVec(kMainCam + co::kLookAtAt, {atX, 0.0F, 0.0F});
+        putVec(kMainCam + co::kLookAtUp, {0.0F, 1.0F, 0.0F});
+        uint32_t regs[16] = {};
+        regs[0] = kMainCam;
+        regs[14] = b.CameraMainReturnPc;
+        StarboardCtr::TitleCheatGuestState st{regs};
+        uint32_t next = 0U;
+        CHECK(Sm3dlCoopExecuteHook(g.Words[b.LookAtCalcView.Slot], st, g.View(), &next));
+    };
+
+    CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 1));
+    co::PersistBlock saved{};
+    saved.P1 = kP1;
+    saved.P2 = kP2;
+    saved.Scene = kScene;
+    saved.Basis = kBasis;
+    saved.State = static_cast<uint8_t>(co::P2State::Active);
+    uint8_t blob[sizeof(co::PersistBlock)]{};
+    std::memcpy(blob, &saved, sizeof(saved));
+    Sm3dlCoopNoteStateRestoredWithBlob(blob, sizeof(blob));
+
+    // Step 1: P1 at x=100, CamEye.x=100 -> commit into delayed pipeline.
+    putVec(kP1Pose + co::kPoseTrans, {100.0F, 0.0F, 0.0F});
+    putVec(kP2Pose + co::kPoseTrans, {120.0F, 0.0F, 0.0F});
+    Sm3dlCoopUpdate(g.View());
+    setCam(100.0F, 100.0F);
+    Sm3dlCoopUpdate(g.View());
+    Sm3dlCoopOnVisualFrameCommitted(true);
+
+    // Step 2: P1 moves to x=200, CamEye.x=200 -> commit into delayed pipeline (VisPrev=100, VisCurr=200).
+    putVec(kP1Pose + co::kPoseTrans, {200.0F, 0.0F, 0.0F});
+    putVec(kP2Pose + co::kPoseTrans, {220.0F, 0.0F, 0.0F});
+    setCam(200.0F, 200.0F);
+    Sm3dlCoopUpdate(g.View());
+    Sm3dlCoopOnVisualFrameCommitted(true);
+
+    // Step 3: Game thread advances Latest to x=300 WITHOUT committing yet!
+    // Delayed pipeline read at alpha=0.5 MUST still interpolate VisPrev(100) -> VisCurr(200) = 150!
+    putVec(kP1Pose + co::kPoseTrans, {300.0F, 0.0F, 0.0F});
+    putVec(kP2Pose + co::kPoseTrans, {320.0F, 0.0F, 0.0F});
+    setCam(300.0F, 300.0F);
+    Sm3dlCoopUpdate(g.View());
+
+    auto near = [](float a, float b) { return a - b < 0.5F && b - a < 0.5F; };
+    const auto midDelayed = Sm3dlCoopReadHudSnapshot(0.5F);
+    CHECK(midDelayed.CamValid && near(midDelayed.CamEye.x, 150.0F) && near(midDelayed.P1Pos.x, 150.0F));
+    const auto endDelayed = Sm3dlCoopReadHudSnapshot(1.0F);
+    CHECK(near(endDelayed.CamEye.x, 200.0F) && near(endDelayed.P1Pos.x, 200.0F));
+
+    // Direct (non-delayed) mode returns Latest (300) immediately at any alpha!
+    Sm3dlCoopOnVisualFrameCommitted(false);
+    const auto direct = Sm3dlCoopReadHudSnapshot(0.25F);
+    CHECK(near(direct.CamEye.x, 300.0F) && near(direct.P1Pos.x, 300.0F));
+
+    // Clean up back to idle.
+    Sm3dlCoopNoteStateRestored();
+    CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 0));
+    Sm3dlCoopUpdate(g.View());
+}
+
 } // namespace
 
 int main() {
@@ -357,6 +478,7 @@ int main() {
     TestUnsupportedBuild();
     TestSettingsText();
     TestPort1Input();
+    TestVisualFrameCommittedSync();
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

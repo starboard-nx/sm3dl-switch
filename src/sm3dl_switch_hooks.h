@@ -243,6 +243,7 @@ static_assert([]() constexpr {
     hooks.Identity.SwitchRootDir = "sdmc:/switch/sm3dl";
     hooks.Identity.NroFilename = "sm3dl.nro";
     hooks.Identity.MinCompatibleShaderRecipeVersion = 2U;
+    hooks.Identity.CanonicalizeVertexNormalQuaternion = true;
     hooks.Identity.PluginFilename = "sm3dl_title_aot.so";
     hooks.Identity.WindowsPluginFilename = "sm3dl_title_aot.dll";
     hooks.Identity.ProcessManifestFilename = "sm3dl_native_process_manifest.json";

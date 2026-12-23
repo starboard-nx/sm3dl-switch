@@ -65,7 +65,7 @@ int main() {
         CHECK(p.HandlesPc(pc) == base.HandlesPc(pc));
     }
     // And the cheats claim nothing in co-op's range, which co-op would take over.
-    for (uint32_t pc = 0xFFFF0300U; pc < 0xFFFF0400U; pc += 4U) {
+    for (uint32_t pc = 0xFFFF0300U; pc < 0xFFFF0480U; pc += 4U) {
         CHECK(!base.HandlesPc(pc));
     }
     CHECK(p.HandlesPc(0xFFFF028CU) && p.HandlesPc(0xFFFF0300U));
@@ -79,13 +79,14 @@ int main() {
     CHECK(p.ShouldUpdate());
     p.Update(mem);
     CHECK(cheats.Engine.GetStats().SignatureChecked && !cheats.Engine.GetStats().SignatureMatches);
-    CHECK(PatchedCoopSlots(g, na, p) == 24 && g.GuestRodataWrites == 0);
+    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
+          g.GuestRodataWrites == 0);
 
     // The cheats are idle now; co-op alone keeps the update going, and the
     // cheats get their idle call instead of their update.
     CHECK(!base.ShouldUpdate() && p.ShouldUpdate());
     p.Update(mem);
-    CHECK(PatchedCoopSlots(g, na, p) == 24);
+    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount));
 
     // A cheats PC goes to the cheats (no build matched: not handled), a
     // co-op PC to co-op.
@@ -110,7 +111,8 @@ int main() {
     for (int i = 0; i < 6; ++i) {
         p.Update(mem);
     }
-    CHECK(PatchedCoopSlots(g, na, p) == 24 && g.GuestRodataWrites == 0);
+    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
+          g.GuestRodataWrites == 0);
     regs[0] = 0x30000000U;
     CHECK(p.ExecuteHook(g.Words[na.StageSceneDelete.Slot], state, mem, &next) && next == na.StageSceneDelete.Original);
     p.Update(mem);

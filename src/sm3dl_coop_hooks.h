@@ -15,6 +15,7 @@
 
 #include "sm3dl_coop_build.h"
 #include "starboard_coop.h"
+#include "starboard_coop_input.h"
 
 namespace sm3dl::coop {
 
@@ -24,7 +25,9 @@ static_assert(kCoopBuilds[0].LookAtCalcView.Original == kCoopBuilds[0].LookAtCal
 static_assert(kCoopBuilds[1].LookAtCalcView.Original == kCoopBuilds[1].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[2].LookAtCalcView.Original == kCoopBuilds[2].LookAtCalcViewSub.Original);
 
-inline constexpr uint32_t kVtMovement = 0x1CU;      // PlayerActor vtable offsets
+inline constexpr uint32_t kVtMovement = 0x1CU;      // PlayerActor / LiveActor vtable offsets
+inline constexpr uint32_t kVtCalcAnim = 0x20U;      // LiveActor vtable +0x20 calcAnim
+inline constexpr uint32_t kVtTreeAChildUpdate = 0x18U; // TreeAChild vtable +0x18 update
 inline constexpr uint32_t kVtAttackSensor = 0x30U;
 inline constexpr uint32_t kVtReceiveMsg = 0x34U;
 inline constexpr uint32_t kVtInit = 0x60U;
@@ -41,13 +44,14 @@ inline constexpr uint32_t kGameBubbleChordMask = 0x6000U; // L (0x2000) | R (0x4
 
 inline constexpr sc::FramingParams kGameFraming = [] {
     sc::FramingParams p;
+    p.Margin = 0.08F;
     p.FollowWeight = 1.0F;
-    p.MaxExtraDistance = 540.0F;
-    p.ZoomOutTime = 0.35F;
-    p.ZoomInTime = 1.15F;
-    p.TargetTime = 0.42F;
-    p.LeashDistance = 1850.0F;
-    p.OffscreenGraceSeconds = 2.5F;
+    p.MaxExtraDistance = 900.0F;
+    p.ZoomOutTime = 0.28F;
+    p.ZoomInTime = 1.20F;
+    p.TargetTime = 0.40F;
+    p.LeashDistance = 2300.0F;
+    p.OffscreenGraceSeconds = 1.35F;
     p.PreserveAnchorOffset = true;
     return p;
 }();
@@ -59,36 +63,41 @@ enum class P2Character : uint8_t {
 };
 
 struct HookConfig {
-    uint32_t PcBase = 0xFFFF0300U;        // co-op synthetic PC range (64 PCs)
+    uint32_t PcBase = 0xFFFF0300U;        // co-op synthetic PC range (128 PCs)
     P2Character P2Char = P2Character::AutoPartner; // extensible for future playable models
     bool Player2Luigi = true;             // legacy test toggle when P2Char == AutoPartner
     bool Player2TakesDamage = true;       // false: P2's damage check always says "no damage"
     float GameStepSeconds = 1.0F / 30.0F; // 1/60 in Enhanced 60 mode
     float SpawnOffsetX = 96.0F;           // where P2 appears relative to P1 at course entry
     float ReviveOffsetX = 0.0F;           // explicit X offset for unit tests (0 = use camera-side ReviveSideOffset)
-    float ReviveSideOffset = 82.0F;       // pop out beside P1 with clear space between outstretched hands
-    float ReviveOffsetY = 36.0F;          // gentle hop-down height above P1 on bubble pop-out
+    float ReviveSideOffset = 0.0F;        // pop directly above grounded partner (zero lateral offset over void gaps)
+    float ReviveOffsetY = 24.0F;          // gentle hop-down height above grounded partner on bubble pop-out
     uint32_t ReviveInvulnSteps = 60U;     // 2.0s post-bubble spawn protection (3D World style)
     uint32_t ReviveGraceSteps = 12U;      // 0.4s post-pop grace skipping fall-ahead over shallow floor/water
-    float LookAheadSteps = 2.0F;          // death-area look-ahead in game frames
-    float FallExtraDrop = 24.0F;          // extra drop tested only during fast free-fall
-    float FallDropMinSpeed = 18.0F;       // downward units/step before counting as fast free-fall
+    float LookAheadSteps = 2.0F;          // legacy unused field kept for config compatibility
+    float FallExtraDrop = 24.0F;          // legacy unused field kept for config compatibility
+    float FallDropMinSpeed = 18.0F;       // legacy unused field kept for config compatibility
+    float PitRespawnDelaySeconds = 2.0F;  // 3D World pit-death hide duration before bubble descends
+    float PitBubbleDropHeight = 280.0F;   // extra Y height above hover where pit-respawn bubble descends from
+    float ManualBubbleMaxFallSpeed = -10.0F; // block manual L+R bubble while falling faster than this
     float PlayerRadius = 60.0F;           // framing padding around each player
     float ReviveDelaySeconds = 1.0F;      // shortest time in bubble before button pop
-    float TouchPopDelaySeconds = 0.70F;   // shortest time before P1 jumping into bubble pops it
-    float BubbleHoverHeight = 205.0F;     // target Y above P1 feet while floating
-    float BubbleHoverSideOffset = -112.0F; // lateral offset along camera-right so P1's head stays clear
-    float BubbleTouchRadius = 128.0F;     // P1 torso distance to pop the floating bubble
-    float BubbleJumpMinRise = 28.0F;      // P1 must rise above ground anchor to touch-pop
-    float BubbleGlideFactor = 0.095F;     // exponential glide factor toward P1 per game step
-    float BubbleMaxGlideSpeed = 62.0F;    // max world units/step during smooth glide
-    float BubbleSnapDistance = 2600.0F;   // pull bubble nearer only if P1 warps to a distant sub-area
+    float TouchPopDelaySeconds = 0.85F;   // shortest time before partner jumping into bubble pops it
+    float BubbleHoverHeight = 190.0F;     // target Y above partner feet while floating
+    float BubbleHoverSideOffset = -142.0F; // lateral offset along camera-right for manual bubble
+    float BubbleTouchRadius = 54.0F;      // partner torso distance to pop the floating bubble
+    float BubbleJumpMinRise = 72.0F;      // legacy rise threshold when PlayerProperty velocity is absent
+    float BubbleGlideFactor = 0.17F;      // brisk 3D World exponential glide factor toward partner per step
+    float BubbleMaxGlideSpeed = 135.0F;   // brisk max world units/step during smooth glide
+    float BubbleSnapDistance = 2600.0F;   // pull bubble nearer only if partner warps to a distant sub-area
+    float MaxVerticalSep = 760.0F;        // vertical leash allowing smooth zoom-out on tiered platforms
+    float SubAreaWarpDistance = 1200.0F;  // true sub-area transition warp threshold during P1 pipe/door lead
     uint32_t ReviveButtons = kGameFaceButtonsMask; // A/B/X/Y on P2's pad pop the bubble
-    bool EnableManualBubble = true;       // L+R chord on P2's pad enters bubble immediately
-    bool EnableTouchPop = true;           // P1 jumping into the bubble pops P2 out
+    bool EnableManualBubble = true;       // L+R chord enters bubble immediately (unless falling)
+    bool EnableTouchPop = true;           // partner jumping into the bubble pops it out
     bool EnablePlayerInteraction = true;  // 3D World head-stomp bounce + solid side-by-side bump
     float PlayerSolidDistance = 78.0F;    // minimum XZ body separation (clears outstretched white gloves)
-    float PlayerBounceRadiusXZ = 74.0F;   // horizontal head-stomp landing radius
+    float PlayerBounceRadiusXZ = 46.0F;   // tightened horizontal head-stomp landing radius
     float PlayerMaxPushPerStep = 8.0F;    // max horizontal push-out per step (matches receivePush)
     uint32_t BounceCooldownSteps = 14U;   // short cooldown preventing double-bounce on one contact
     float FovY = 0.70F;                   // vertical FOV in radians (verified live via probes)
@@ -110,8 +119,13 @@ struct HookConfig {
     // distances), 600 leaves a factor of six. It also has to stay below the
     // leash distance: a jump short enough to be missed then leaves two
     // players who stood together inside the leash, so nobody is pulled.
-    float P1WarpStepDistance = 600.0F;
-    uint32_t P1WarpLeadSteps = 90U;       // 3.0s at 30 Hz; at most 255
+    float P1WarpStepDistance = 600.0F;     // unbound 1-step fallback jump threshold (6x fastest player step)
+    float WarpLeaderJumpDistance = 400.0F; // active warp-leader 1-step room-jump threshold (pipes/doors/boxes)
+    float WarpBringAlongDistance = 350.0F; // snap partner along when warp leader exits bind farther than this
+    float WarpSideOffset = 88.0F;          // safe side offset clear of pipe mouth when snapping active partner
+    uint32_t WarpCooldownSteps = 20U;      // ~0.67s post-warp cooldown blocking re-entry & player push-out
+    float P1WarpLeadSeconds = 3.5F;        // time-based warp leadership (works identically at 30 Hz and 60 Hz)
+    uint32_t P1WarpLeadSteps = 0U;         // 0 = use P1WarpLeadSeconds; non-zero = explicit step override for tests
     // Keep a copy of the engine's block in guest memory, right behind Player 2
     // and its shadow, so a save state carries it and a load continues where
     // the state left off (a bubbled Player 1 stays poppable, a death still
@@ -151,6 +165,8 @@ struct CoopHudSnapshot {
     bool InCourse = false;
     bool InPlay = false;
     bool HudInPlay = false;
+    bool InPause = false;
+    bool InMap = false;
     bool Port1Joined = false;
     bool Port1Connected = false;
     bool P1Luigi = false;
@@ -184,7 +200,7 @@ struct CoopHudSnapshot {
 
 struct PersistBlock {
     static constexpr uint32_t kMagic = 0x504F4F43U; // "COOP"
-    static constexpr uint32_t kVersion = 5U;
+    static constexpr uint32_t kVersion = 6U;
     uint32_t Magic = kMagic;
     uint32_t Version = kVersion;
     uint32_t P2 = 0U;
@@ -202,12 +218,16 @@ struct PersistBlock {
     uint8_t Luigi = 1U;
     uint8_t P1Flags = 0U;
     uint8_t P1LeadSteps = 0U;
-    std::array<uint8_t, 2> Reserved{};
+    uint8_t MapFlags = 0U;
+    uint8_t Reserved = 0U;
     sc::Vec3 LastPos{};
     sc::SharedCameraState Camera{};
+    uint32_t MapP1 = 0U;
+    uint32_t MapP2 = 0U;
+    uint32_t MapCategoryAdded = 0U;
 };
 static_assert(std::is_trivially_copyable_v<PersistBlock>);
-static_assert(sizeof(PersistBlock) == 104U, "the block is stored as 104 bytes");
+static_assert(sizeof(PersistBlock) == 116U, "the block is stored as 116 bytes");
 static_assert(sizeof(PersistBlock) % 4U == 0U, "the guest copy is written word by word");
 
 // Player 2's allocation: the actor, its shadow controller, then the guest
@@ -266,7 +286,7 @@ class CoopHooks {
         kV3, kV3AfterP1, kV3AfterAlloc, kV3AfterShadow, kV3AfterCtor, kV3AfterHolder, kV3AfterSave,
         kV3AfterCategory, kV3AfterBlock, kV3AfterP2, kV3AfterHide, kV3AfterHideModel,
         kV4, kV5Attack, kV5Receive, kScopePost,
-        kTickAfterShadow, kTickAfterBounceSe, kTickAfterSquishSe, kTickAfterSquishAnim,
+        kTickAfterShadow, kTickAfterPitFallSe, kTickAfterSquishSe, kTickAfterSquishAnim,
         kTickAfterArea, kTickAfterP1Area, kTickAfterDead, kTickAfterHide, kTickAfterHideModel,
         kTickAfterShowModelOnHide, kTickAfterBubbleEnterSe,
         kTickAfterAlive, kTickAfterShowModel, kTickAfterBubblePopSe, kTickAfterBubblePopVoice,
@@ -275,14 +295,49 @@ class CoopHooks {
         kV6,
         kV8, kV8AfterRemoveCategory,
         kV7First,
-        kV7End = kV7First + 15U,
-        // Added after the first co-op builds: appended, so every PC above
-        // keeps its value (full save states hold them in the vtable slots).
-        kTickAfterHolder = kV7End, kTickAfterSaveFile,
+        kV7End = kV7First + 10U,
+        kDokanReceiveMsg = kV7First + 10U,
+        kDokanWorldWarpReceiveMsg = kV7First + 11U,
+        kWarpCubeReceiveMsg = kV7First + 12U,
+        kWarpDoorReceiveMsg = kV7First + 13U,
+        kDokanMove = kV7First + 14U,
+        // Added after the first co-op builds: anchored at kV7First + 15U so every
+        // existing PC keeps its value (full save states hold them in vtable slots).
+        kTickAfterHolder = kV7First + 15U, kTickAfterSaveFile,
+        kClimbPole, kClimbRope, kClimbTreeA,
+        kV3AfterSeSystem, kV3AfterSoundGroup,
+        kTickAfterSeSystem,
+        // World Map P2 partner follow (CourseSelectPlayer clone).
+        kMapAppear, kMapV3AfterP1Appear, kMapV3AfterAlloc, kMapV3AfterCtor,
+        kMapV3AfterHolder, kMapV3AfterSave, kMapV3AfterCategory, kMapV3AfterInit,
+        kMapV3AfterHide,
+        kMapMove, kMapTickAfterToggleVis, kMapTickAfterSetNerve, kMapTickAfterUpdate,
+        kMapDtor, kMapDtorAfterRemoveCategory,
+        // Co-op polish pass hooks & call-chain returns (appended to preserve save-state PCs).
+        kClimbTreeAChild, kClimbTreeACalcAnim,
+        kTelescopeMove, kTelescopeCalcAnim,
+        kStateIsJump,
+        kVoiceLuigiApply, kVoiceMarioApply,
+        kKillerGenMove,
+        kV3AfterSoundGroup2, kV3AfterSoundGroup3,
+        kTickAfterColliderReset, kTickAfterWipeoutDec,
+        // Equal P1 & P2 warp moves + reserve-item requester routing.
+        kDokanWorldWarpMove, kWarpCubeMove, kWarpDoorMove,
+        kItemStockNrvWait, kItemStockNrvWaitPost,
+        // Build 6: native P2 Pause input merge, Rope/Pole/Tree/Telescope/Trampoline/BlockNote/GoalPole,
+        // per-player SE haptics, and delayed bounce victim voice (appended to preserve save-state PCs).
+        kV2AfterP1Sample,
+        kClimbRopeRecv, kClimbPoleRecv, kClimbTreeARecv,
+        kTelescopeRecv,
+        kTrampolineMove, kTrampolineRecv, kTrampolineControl,
+        kBlockNoteMove, kBlockNoteRecv,
+        kGoalPoleMove, kGoalPoleRecv,
+        kPlayerSeStartSe,
+        kTickAfterDelayedSquishSe,
         kCount,
     };
-    static_assert(kCount <= 64U, "co-op PC range holds 64 PCs");
-    static constexpr std::size_t kSlotCount = 24U;
+    static_assert(kCount <= 128U, "co-op PC range holds 128 PCs");
+    static constexpr std::size_t kSlotCount = 53U;
 
     using Port1Source = Port1Frame (*)(void* context) noexcept;
     using EventCallback = void (*)(CoopEvent event, void* context) noexcept;
@@ -311,13 +366,18 @@ class CoopHooks {
         const auto specs = Specs();
         std::size_t applied = 0;
         for (; applied < specs.size(); ++applied) {
+            if (specs[applied].Slot == 0U) {
+                continue;
+            }
             if (sc::ApplySlotPatch(memory, specs[applied]) != sc::SlotState::Patched) {
                 break;
             }
         }
         if (applied != specs.size()) {
             for (std::size_t i = 0; i < applied; ++i) {
-                (void)sc::RevertSlotPatch(memory, specs[i]);
+                if (specs[i].Slot != 0U) {
+                    (void)sc::RevertSlotPatch(memory, specs[i]);
+                }
             }
             mBuild = nullptr;
             return false;
@@ -332,20 +392,32 @@ class CoopHooks {
         if (!mInstalled) {
             return true;
         }
-        if (mRestorePending || mP2 != 0U || mTick.Active() || mV3.Active() || mV8.Active()) {
+        if (mRestorePending || mP2 != 0U || mMapP2 != 0U || mMapCategoryAdded != 0U ||
+            mTick.Active() || mV3.Active() || mV8.Active() ||
+            mMapV3.Active() || mMapTick.Active() || mMapDtor.Active()) {
             return false;
         }
         mScope.EndFrame(memory);
+        StarboardCtr::SetCoopMotionOwnerPort(0U);
+        SyncHapticMask();
+        RestoreGlobalPlayerToP1(memory);
         RevertCapacityPatches(memory);
         for (const sc::SlotPatchSpec& spec : Specs()) {
-            (void)sc::RevertSlotPatch(memory, spec);
+            if (spec.Slot != 0U) {
+                (void)sc::RevertSlotPatch(memory, spec);
+            }
         }
         mInstalled = false;
         ResetHostState();
         return true;
     }
 
-    void SetEnabled(bool enabled) noexcept { mEnabled = enabled; }
+    void SetEnabled(bool enabled) noexcept {
+        mEnabled = enabled;
+        if (!enabled) {
+            StarboardCtr::SetCoopMotionOwnerPort(0U);
+        }
+    }
     void SetPort1(const Port1Frame& frame) noexcept { mPort1 = frame; }
     void SetPort1Source(Port1Source source, void* context) noexcept {
         mPortSource = source;
@@ -355,6 +427,14 @@ class CoopHooks {
         mEventCallback = callback;
         mEventContext = context;
     }
+    using HapticMaskCallback = void (*)(uint8_t mask, void* context) noexcept;
+    void SetHapticMaskCallback(HapticMaskCallback callback, void* context) noexcept {
+        mHapticMaskCallback = callback;
+        mHapticMaskContext = context;
+        mLastHapticMask = 0U;
+        SyncHapticMask();
+    }
+    [[nodiscard]] uint8_t LastEventPlayerMask() const noexcept { return mLastEventPlayerMask; }
     void SetPlayer2Character(P2Character character) noexcept {
         mConfig.P2Char = character;
         mConfig.Player2Luigi = (character != P2Character::Mario);
@@ -391,11 +471,20 @@ class CoopHooks {
                                        (mP1Luigi ? 8U : 0U));
         b.P1Flags = static_cast<uint8_t>((mP1Bubbled ? 1U : 0U) | (mP1Died ? 2U : 0U) |
                                          (mWantP1Bubble ? 4U : 0U) | (mWantP1Warp ? 8U : 0U) |
-                                         (mP1ChargePending ? 16U : 0U) | (mP1HaveLastPos ? 32U : 0U));
-        b.P1LeadSteps = static_cast<uint8_t>(std::min<uint32_t>(mP1LeadSteps, 255U));
-        b.Reserved = {};
+                                         (mP1ChargePending ? 16U : 0U) | (mP1HaveLastPos ? 32U : 0U) |
+                                         (mPitRespawnPending ? 64U : 0U) |
+                                         (mDeathRespawnInvulnPending ? 128U : 0U));
+        b.P1LeadSteps = static_cast<uint8_t>(
+            std::clamp<long>(std::lround((mWarpLeader == 1U ? mWarpLeaderSec : 0.0F) * 30.0F), 0L, 255L));
+        b.MapFlags = static_cast<uint8_t>((mMapP2Visible ? 1U : 0U) |
+                                          (mMapSpecialHidden ? 2U : 0U) |
+                                          (mMapDirX < 0.0F ? 4U : 0U));
+        b.Reserved = 0U;
         b.LastPos = mLastPos;
         b.Camera = mCamera.SaveState();
+        b.MapP1 = mMapP1;
+        b.MapP2 = mMapP2;
+        b.MapCategoryAdded = mMapCategoryAdded;
         return b;
     }
 
@@ -438,7 +527,7 @@ class CoopHooks {
         AdoptBlock(*saved);
         // Only a Player 2 this engine's layout made has room behind it.
         mMirrorOk = mP2 != 0U && MirrorFits(memory, mP2);
-        mRelearn = mP2 == 0U;
+        mRelearn = mP2 == 0U && mMapP2 == 0U;
         ApplyInstallPolicy(memory);
         RefreshHudSnapshot(memory);
     }
@@ -475,7 +564,9 @@ class CoopHooks {
         const uint32_t index = (pc - mConfig.PcBase) / 4U;
         uint32_t next = 0U;
         if (mRestorePending) {
-            if (index == kV3 && IsSceneCreation(r[14])) {
+            if ((index == kV3 && IsSceneCreation(r[14])) ||
+                (index == kMapAppear && mBuild->CourseSelectAppearReturnPc != 0U &&
+                 r[14] == mBuild->CourseSelectAppearReturnPc)) {
                 ProcessRestore(memory);
             } else {
                 next = EntryOriginal(index);
@@ -489,14 +580,80 @@ class CoopHooks {
         }
         if (next != 0U) {
             // handled above
-        } else if (index >= kV7End) {
+        } else if (index >= kMapAppear && index <= kMapV3AfterHide) {
+            next = OnMapAppear(index, r, memory);
+            if (next == 0U && mMapV3.Active()) {
+                next = AbortMapV3(r, memory);
+            }
+        } else if (index >= kMapMove && index <= kMapTickAfterUpdate) {
+            next = OnMapMove(index, r, memory);
+            if (next == 0U && mMapTick.Active()) {
+                ++mStats.ChainFaults;
+                next = FinishMapTick(r);
+            }
+        } else if (index == kMapDtor || index == kMapDtorAfterRemoveCategory) {
+            next = OnMapDtor(index, r, memory);
+            if (next == 0U && mMapDtor.Active()) {
+                ++mStats.ChainFaults;
+                (void)mMapDtor.Finish(r, true);
+                ResetMap();
+                next = mBuild->CourseSelectDtor.Original;
+            }
+        } else if (index == kClimbPole || index == kClimbRope || index == kClimbTreeA ||
+                   index == kClimbTreeAChild || index == kClimbTreeACalcAnim) {
+            next = OnClimbMove(index, r, memory);
+        } else if (index == kClimbRopeRecv || index == kClimbPoleRecv || index == kClimbTreeARecv) {
+            next = OnClimbReceiveMsg(index, r, memory);
+        } else if (index == kTelescopeMove || index == kTelescopeCalcAnim) {
+            next = OnTelescope(index, r, memory);
+        } else if (index == kTelescopeRecv) {
+            next = OnTelescopeReceiveMsg(r, memory);
+        } else if (index == kTrampolineMove || index == kTrampolineControl) {
+            next = OnTrampolineMoveOrControl(index, r, memory);
+        } else if (index == kTrampolineRecv) {
+            next = OnTrampolineReceiveMsg(r, memory);
+        } else if (index == kBlockNoteMove) {
+            next = OnBlockNoteMove(r, memory);
+        } else if (index == kBlockNoteRecv) {
+            next = OnBlockNoteReceiveMsg(r, memory);
+        } else if (index == kGoalPoleMove) {
+            next = OnGoalPoleMove(r, memory);
+        } else if (index == kGoalPoleRecv) {
+            next = OnGoalPoleReceiveMsg(r, memory);
+        } else if (index == kPlayerSeStartSe) {
+            next = OnPlayerSeStartSe(r, memory);
+        } else if (index == kV2AfterP1Sample) {
+            next = OnV2AfterP1Sample(r, memory);
+        } else if (index == kStateIsJump) {
+            next = OnStateIsJump(r, memory);
+        } else if (index == kVoiceLuigiApply || index == kVoiceMarioApply) {
+            next = OnVoiceApply(index, r, memory);
+        } else if (index == kKillerGenMove) {
+            next = OnKillerGeneratorMove(r, memory);
+        } else if (index == kDokanMove || index == kDokanWorldWarpMove ||
+                   index == kWarpCubeMove || index == kWarpDoorMove) {
+            next = OnWarpMove(index, r, memory);
+        } else if (index == kDokanReceiveMsg || index == kDokanWorldWarpReceiveMsg ||
+                   index == kWarpCubeReceiveMsg || index == kWarpDoorReceiveMsg) {
+            next = OnWarpReceiveMsg(index, r, memory);
+        } else if (index == kItemStockNrvWait || index == kItemStockNrvWaitPost) {
+            next = OnItemStockWait(index, r, memory);
+        } else if (index == kV3AfterSeSystem || index == kV3AfterSoundGroup ||
+                   index == kV3AfterSoundGroup2 || index == kV3AfterSoundGroup3) {
+            next = OnV3(index, r, memory);
+            if (next == 0U && mV3.Active()) {
+                next = AbortV3(r, memory);
+            }
+        } else if (index == kTickAfterHolder || index == kTickAfterSaveFile ||
+                   index == kTickAfterSeSystem || index == kTickAfterColliderReset ||
+                   index == kTickAfterWipeoutDec || index == kTickAfterDelayedSquishSe) {
             next = OnTick(index, r, memory);
             if (next == 0U && mTick.Active()) {
                 ++mStats.ChainFaults;
                 next = FinishTick(r, memory);
             }
-        } else if (index >= kV7First) {
-            next = OnGrab(index - kV7First, r);
+        } else if (index >= kV7First && index < kV7End) {
+            next = OnGrab(index - kV7First, r, memory);
         } else if (index == kV1) {
             next = OnV1(r, memory);
         } else if (index == kV2) {
@@ -529,6 +686,10 @@ class CoopHooks {
     // ------------------------------------------------------------ queries
     [[nodiscard]] uint32_t Player2() const noexcept { return mP2; }
     [[nodiscard]] uint32_t Player1() const noexcept { return mP1; }
+    [[nodiscard]] uint32_t MapPlayer1() const noexcept { return mMapP1; }
+    [[nodiscard]] uint32_t MapPlayer2() const noexcept { return mMapP2; }
+    [[nodiscard]] uint32_t MapCategoryAdded() const noexcept { return mMapCategoryAdded; }
+    [[nodiscard]] bool MapPlayer2Visible() const noexcept { return mMapP2Visible; }
     [[nodiscard]] uint32_t Shadow() const noexcept { return mShadow; }
     [[nodiscard]] uint32_t Scene() const noexcept { return mScene; }
     [[nodiscard]] P2State State() const noexcept { return mP2State; }
@@ -550,7 +711,33 @@ class CoopHooks {
 
   private:
     // ------------------------------------------------------------ helpers
-    void EmitEvent(CoopEvent ev) noexcept {
+    void SyncHapticMask() noexcept {
+        uint8_t mask = 1U;
+        if (mScope.Depth() > 0U && mP2 != 0U && mScope.TopId() == mP2) {
+            mask = 2U;
+        } else if (mP2 != 0U && mP1 != 0U && (mP2State == P2State::Active || mP1Bubbled)) {
+            mask = (mDspHapticMask != 0U) ? mDspHapticMask : (mP1Bubbled ? 2U : 1U);
+        }
+        if (mask != mLastHapticMask) {
+            mLastHapticMask = mask;
+            if (mHapticMaskCallback != nullptr) {
+                mHapticMaskCallback(mask, mHapticMaskContext);
+            }
+        }
+    }
+
+    void NotePlayerHapticActivity(uint8_t playerBit) noexcept {
+        if (playerBit == 0U || mP2 == 0U) {
+            return;
+        }
+        mStepHapticActivity |= playerBit;
+        mDspHapticMask = mStepHapticActivity;
+        mDspHapticHoldSteps = 4U;
+        SyncHapticMask();
+    }
+
+    void EmitEvent(CoopEvent ev, uint8_t playerMask = 1U) noexcept {
+        mLastEventPlayerMask = playerMask;
         if (mEventCallback != nullptr && ev != CoopEvent::None) {
             mEventCallback(ev, mEventContext);
         }
@@ -627,6 +814,22 @@ class CoopHooks {
         if (saved.P2 != 0U && !IsP2Block(m, saved.P2)) {
             return false;
         }
+        if (saved.MapP2 != 0U) {
+            uint32_t vt1 = 0U;
+            uint32_t vt2 = 0U;
+            if (saved.MapP1 == 0U || !IsAlignedPtr(saved.MapP1) || !IsAlignedPtr(saved.MapP2) ||
+                !Read(m, saved.MapP1, &vt1) || !Read(m, saved.MapP2, &vt2) ||
+                vt1 == 0U || vt1 != vt2) {
+                return false;
+            }
+        } else if (saved.MapP1 != 0U) {
+            return false;
+        }
+        if (saved.MapCategoryAdded != 0U &&
+            saved.MapCategoryAdded != mBuild->LuigiCategoryStr &&
+            saved.MapCategoryAdded != mBuild->MarioCategoryStr) {
+            return false;
+        }
         return (saved.P1 == 0U || Word(m, saved.P1) == PlayerVt()) &&
                (saved.Scene == 0U || Word(m, saved.Scene) == SceneVt());
     }
@@ -651,15 +854,33 @@ class CoopHooks {
         mP1Bubbled = mP2 != 0U && (saved.P1Flags & 1U) != 0U;
         mP1Died = (saved.P1Flags & 2U) != 0U;
         mWantP1Bubble = (saved.P1Flags & 4U) != 0U;
-        mWantP1Warp = (saved.P1Flags & 8U) != 0U;
+        mWantP1Warp = false; // never yank P1 back out of pipes/warps
         mP1ChargePending = (saved.P1Flags & 16U) != 0U;
         mP1HaveLastPos = (saved.P1Flags & 32U) != 0U;
-        mP1LeadSteps = saved.P1LeadSteps;
+        mPitRespawnPending = (saved.P1Flags & 64U) != 0U;
+        mDeathRespawnInvulnPending = (saved.P1Flags & 128U) != 0U;
+        mWarpLeaderSec = static_cast<float>(saved.P1LeadSteps) / 30.0F;
+        mWarpLeader = mWarpLeaderSec > 0.0F ? 1U : 0U;
+        mWarpJumped = mWarpLeaderSec > 0.0F;
         mP1TrackValid = false;
+        mP2TrackValid = false;
+        mWarpCooldownSteps = 0U;
+        mActiveWarpObj = 0U;
+        mActiveWarpBinderOff = 0U;
+        mActiveWarpTouchTimerOff = 0U;
         mLastPos = saved.LastPos;
         mCamera.LoadState(saved.Camera);
+        mMapP1 = saved.MapP2 == 0U ? 0U : saved.MapP1;
+        mMapP2 = saved.MapP2;
+        mMapCategoryAdded = saved.MapCategoryAdded;
+        mMapP2Visible = mMapP2 != 0U && (saved.MapFlags & 1U) != 0U;
+        mMapSpecialHidden = mMapP2 != 0U && (saved.MapFlags & 2U) != 0U;
+        mMapDirX = (saved.MapFlags & 4U) != 0U ? -1.0F : 1.0F;
+        mMapHaveLastP1X = false;
         mBubbleReason = (mP1Bubbled || mP2State == P2State::Hidden)
-                            ? (Live() ? BubbleReason::Manual : BubbleReason::Waiting)
+                            ? ((mPitRespawnPending || mDeathRespawnInvulnPending || mDied || mP1Died)
+                                   ? BubbleReason::Death
+                                   : (Live() ? BubbleReason::Manual : BubbleReason::Waiting))
                             : BubbleReason::None;
         mBubblePosValid = false;
     }
@@ -711,6 +932,9 @@ class CoopHooks {
             }
             bool all = true;
             for (const sc::SlotPatchSpec& spec : SpecsFor(b)) {
+                if (spec.Slot == 0U) {
+                    continue;
+                }
                 const sc::SlotState st = sc::ReadSlotState(m, spec);
                 if (st != sc::SlotState::Unpatched && st != sc::SlotState::Patched) {
                     all = false;
@@ -757,24 +981,31 @@ class CoopHooks {
         if (mBuild == nullptr) {
             return;
         }
+        std::size_t active = 0;
         std::size_t patched = 0;
         const auto specs = Specs();
         for (const sc::SlotPatchSpec& spec : specs) {
+            if (spec.Slot == 0U) {
+                continue;
+            }
+            ++active;
             patched += sc::ReadSlotState(m, spec) == sc::SlotState::Patched ? 1U : 0U;
         }
-        if (patched == specs.size()) {
+        if (patched == active) {
             mInstalled = true;
             ApplyCapacityPatches(m);
         } else if (patched != 0U) {
             for (const sc::SlotPatchSpec& spec : specs) {
-                (void)sc::RevertSlotPatch(m, spec);
+                if (spec.Slot != 0U) {
+                    (void)sc::RevertSlotPatch(m, spec);
+                }
             }
         }
     }
 
     template <typename Memory>
     void ApplyInstallPolicy(Memory& m) noexcept {
-        if (mEnabled || mP2 != 0U || mRelearn) {
+        if (mEnabled || mP2 != 0U || mMapP2 != 0U || mMapCategoryAdded != 0U || mRelearn) {
             (void)Install(m);
         } else if (mInstalled) {
             (void)Uninstall(m);
@@ -792,27 +1023,31 @@ class CoopHooks {
         CoopHudSnapshot snap{};
         snap.Enabled = mEnabled && mSupport != BuildSupport::Unsupported;
         snap.InCourse = mP2 != 0U && mP1 != 0U;
+        snap.InMap = !snap.InCourse && mMapP2 != 0U && mMapP2Visible;
         snap.Port1Joined = mPort1.Joined;
         snap.Port1Connected = mPort1.Connected;
         snap.P1Luigi = mP1Luigi;
-        snap.P2Luigi = mP2 != 0U ? mP2Luigi : mConfig.Player2Luigi;
+        snap.P2Luigi = (mP2 != 0U || mMapP2 != 0U) ? mP2Luigi : mConfig.Player2Luigi;
         snap.State = mP2State;
         snap.Reason = mBubbleReason;
         snap.SitsOut = mSitsOut;
         snap.HiddenSeconds = static_cast<float>(mHiddenFrames) * mConfig.GameStepSeconds;
         snap.BubbledPlayer =
-            mP1Bubbled ? 1U
-                       : ((mP2State == P2State::Hidden && Live() && !mSitsOut &&
-                           mBubbleReason != BubbleReason::Waiting)
-                              ? 2U
-                              : 0U);
-        snap.CanPopBubble = snap.InCourse &&
+            mPitRespawnPending
+                ? 0U
+                : (mP1Bubbled ? 1U
+                              : ((mP2State == P2State::Hidden && Live() && !mSitsOut &&
+                                  mBubbleReason != BubbleReason::Waiting)
+                                     ? 2U
+                                     : 0U));
+        snap.CanPopBubble = snap.InCourse && !mPitRespawnPending &&
                             ((mP1Bubbled && snap.HiddenSeconds >= mConfig.ReviveDelaySeconds) ||
                              (mP2State == P2State::Hidden && Live() && !mSitsOut &&
                               snap.HiddenSeconds >= mConfig.ReviveDelaySeconds));
-        if (snap.InCourse) {
+        if (snap.InCourse && CourseAlive(m)) {
             snap.InPlay = InPlay(m);
             snap.HudInPlay = HudInPlay(m);
+            snap.InPause = (CurrentSceneNerve(m) == mBuild->CourseNervePlay + 0x10U);
             if (const uint32_t t1 = TransAddr(m, mP1); t1 != 0U) {
                 snap.P1Pos = ReadVec(m, t1);
                 snap.P1PosValid = true;
@@ -823,14 +1058,16 @@ class CoopHooks {
             }
             snap.P1IsSmall = IsActorMini(m, mP1);
             snap.P2IsSmall = IsPlayer2Mini(m);
-            if (mP1Bubbled) {
+            if (mPitRespawnPending) {
+                snap.BubbleHas3DModel = false;
+            } else if (mP1Bubbled) {
                 snap.BubbleHas3DModel = !mModelHidden && !IsActorModelHidden(m, mP1);
             } else {
                 snap.BubbleHas3DModel = (mP2State == P2State::Hidden) && Live() &&
                                         (mBubbleReason != BubbleReason::Waiting) && !mModelHidden &&
                                         !IsActorModelHidden(m, mP2);
             }
-            snap.BubblePosValid = mBubblePosValid;
+            snap.BubblePosValid = !mPitRespawnPending && mBubblePosValid;
             snap.BubblePos = mBubbleRenderPosValid ? mBubbleRenderPos : mBubblePos;
             snap.CamValid = mCamValid;
             snap.CamEye = mLastCamEye;
@@ -847,10 +1084,9 @@ class CoopHooks {
     }
 
     [[nodiscard]] uint32_t EntryOriginal(uint32_t index) const noexcept {
-        if (index >= kV7First) {
-            return index - kV7First < mBuild->GrabFilter.size()
-                       ? mBuild->GrabFilter[index - kV7First].Original
-                       : 0U;
+        if (index >= kV7First && index < kV7End) {
+            const uint32_t gi = index - kV7First;
+            return gi < mBuild->GrabFilter.size() ? mBuild->GrabFilter[gi].Original : 0U;
         }
         switch (index) {
             case kV1: return mBuild->CtrlUpdate.Original;
@@ -861,6 +1097,41 @@ class CoopHooks {
             case kV5Receive: return mBuild->PlayerReceiveMsg.Original;
             case kV6: return mBuild->LookAtCalcView.Original;
             case kV8: return mBuild->StageSceneDelete.Original;
+            case kClimbPole: return mBuild->PoleMove.Original;
+            case kClimbRope: return mBuild->RopeMove.Original;
+            case kClimbTreeA: return mBuild->TreeAMove.Original;
+            case kClimbTreeAChild: return mBuild->TreeAChildUpdate.Original;
+            case kClimbTreeACalcAnim: return mBuild->TreeACalcAnim.Original;
+            case kTelescopeMove: return mBuild->TelescopeMove.Original;
+            case kTelescopeCalcAnim: return mBuild->TelescopeCalcAnim.Original;
+            case kStateIsJump: return mBuild->StateIsJump.Original;
+            case kVoiceLuigiApply: return mBuild->LuigiVoiceApply.Original;
+            case kVoiceMarioApply: return mBuild->MarioVoiceApply.Original;
+            case kKillerGenMove: return mBuild->KillerGeneratorMove.Original;
+            case kDokanMove: return mBuild->DokanMove.Original;
+            case kDokanReceiveMsg: return mBuild->DokanReceiveMsg.Original;
+            case kDokanWorldWarpMove: return mBuild->DokanWorldWarpMove.Original;
+            case kDokanWorldWarpReceiveMsg: return mBuild->DokanWorldWarpReceiveMsg.Original;
+            case kWarpCubeMove: return mBuild->WarpCubeMove.Original;
+            case kWarpCubeReceiveMsg: return mBuild->WarpCubeReceiveMsg.Original;
+            case kWarpDoorMove: return mBuild->WarpDoorMove.Original;
+            case kWarpDoorReceiveMsg: return mBuild->WarpDoorReceiveMsg.Original;
+            case kItemStockNrvWait: return mBuild->ItemStockNrvWait.Original;
+            case kClimbRopeRecv: return mBuild->RopeReceiveMsg.Original;
+            case kClimbPoleRecv: return mBuild->PoleReceiveMsg.Original;
+            case kClimbTreeARecv: return mBuild->TreeAReceiveMsg.Original;
+            case kTelescopeRecv: return mBuild->TelescopeReceiveMsg.Original;
+            case kTrampolineMove: return mBuild->TrampolineMove.Original;
+            case kTrampolineRecv: return mBuild->TrampolineReceiveMsg.Original;
+            case kTrampolineControl: return mBuild->TrampolineControl.Original;
+            case kBlockNoteMove: return mBuild->BlockNoteMove.Original;
+            case kBlockNoteRecv: return mBuild->BlockNoteReceiveMsg.Original;
+            case kGoalPoleMove: return mBuild->GoalPoleMove.Original;
+            case kGoalPoleRecv: return mBuild->GoalPoleReceiveMsg.Original;
+            case kPlayerSeStartSe: return mBuild->PlayerSeStartSe.Original;
+            case kMapAppear: return mBuild->PlayerModelAppear.Original;
+            case kMapMove: return mBuild->CourseSelectMove.Original;
+            case kMapDtor: return mBuild->CourseSelectDtor.Original;
             default: return 0U;
         }
     }
@@ -879,15 +1150,51 @@ class CoopHooks {
             {b.LookAtCalcViewSub.Slot, b.LookAtCalcViewSub.Original, Pc(kV6)},
             {b.StageSceneDelete.Slot, b.StageSceneDelete.Original, Pc(kV8)},
         }};
-        static_assert(kSlotCount == 9U + 15U);
+        static_assert(kSlotCount == 9U + 9U + 3U + 3U + 8U + 8U + 1U + 12U);
         for (uint32_t i = 0; i < b.GrabFilter.size(); ++i) {
             s[9U + i] = {b.GrabFilter[i].Slot, b.GrabFilter[i].Original, Pc(kV7First + i)};
         }
+        s[18U] = {b.PoleMove.Slot, b.PoleMove.Original, Pc(kClimbPole)};
+        s[19U] = {b.RopeMove.Slot, b.RopeMove.Original, Pc(kClimbRope)};
+        s[20U] = {b.TreeAMove.Slot, b.TreeAMove.Original, Pc(kClimbTreeA)};
+        s[21U] = {b.PlayerModelAppear.Slot, b.PlayerModelAppear.Original, Pc(kMapAppear)};
+        s[22U] = {b.CourseSelectMove.Slot, b.CourseSelectMove.Original, Pc(kMapMove)};
+        s[23U] = {b.CourseSelectDtor.Slot, b.CourseSelectDtor.Original, Pc(kMapDtor)};
+        s[24U] = {b.TreeAChildUpdate.Slot, b.TreeAChildUpdate.Original, Pc(kClimbTreeAChild)};
+        s[25U] = {b.TreeACalcAnim.Slot, b.TreeACalcAnim.Original, Pc(kClimbTreeACalcAnim)};
+        s[26U] = {b.TelescopeMove.Slot, b.TelescopeMove.Original, Pc(kTelescopeMove)};
+        s[27U] = {b.TelescopeCalcAnim.Slot, b.TelescopeCalcAnim.Original, Pc(kTelescopeCalcAnim)};
+        s[28U] = {b.StateIsJump.Slot, b.StateIsJump.Original, Pc(kStateIsJump)};
+        s[29U] = {b.LuigiVoiceApply.Slot, b.LuigiVoiceApply.Original, Pc(kVoiceLuigiApply)};
+        s[30U] = {b.MarioVoiceApply.Slot, b.MarioVoiceApply.Original, Pc(kVoiceMarioApply)};
+        s[31U] = {b.KillerGeneratorMove.Slot, b.KillerGeneratorMove.Original, Pc(kKillerGenMove)};
+        s[32U] = {b.DokanMove.Slot, b.DokanMove.Original, Pc(kDokanMove)};
+        s[33U] = {b.DokanReceiveMsg.Slot, b.DokanReceiveMsg.Original, Pc(kDokanReceiveMsg)};
+        s[34U] = {b.DokanWorldWarpMove.Slot, b.DokanWorldWarpMove.Original, Pc(kDokanWorldWarpMove)};
+        s[35U] = {b.DokanWorldWarpReceiveMsg.Slot, b.DokanWorldWarpReceiveMsg.Original, Pc(kDokanWorldWarpReceiveMsg)};
+        s[36U] = {b.WarpCubeMove.Slot, b.WarpCubeMove.Original, Pc(kWarpCubeMove)};
+        s[37U] = {b.WarpCubeReceiveMsg.Slot, b.WarpCubeReceiveMsg.Original, Pc(kWarpCubeReceiveMsg)};
+        s[38U] = {b.WarpDoorMove.Slot, b.WarpDoorMove.Original, Pc(kWarpDoorMove)};
+        s[39U] = {b.WarpDoorReceiveMsg.Slot, b.WarpDoorReceiveMsg.Original, Pc(kWarpDoorReceiveMsg)};
+        s[40U] = {b.ItemStockNrvWait.Slot, b.ItemStockNrvWait.Original, Pc(kItemStockNrvWait)};
+        s[41U] = {b.RopeReceiveMsg.Slot, b.RopeReceiveMsg.Original, Pc(kClimbRopeRecv)};
+        s[42U] = {b.PoleReceiveMsg.Slot, b.PoleReceiveMsg.Original, Pc(kClimbPoleRecv)};
+        s[43U] = {b.TreeAReceiveMsg.Slot, b.TreeAReceiveMsg.Original, Pc(kClimbTreeARecv)};
+        s[44U] = {b.TelescopeReceiveMsg.Slot, b.TelescopeReceiveMsg.Original, Pc(kTelescopeRecv)};
+        s[45U] = {b.TrampolineMove.Slot, b.TrampolineMove.Original, Pc(kTrampolineMove)};
+        s[46U] = {b.TrampolineReceiveMsg.Slot, b.TrampolineReceiveMsg.Original, Pc(kTrampolineRecv)};
+        s[47U] = {b.TrampolineControl.Slot, b.TrampolineControl.Original, Pc(kTrampolineControl)};
+        s[48U] = {b.BlockNoteMove.Slot, b.BlockNoteMove.Original, Pc(kBlockNoteMove)};
+        s[49U] = {b.BlockNoteReceiveMsg.Slot, b.BlockNoteReceiveMsg.Original, Pc(kBlockNoteRecv)};
+        s[50U] = {b.GoalPoleMove.Slot, b.GoalPoleMove.Original, Pc(kGoalPoleMove)};
+        s[51U] = {b.GoalPoleReceiveMsg.Slot, b.GoalPoleReceiveMsg.Original, Pc(kGoalPoleRecv)};
+        s[52U] = {b.PlayerSeStartSe.Slot, b.PlayerSeStartSe.Original, Pc(kPlayerSeStartSe)};
         return s;
     }
 
     void ResetScene() noexcept {
         mRelearn = false;
+        mRelearnNonP2 = 0U;
         mP1 = 0U;
         mScene = 0U;
         mBasis = 0U;
@@ -916,7 +1223,64 @@ class CoopHooks {
         mP1ReviveGraceSteps = 0U;
         mP1TrackPos = {};
         mP1TrackValid = false;
-        mP1LeadSteps = 0U;
+        mP2TrackPos = {};
+        mP2TrackValid = false;
+        mWarpLeader = 0U;
+        mWarpLeaderSec = 0.0F;
+        mWarpJumped = false;
+        mP1WasBound = false;
+        mP2WasBound = false;
+        mWarpCooldownSteps = 0U;
+        mActiveWarpObj = 0U;
+        mActiveWarpBinderOff = 0U;
+        mActiveWarpTouchTimerOff = 0U;
+        mItemStockWaitKeeper = 0U;
+        mReserveReqWaitFrames = 0U;
+        mP1Emitters = {};
+        mP2Emitters = {};
+        mActiveTelescope = 0U;
+        StarboardCtr::SetCoopMotionOwnerPort(0U);
+        mV2PauseSavedLr = 0U;
+        mV2PauseCtrl = 0U;
+        mNonWarpBindObj = {};
+        mTrampolineOwners = {};
+        mGoalPoleObj = 0U;
+        mGoalFirstActor = 0U;
+        mGoalFirstPos = {};
+        mGoalGraceSteps = 0U;
+        mGoalGraceActive = false;
+        mGoalCommitPending = false;
+        mGoalCommitTimeout = 0U;
+        mGoalCommitted = false;
+        mGoalBestY = 0.0F;
+        mPendingBounceVictimActor = 0U;
+        mPendingBounceVictimDelay = 0U;
+        mStepHapticActivity = 0U;
+        mDspHapticMask = 1U;
+        mDspHapticHoldSteps = 0U;
+        mPrevP1GroundedValid = false;
+        mPrevP1Grounded = true;
+        mPrevP2GroundedValid = false;
+        mPrevP2Grounded = true;
+        mP1Activity = 0.0F;
+        mP2Activity = 0.0F;
+        mCamScrollDir = {1.0F, 0.0F, 0.0F};
+        mPrevCamAnchor = {};
+        mHavePrevCamAnchor = false;
+        mCamScrollAccum = 0.0F;
+        mCamScrollValid = false;
+        mP2CrouchJumpHold = 0U;
+        mP2CrouchJumpBits = 0U;
+        mPrevP2CrouchHeld = false;
+        mPrevP2JumpHeld = false;
+        mGlobalPlayerSwappedToP2 = false;
+        mP1SafeGroundPos = {};
+        mP1SafeGroundValid = false;
+        mP2SafeGroundPos = {};
+        mP2SafeGroundValid = false;
+        mReviveTargetPos = {};
+        mReviveTargetValid = false;
+        mWipeoutWakeP1 = false;
         mBubbleActor = 0U;
         mHiddenFrames = 0U;
         mReviveGraceSteps = 0U;
@@ -936,6 +1300,13 @@ class CoopHooks {
         mP2CategoryAdded = 0U;
         mSaveFile = 0U;
         mSaveFileAsked = false;
+        mSeSystem = 0U;
+        mSeSystemAsked = false;
+        mV3SeSystem = 0U;
+        mPitDeathActor = 0U;
+        mPitDeathCanRespawn = false;
+        mPitRespawnPending = false;
+        mDeathRespawnInvulnPending = false;
         mBounceCooldownSteps = 0U;
         mHavePrevPlayerY = false;
         mPrevP1Y = 0.0F;
@@ -944,6 +1315,7 @@ class CoopHooks {
         mBounceBottom = 0U;
         mBounceBottomGrounded = false;
         mBounceFlagActive = false;
+        mBounceSaveFlagSwapped = false;
         mBounceFlagSaved = 0U;
         mP1World = {};
         mMirrorOk = false;
@@ -952,13 +1324,34 @@ class CoopHooks {
         mTickFrame = mFrameNo - 1U;
     }
 
+    void ResetMap() noexcept {
+        mMapP1 = 0U;
+        mMapP2 = 0U;
+        mMapCategoryAdded = 0U;
+        mMapP2Visible = false;
+        mMapSpecialHidden = false;
+        mMapDirX = 1.0F;
+        mMapHaveLastP1X = false;
+        mMapLastP1X = 0.0F;
+        mMapTickPendingNerve = 0U;
+        mMapTickToggleShow = false;
+    }
+
     void ResetHostState() noexcept {
         ResetScene();
+        ResetMap();
         mScope.Forget();
+        SyncHapticMask();
         mTick = {};
         mV3 = {};
         mV8 = {};
         mV3FlagWritten = false;
+        mMapV3 = {};
+        mMapTick = {};
+        mMapDtor = {};
+        mMapV3FlagWritten = false;
+        mMapV3FigureWritten = false;
+        mLastP2CourseFigure = 0xFFU;
     }
 
     template <typename Memory>
@@ -967,6 +1360,14 @@ class CoopHooks {
         const uint32_t hhPtr = app == 0U ? 0U : Word(m, app + kAppHeapHolder);
         const uint32_t hh = hhPtr == 0U ? 0U : Word(m, hhPtr);
         return hh == 0U ? 0U : Word(m, hh + kHeapHolderSceneResource);
+    }
+
+    template <typename Memory>
+    uint32_t CourseSelectResourceHeap(Memory& m) const noexcept {
+        const uint32_t app = App(m);
+        const uint32_t hhPtr = app == 0U ? 0U : Word(m, app + kAppHeapHolder);
+        const uint32_t hh = hhPtr == 0U ? 0U : Word(m, hhPtr);
+        return hh == 0U ? 0U : Word(m, hh + kHeapHolderCourseSelectResource);
     }
 
     [[nodiscard]] uint32_t CategoryNameStr(uint8_t tag) const noexcept {
@@ -989,6 +1390,160 @@ class CoopHooks {
         const uint32_t state = Word(m, actor + kPlayerStateObject);
         const uint32_t counter = state == 0U ? 0U : Word(m, state + 0x10U);
         return counter != 0U && Word(m, counter + 0x04U) != 0U;
+    }
+
+    template <typename Memory>
+    static bool IsStateJump(Memory& m, uint32_t state) noexcept {
+        if (state == 0U) {
+            return false;
+        }
+        uint32_t w1 = 0U;
+        if (!Read(m, state + (kStateIsJumpFlag1 & ~3U), &w1) ||
+            ((w1 >> (8U * (kStateIsJumpFlag1 & 3U))) & 0xFFU) == 0U) {
+            return false;
+        }
+        const uint32_t sub = Word(m, state + kStateIsJumpSub);
+        if (sub == 0U) {
+            return false;
+        }
+        uint32_t w2 = 0U;
+        return Read(m, sub + (kStateIsJumpFlag2 & ~3U), &w2) &&
+               ((w2 >> (8U * (kStateIsJumpFlag2 & 3U))) & 0xFFU) != 0U;
+    }
+
+    template <typename Memory>
+    bool IsActorGrounded(Memory& m, uint32_t actor) const noexcept {
+        if (actor == 0U || IsActorDeadOrMissed(m, actor)) {
+            return false;
+        }
+        if (IsStateJump(m, Word(m, actor + kPlayerStateObject))) {
+            return false;
+        }
+        sc::Vec3 vel{};
+        if (ReadPlayerVelocity(m, actor, &vel)) {
+            return std::fabs(vel.y) < 1.0F;
+        }
+        if (const uint32_t t = TransAddr(m, actor); t != 0U) {
+            const float y = ReadVec(m, t).y;
+            if (actor == mP1 && mP1HaveLastPos) {
+                return std::fabs(y - mP1LastPos.y) < 1.0F;
+            }
+            if (actor == mP2 && mHaveLastPos) {
+                return std::fabs(y - mLastPos.y) < 1.0F;
+            }
+        }
+        return true;
+    }
+
+    template <typename Memory>
+    static bool IsActorBound(Memory& m, uint32_t actor) noexcept {
+        return actor != 0U && Word(m, actor + kPlayerBindRecvSensor) != 0U;
+    }
+
+    void MarkNonWarpBind(uint32_t actor, uint32_t obj) noexcept {
+        if (actor == mP1 && mP1 != 0U) {
+            mNonWarpBindObj[0] = obj;
+        } else if (actor == mP2 && mP2 != 0U) {
+            mNonWarpBindObj[1] = obj;
+        }
+    }
+
+    void ClearNonWarpBind(uint32_t actor) noexcept {
+        if (actor == mP1 && mP1 != 0U) {
+            mNonWarpBindObj[0] = 0U;
+        } else if (actor == mP2 && mP2 != 0U) {
+            mNonWarpBindObj[1] = 0U;
+        }
+    }
+
+    template <typename Memory>
+    bool IsActorInWarpBind(Memory& m, uint32_t actor) noexcept {
+        if (!IsActorBound(m, actor)) {
+            ClearNonWarpBind(actor);
+            return false;
+        }
+        const std::size_t idx = (actor == mP2) ? 1U : 0U;
+        return mNonWarpBindObj[idx] == 0U;
+    }
+
+    template <typename Memory>
+    uint32_t SenderActorFromMsg(Memory& m, uint32_t senderSensor) const noexcept {
+        const uint32_t host = IsAlignedPtr(senderSensor) ? Word(m, senderSensor + kSensorHostActor) : 0U;
+        if (host != 0U && (host == mP1 || host == mP2)) {
+            return host;
+        }
+        if (senderSensor != 0U && (senderSensor == mP1 || senderSensor == mP2)) {
+            return senderSensor;
+        }
+        if (mScope.TopId() == mP2 && mP2 != 0U) {
+            return mP2;
+        }
+        if (mScope.TopId() == mP1 && mP1 != 0U) {
+            return mP1;
+        }
+        return 0U;
+    }
+
+    template <typename Memory>
+    float ActorTorsoOffset(Memory& m, uint32_t actor) const noexcept {
+        return IsActorMini(m, actor) ? 56.0F : 84.0F;
+    }
+
+    [[nodiscard]] float LeadDuration() const noexcept {
+        return mConfig.P1WarpLeadSteps > 0U
+                   ? static_cast<float>(mConfig.P1WarpLeadSteps) * mConfig.GameStepSeconds
+                   : mConfig.P1WarpLeadSeconds;
+    }
+
+    template <typename Memory>
+    void RestoreGlobalPlayerToP1(Memory& m) noexcept {
+        if (mBuild == nullptr || mP1 == 0U) {
+            mGlobalPlayerSwappedToP2 = false;
+            return;
+        }
+        if (mScope.Depth() == 0U) {
+            if (const uint32_t app = App(m); app != 0U) {
+                if (Word(m, app + kAppPlayerActor) == mP2) {
+                    (void)m.Write32(app + kAppPlayerActor, mP1);
+                }
+            }
+        }
+        mGlobalPlayerSwappedToP2 = false;
+    }
+
+    template <typename Memory>
+    void SyncGlobalPlayer(Memory& m) noexcept {
+        if (mBuild == nullptr || mP1 == 0U || mScope.Depth() > 0U) {
+            return;
+        }
+        const uint32_t app = App(m);
+        if (app == 0U) {
+            return;
+        }
+        const bool p2Alive =
+            mP2 != 0U && mP2State == P2State::Active && !IsActorDeadOrMissed(m, mP2);
+        const bool warpObjHoldingP2 =
+            mActiveWarpObj != 0U && mActiveWarpBinderOff != 0U && p2Alive &&
+            Word(m, mP2 + kPlayerBinder) != 0U &&
+            Word(m, mActiveWarpObj + mActiveWarpBinderOff) == Word(m, mP2 + kPlayerBinder);
+        const bool p2Warping =
+            (mWarpLeader == 2U) && p2Alive &&
+            (IsActorInWarpBind(m, mP2) || mWantP1Warp || warpObjHoldingP2);
+        const bool goalHoldingP2 =
+            mGoalPoleObj != 0U && p2Alive && Word(m, mP2 + kPlayerBinder) != 0U &&
+            Word(m, mGoalPoleObj + kGoalPoleBinder) == Word(m, mP2 + kPlayerBinder);
+        const bool wantP2 = (mP1Bubbled && p2Alive) || p2Warping || goalHoldingP2;
+        if (wantP2) {
+            if (Word(m, app + kAppPlayerActor) != mP2) {
+                (void)m.Write32(app + kAppPlayerActor, mP2);
+            }
+            mGlobalPlayerSwappedToP2 = true;
+        } else {
+            if (Word(m, app + kAppPlayerActor) == mP2) {
+                (void)m.Write32(app + kAppPlayerActor, mP1);
+            }
+            mGlobalPlayerSwappedToP2 = false;
+        }
     }
 
     template <std::size_t N>
@@ -1015,9 +1570,24 @@ class CoopHooks {
         }
         (void)TakePendingEnd(m);
         ++mFrameNo;
+        for (auto& e : mTrampolineOwners) {
+            if (e.Ttl > 0U && --e.Ttl == 0U) {
+                e.Obj = 0U;
+                e.Owner = 0U;
+            }
+        }
+        if (mStepHapticActivity == 0U) {
+            if (mDspHapticHoldSteps > 0U) {
+                --mDspHapticHoldSteps;
+            } else {
+                mDspHapticMask = mP1Bubbled ? 2U : 1U;
+            }
+        }
+        mStepHapticActivity = 0U;
         if (mScope.Depth() > 0U) {
             (void)mScope.EndFrame(m);
         }
+        SyncHapticMask();
         const bool p2Out = mP2 != 0U && mP2State == P2State::Active;
         if (!mEnabled && !p2Out) {
             return original;
@@ -1032,10 +1602,42 @@ class CoopHooks {
     template <typename Memory>
     uint32_t OnV2(uint32_t* r, Memory& m) noexcept {
         const uint32_t self = r[0];
+        if (mP2 != 0U && Live() && self != 0U && self == Controller0(m) && CourseAlive(m) &&
+            CurrentSceneNerve(m) == mBuild->CourseNervePlay + 0x10U && mV2PauseSavedLr == 0U) {
+            // While paused, merge P2's full pad (stick + D-pad + buttons) into Controller0
+            // right after Controller0::sample so P2 drives P1's exact native Pause pipeline.
+            mV2PauseSavedLr = r[14];
+            mV2PauseCtrl = self;
+            r[14] = Pc(kV2AfterP1Sample);
+            return mBuild->CtrlSample.Original;
+        }
         if (mShadow == 0U || self != mShadow) {
             return mBuild->CtrlSample.Original;
         }
-        const Port1Frame in = Live() ? mPort1 : Port1Frame{};
+        Port1Frame in = Live() ? mPort1 : Port1Frame{};
+        // 1-step CrouchJumpBuffer for P2 running Long Jumps (ZL/L + A/B pressed together):
+        // lets crouch register on step 0 and jump trigger on step 1 without delaying single L taps
+        // or interfering with L+R manual bubble or mid-air ground pounds.
+        constexpr uint32_t kGameL = 0x2000U;
+        constexpr uint32_t kGameR = 0x4000U;
+        constexpr uint32_t kGameJump = 0x3U;
+        const bool crouchNow = (in.GameBits & kGameL) != 0U;
+        const bool jumpNow = (in.GameBits & kGameJump) != 0U;
+        const bool rNow = (in.GameBits & kGameR) != 0U;
+        if (mP2CrouchJumpHold > 0U) {
+            in.GameBits |= mP2CrouchJumpBits;
+            mP2CrouchJumpHold = 0U;
+            mP2CrouchJumpBits = 0U;
+        } else if (mP2 != 0U && mP2State == P2State::Active && InPlay(m) && !rNow &&
+                   crouchNow && !mPrevP2CrouchHeld && jumpNow && !mPrevP2JumpHeld &&
+                   std::hypot(in.StickX, in.StickY) > 0.25F && IsActorGrounded(m, mP2)) {
+            mP2CrouchJumpBits = in.GameBits & kGameJump;
+            mP2CrouchJumpHold = 1U;
+            in.GameBits &= ~kGameJump;
+        }
+        mPrevP2CrouchHeld = crouchNow;
+        mPrevP2JumpHeld = jumpNow;
+
         bool ok = m.Write32(self + kCtrlHold, in.GameBits) &&
                   m.Write32(self + kCtrlStickX, std::bit_cast<uint32_t>(in.StickX)) &&
                   m.Write32(self + kCtrlStickY, std::bit_cast<uint32_t>(in.StickY));
@@ -1043,6 +1645,37 @@ class CoopHooks {
             ok = m.Write32(self + a, 0U);
         }
         return r[14];
+    }
+
+    template <typename Memory>
+    uint32_t OnV2AfterP1Sample(uint32_t* r, Memory& m) noexcept {
+        (void)r;
+        const uint32_t resume = mV2PauseSavedLr;
+        const uint32_t ctrl = mV2PauseCtrl;
+        mV2PauseSavedLr = 0U;
+        mV2PauseCtrl = 0U;
+        if (ctrl != 0U && Live()) {
+            const uint32_t p1Hold = Word(m, ctrl + kCtrlHold);
+            const float p1Sx = std::bit_cast<float>(Word(m, ctrl + kCtrlStickX));
+            const float p1Sy = std::bit_cast<float>(Word(m, ctrl + kCtrlStickY));
+            uint32_t p2Bits = mPort1.GameBits;
+            if (mPort1.StickY > 0.35F) {
+                p2Bits |= 0x100000U; // Circle Pad Up
+            } else if (mPort1.StickY < -0.35F) {
+                p2Bits |= 0x200000U; // Circle Pad Down
+            }
+            if (mPort1.StickX < -0.35F) {
+                p2Bits |= 0x400000U; // Circle Pad Left
+            } else if (mPort1.StickX > 0.35F) {
+                p2Bits |= 0x800000U; // Circle Pad Right
+            }
+            (void)m.Write32(ctrl + kCtrlHold, p1Hold | p2Bits);
+            if (std::hypot(p1Sx, p1Sy) < 0.20F && std::hypot(mPort1.StickX, mPort1.StickY) >= 0.20F) {
+                (void)m.Write32(ctrl + kCtrlStickX, std::bit_cast<uint32_t>(mPort1.StickX));
+                (void)m.Write32(ctrl + kCtrlStickY, std::bit_cast<uint32_t>(mPort1.StickY));
+            }
+        }
+        return resume;
     }
 
     // ------------------------------------------------------------ tick
@@ -1068,34 +1701,50 @@ class CoopHooks {
     }
 
     template <typename Memory>
+    uint32_t CheckPostLoadPointers(uint32_t* r, Memory& m) noexcept {
+        if (mSaveFile == 0U && !mSaveFileAsked && mP2 != 0U && mP1Luigi != mP2Luigi &&
+            mBuild->GetGameDataHolderPc != 0U && mBuild->GetCurrentSaveFilePc != 0U) {
+            mSaveFileAsked = true;
+            return Call0(mTick, r, mBuild->GetGameDataHolderPc, kTickAfterHolder);
+        }
+        if (mSeSystem == 0U && !mSeSystemAsked && mP2 != 0U && mP1Luigi != mP2Luigi &&
+            mBuild->GetSeSystemPc != 0U) {
+            mSeSystemAsked = true;
+            return Call0(mTick, r, mBuild->GetSeSystemPc, kTickAfterSeSystem);
+        }
+        return P2Checks(r, m);
+    }
+
+    template <typename Memory>
     uint32_t OnTick(uint32_t index, uint32_t* r, Memory& m) noexcept {
         switch (index) {
             case kTickAfterShadow:
                 (void)mTick.Returned(r);
-                // After a load the save file is not known (it is no part of
-                // the block): ask the game once, as the spawn did, so each
-                // player keeps its own character's animations and voice.
-                if (mSaveFile == 0U && !mSaveFileAsked && mP2 != 0U && mP1Luigi != mP2Luigi &&
-                    mBuild->GetGameDataHolderPc != 0U && mBuild->GetCurrentSaveFilePc != 0U) {
-                    mSaveFileAsked = true;
-                    return Call0(mTick, r, mBuild->GetGameDataHolderPc, kTickAfterHolder);
-                }
-                return P2Checks(r, m);
+                // After a load the save file and SeSystem are not known (not part
+                // of the block): ask the game once, as the spawn did, so each
+                // player keeps its own character's animations and authentic voice.
+                return CheckPostLoadPointers(r, m);
             case kTickAfterHolder: {
                 const uint32_t holder = mTick.Returned(r);
                 if (holder == 0U) {
-                    return P2Checks(r, m);
+                    return CheckPostLoadPointers(r, m);
                 }
                 const uint32_t a[] = {holder};
                 return Call(mTick, r, mBuild->GetCurrentSaveFilePc, kTickAfterSaveFile, a);
             }
             case kTickAfterSaveFile:
                 mSaveFile = mTick.Returned(r);
+                return CheckPostLoadPointers(r, m);
+            case kTickAfterSeSystem: {
+                const uint32_t sys = mTick.Returned(r);
+                mSeSystem = (sys != 0U && (sys & 3U) == 0U) ? sys : 0U;
                 return P2Checks(r, m);
-            case kTickAfterBounceSe:
+            }
+            case kTickAfterPitFallSe:
                 (void)mTick.Returned(r);
                 EndBounceCharFlag(m);
-                return BounceStepSquishSe(r, m);
+                mPitDeathActor = 0U;
+                return HideIfWanted(r, m);
             case kTickAfterSquishSe:
                 (void)mTick.Returned(r);
                 EndBounceCharFlag(m);
@@ -1104,20 +1753,33 @@ class CoopHooks {
                 (void)mTick.Returned(r);
                 EndBounceCharFlag(m);
                 return ContinueP2PitCheck(r, m);
+            case kTickAfterDelayedSquishSe:
+                (void)mTick.Returned(r);
+                EndBounceCharFlag(m);
+                return ContinueP2PitCheck(r, m);
             case kTickAfterArea: {
                 if (mTick.Returned(r) != 0U) {
                     ++mStats.DeathAreaAhead;
-                    mWantBubble = true;
-                    mPendingBubbleReason = BubbleReason::Rescue;
+                    ++mStats.DeadSeen;
+                    mPitDeathActor = mP2;
+                    return BeginPitDeath(r, m);
+                }
+                if (mHaveLastPos && IsActorGrounded(m, mP2)) {
+                    mP2SafeGroundPos = mLastPos;
+                    mP2SafeGroundValid = true;
                 }
                 return CheckP1Pit(r, m);
             }
             case kTickAfterP1Area: {
                 if (mTick.Returned(r) != 0U && mP2State == P2State::Active && !mWantBubble &&
-                    !mP1Bubbled && Live() && !mSitsOut) {
+                    !mP1Bubbled && Live() && !mSitsOut && !IsActorDeadOrMissed(m, mP2)) {
                     ++mStats.DeathAreaAhead;
-                    mWantP1Bubble = true;
-                    mPendingBubbleReason = BubbleReason::Rescue;
+                    mPitDeathActor = mP1;
+                    return BeginPitDeath(r, m);
+                }
+                if (mP1HaveLastPos && IsActorGrounded(m, mP1)) {
+                    mP1SafeGroundPos = mP1LastPos;
+                    mP1SafeGroundValid = true;
                 }
                 return CheckP2Dead(r, m);
             }
@@ -1149,9 +1811,10 @@ class CoopHooks {
                                                     ? mPendingBubbleReason
                                                     : (Live() ? BubbleReason::Rescue : BubbleReason::Waiting);
                 // Keep real 3D Mario/Luigi visible while floating in a live bubble
-                // during active play; hide immediately if unjoined, sitting out, or cutscene.
+                // during active play; hide immediately during pit-death respawn wait,
+                // or when unjoined, sitting out, or cutscene.
                 const bool hudActive = hidingP1 ? InActiveCoursePlayNerve(m) : InActiveHudPlay(m);
-                if (!hidingP1 && (nextReason == BubbleReason::Waiting || mSitsOut || !hudActive)) {
+                if (mPitRespawnPending || (!hidingP1 && (nextReason == BubbleReason::Waiting || mSitsOut || !hudActive))) {
                     if (const uint32_t mh = Word(m, targetActor + kPlayerModelHolder); mh != 0U) {
                         if (const uint32_t hideFn = Virtual(m, mh, kModelHolderHideSlot); hideFn != 0U) {
                             const uint32_t a[] = {mh};
@@ -1197,13 +1860,52 @@ class CoopHooks {
             case kTickAfterAlive: {
                 (void)mTick.Returned(r);
                 const uint32_t targetActor = mBubbleActor != 0U ? mBubbleActor : mP2;
-                if (const uint32_t mh = Word(m, targetActor + kPlayerModelHolder); mh != 0U) {
-                    if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
-                        const uint32_t a[] = {mh};
-                        return Call(mTick, r, showFn, kTickAfterShowModel, a);
+                // Re-apply safe grounded pop position and zero BOTH PoseKeeper + PlayerProperty
+                // velocity after makeActorAlive so pit-fall velocity cannot tunnel through beams.
+                if (mReviveTargetValid && targetActor != 0U) {
+                    (void)SetPlayerPos(m, targetActor, mReviveTargetPos, true);
+                    mReviveTargetValid = false;
+                }
+                if (targetActor != 0U) {
+                    // Clear LiveActor no-collide byte (+0x56) and miss dead counter ([state+0x10]+4).
+                    uint32_t ncWord = 0U;
+                    if (Read(m, targetActor + (kActorNoCollideFlag & ~3U), &ncWord)) {
+                        const uint32_t shift = 8U * (kActorNoCollideFlag & 3U);
+                        (void)m.Write32(targetActor + (kActorNoCollideFlag & ~3U),
+                                        ncWord & ~(0xFFU << shift));
+                    }
+                    if (const uint32_t st = Word(m, targetActor + kPlayerStateObject); st != 0U) {
+                        if (const uint32_t ctr = Word(m, st + 0x10U); ctr != 0U) {
+                            (void)m.Write32(ctr + 0x04U, 0U);
+                        }
+                    }
+                    if (mBuild->ColliderResetPc != 0U) {
+                        const uint32_t collider = Word(m, targetActor + kActorCollider);
+                        if (IsAlignedPtr(collider)) {
+                            const uint32_t a[] = {collider};
+                            return Call(mTick, r, mBuild->ColliderResetPc, kTickAfterColliderReset, a);
+                        }
                     }
                 }
-                return CompleteTickAlive(r, m);
+                return ContinueTickAfterColliderReset(r, m);
+            }
+            case kTickAfterColliderReset: {
+                (void)mTick.Returned(r);
+                return ContinueTickAfterColliderReset(r, m);
+            }
+            case kTickAfterWipeoutDec: {
+                (void)mTick.Returned(r);
+                if (mWipeoutWakeP1) {
+                    mWipeoutWakeP1 = false;
+                    RestoreGlobalPlayerToP1(m);
+                    mBubbleActor = mP1;
+                    const uint32_t a[] = {mP1};
+                    return Call(mTick, r, Virtual(m, mP1, kActorMakeAliveSlot), kTickAfterAlive, a);
+                }
+                if (mBuild->RefreshLivesHudPc != 0U && InPlay(m)) {
+                    return Call0(mTick, r, mBuild->RefreshLivesHudPc, kTickAfterRefreshLives);
+                }
+                return FinishTick(r, m);
             }
             case kTickAfterShowModel: {
                 (void)mTick.Returned(r);
@@ -1229,6 +1931,28 @@ class CoopHooks {
             }
             case kTickAfterLives: {
                 const auto lives = static_cast<int32_t>(mTick.Returned(r));
+                if (mPitDeathActor != 0U) {
+                    if (mPitDeathActor == mP1) {
+                        if (lives <= 1) {
+                            // No spare life left to respawn P1 (and P2 cannot grab goals/pipes),
+                            // so let SM3DL handle P1's native pit death instead of softlocking.
+                            mPitDeathActor = 0U;
+                            mPitDeathCanRespawn = false;
+                            return CheckP2Dead(r, m);
+                        }
+                        ++mStats.DeadSeen;
+                        mPitDeathCanRespawn = true;
+                        ++mStats.LivesCharged;
+                        return Call0(mTick, r, mBuild->DecLivesPc, kTickAfterDec);
+                    }
+                    // P2 pit death: deduct 1 life immediately; respawn ONLY if lives > 0 after.
+                    mPitDeathCanRespawn = (lives > 1);
+                    if (lives > 0) {
+                        ++mStats.LivesCharged;
+                        return Call0(mTick, r, mBuild->DecLivesPc, kTickAfterDec);
+                    }
+                    return FinishPitDeathCharge(r, m);
+                }
                 if (lives <= 1) {
                     return HideIfWanted(r, m);
                 }
@@ -1240,13 +1964,99 @@ class CoopHooks {
                 if (mBuild->RefreshLivesHudPc != 0U && InPlay(m)) {
                     return Call0(mTick, r, mBuild->RefreshLivesHudPc, kTickAfterRefreshLives);
                 }
+                if (mPitDeathActor != 0U) {
+                    return FinishPitDeathCharge(r, m);
+                }
                 return HideIfWanted(r, m);
             case kTickAfterRefreshLives:
                 (void)mTick.Returned(r);
+                if (mPitDeathActor != 0U) {
+                    return FinishPitDeathCharge(r, m);
+                }
                 return HideIfWanted(r, m);
             default:
                 return 0U;
         }
+    }
+
+    template <typename Memory>
+    uint32_t ContinueTickAfterColliderReset(uint32_t* r, Memory& m) noexcept {
+        const uint32_t targetActor = mBubbleActor != 0U ? mBubbleActor : mP2;
+        if (const uint32_t mh = Word(m, targetActor + kPlayerModelHolder); mh != 0U) {
+            if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
+                const uint32_t a[] = {mh};
+                return Call(mTick, r, showFn, kTickAfterShowModel, a);
+            }
+        }
+        return CompleteTickAlive(r, m);
+    }
+
+    template <typename Memory>
+    uint32_t BeginPitDeath(uint32_t* r, Memory& m) noexcept {
+        if (mBuild->GetLivesPc != 0U) {
+            return Call0(mTick, r, mBuild->GetLivesPc, kTickAfterLives);
+        }
+        mPitDeathCanRespawn = true;
+        return FinishPitDeathCharge(r, m);
+    }
+
+    template <typename Memory>
+    void RequestShrinkToMini(Memory& m, uint32_t actor) noexcept {
+        if (actor == 0U) {
+            return;
+        }
+        const uint32_t holder = Word(m, actor + kPlayerStateHolder);
+        const uint32_t figDir = holder == 0U ? 0U : Word(m, holder + kStateHolderFigureDirector);
+        if (figDir == 0U) {
+            return;
+        }
+        if (Word(m, figDir) == kFigureMini) {
+            return;
+        }
+        uint32_t changeWord = 0U;
+        if (!Read(m, figDir + kFigureChangeTypeOffset, &changeWord)) {
+            return;
+        }
+        // Set mNextFigure = kFigureMini and mChangeType = 1 (silent instant change) so
+        // PlayerFigureDirector::update + PlayerFigureChanger::update cleanly switch the
+        // player and 3D model to Small on the next frame with zero damage-shrink flash.
+        (void)m.Write32(figDir + kFigureNextOffset, kFigureMini);
+        (void)m.Write32(figDir + kFigureChangeTypeOffset, (changeWord & ~0xFFU) | 1U);
+        if (actor == mP2) {
+            mLastP2CourseFigure = static_cast<uint8_t>(kFigureMini);
+        }
+    }
+
+    template <typename Memory>
+    uint32_t FinishPitDeathCharge(uint32_t* r, Memory& m) noexcept {
+        const uint32_t actor = mPitDeathActor;
+        if (actor == 0U) {
+            return HideIfWanted(r, m);
+        }
+        RequestShrinkToMini(m, actor);
+        if (actor == mP2) {
+            mWantBubble = true;
+            mPendingBubbleReason = BubbleReason::Death;
+            mDied = false; // life was already deducted immediately on pit death
+            mPitRespawnPending = mPitDeathCanRespawn;
+            mDeathRespawnInvulnPending = mPitDeathCanRespawn;
+            if (!mPitDeathCanRespawn) {
+                mSitsOut = true;
+                ++mStats.SatOut;
+            }
+        } else {
+            mWantP1Bubble = true;
+            mPendingBubbleReason = BubbleReason::Death;
+            mP1Died = false; // life was already deducted immediately on pit death
+            mPitRespawnPending = mPitDeathCanRespawn;
+            mDeathRespawnInvulnPending = mPitDeathCanRespawn;
+        }
+        if (const uint32_t pc = CallPlayerSe(r, m, actor, "SePvFallDown", kTickAfterPitFallSe);
+            pc != 0U) {
+            return pc;
+        }
+        mPitDeathActor = 0U;
+        return HideIfWanted(r, m);
     }
 
     template <typename Memory>
@@ -1277,36 +2087,44 @@ class CoopHooks {
                             ? mPendingBubbleReason
                             : (Live() ? BubbleReason::Rescue : BubbleReason::Waiting);
         mPendingBubbleReason = BubbleReason::None;
-        // Anchor the floating bubble at the bubbled player's position (or above partner when waiting).
-        const uint32_t partT = TransAddr(m, partnerActor);
-        const uint32_t targT = TransAddr(m, targetActor);
-        const float torsoOff = IsActorMini(m, targetActor) ? 52.0F : 76.0F;
-        if (partT != 0U) {
-            const sc::Vec3 partner = ReadVec(m, partT);
-            mBubbleAnchorP1Y = partner.y;
-            if (mBubbleReason == BubbleReason::Waiting || targT == 0U) {
-                mBubblePos = partner;
-                mBubblePos.y += mConfig.BubbleHoverHeight;
+        // During a 2.0s pit-death hide (or sitting out), show NO mid-fall bubble yet.
+        if (mPitRespawnPending || mSitsOut) {
+            mBubblePosValid = false;
+            mBubbleRenderPosValid = false;
+        } else {
+            // Anchor the floating bubble at the bubbled player's position (or above partner when waiting).
+            const uint32_t partT = TransAddr(m, partnerActor);
+            const uint32_t targT = TransAddr(m, targetActor);
+            const float torsoOff = ActorTorsoOffset(m, targetActor);
+            if (partT != 0U) {
+                const sc::Vec3 partner = ReadVec(m, partT);
+                mBubbleAnchorP1Y = partner.y;
+                if (mBubbleReason == BubbleReason::Waiting || targT == 0U) {
+                    mBubblePos = partner;
+                    mBubblePos.y += mConfig.BubbleHoverHeight;
+                    mBubblePosValid = true;
+                }
+            }
+            if (mBubbleReason != BubbleReason::Waiting && targT != 0U) {
+                mBubblePos = ReadVec(m, targT);
+                mBubblePos.y += torsoOff;
                 mBubblePosValid = true;
             }
+            mBubbleRenderPos = mBubblePos;
+            mBubbleRenderPosValid = mBubblePosValid;
+            if (!modelHidden && mBubbleReason != BubbleReason::Waiting && mBubbleRenderPosValid) {
+                sc::Vec3 modelPos = mBubbleRenderPos;
+                modelPos.y -= torsoOff;
+                SyncActiveModelPos(m, targetActor, modelPos);
+            }
         }
-        if (mBubbleReason != BubbleReason::Waiting && targT != 0U) {
-            mBubblePos = ReadVec(m, targT);
-            mBubblePos.y += torsoOff;
-            mBubblePosValid = true;
-        }
-        mBubbleRenderPos = mBubblePos;
-        mBubbleRenderPosValid = mBubblePosValid;
-        if (!modelHidden && mBubbleReason != BubbleReason::Waiting && mBubbleRenderPosValid) {
-            sc::Vec3 modelPos = mBubbleRenderPos;
-            modelPos.y -= torsoOff;
-            SyncActiveModelPos(m, targetActor, modelPos);
-        }
+        SyncGlobalPlayer(m);
         mHavePrevPlayerY = false;
         mHiddenFrames = 0U;
         ++mStats.Hidden;
+        const uint8_t bubbleMask = (targetActor == mP2 && mP2 != 0U) ? 2U : 1U;
         if (mBubbleReason == BubbleReason::Manual) {
-            EmitEvent(CoopEvent::ManualBubble);
+            EmitEvent(CoopEvent::ManualBubble, bubbleMask);
             if (targetActor != 0U) {
                 if (const uint32_t pc =
                         CallPlayerSe(r, m, targetActor, "SeSyItemGoIntoStock", kTickAfterBubbleEnterSe);
@@ -1315,9 +2133,9 @@ class CoopHooks {
                 }
             }
         } else if (mBubbleReason == BubbleReason::Death) {
-            EmitEvent(CoopEvent::DeathBubble);
+            EmitEvent(CoopEvent::DeathBubble, bubbleMask);
         } else if (mBubbleReason == BubbleReason::Rescue) {
-            EmitEvent(CoopEvent::RescueBubble);
+            EmitEvent(CoopEvent::RescueBubble, bubbleMask);
         }
         return FinishTick(r, m);
     }
@@ -1327,8 +2145,12 @@ class CoopHooks {
         const uint32_t targetActor = mBubbleActor != 0U ? mBubbleActor : mP2;
         const bool revivingP1 = (targetActor == mP1);
         const bool wasDead = revivingP1 ? mP1Died : mDied;
-        const bool grantInvuln = wasDead || mBubbleReason == BubbleReason::Death ||
-                                 mBubbleReason == BubbleReason::Rescue;
+        // Grant post-pop invulnerability blink ONLY on Death respawn (never on join,
+        // manual bubble, or leash/off-screen rescue pops).
+        const bool grantInvuln = wasDead || mDeathRespawnInvulnPending ||
+                                 mBubbleReason == BubbleReason::Death;
+        mPitRespawnPending = false;
+        mDeathRespawnInvulnPending = false;
         if (revivingP1) {
             mP1Bubbled = false;
             mWantP1Bubble = false;
@@ -1351,12 +2173,15 @@ class CoopHooks {
         mBubbleReason = BubbleReason::None;
         mBubblePosValid = false;
         mBubbleRenderPosValid = false;
+        SyncGlobalPlayer(m);
         ++mStats.Revived;
         mHavePrevPlayerY = false;
         if (grantInvuln && mConfig.ReviveInvulnSteps > 0U) {
             GrantActorInvuln(m, targetActor, mConfig.ReviveInvulnSteps);
         }
-        EmitEvent(mLastPopByTouch ? CoopEvent::PoppedByTouch : CoopEvent::PoppedByButton);
+        const uint8_t popMask =
+            mLastPopByTouch ? 3U : ((targetActor == mP2 && mP2 != 0U) ? 2U : 1U);
+        EmitEvent(mLastPopByTouch ? CoopEvent::PoppedByTouch : CoopEvent::PoppedByButton, popMask);
         if (targetActor != 0U) {
             if (const uint32_t pc =
                     CallPlayerSe(r, m, targetActor, "SeSyItemGoOutOfStock", kTickAfterBubblePopSe);
@@ -1380,6 +2205,97 @@ class CoopHooks {
         if (mCourseIntroHudSteps > 0U && InPlay(m)) {
             --mCourseIntroHudSteps;
         }
+        if (mWarpCooldownSteps > 0U) {
+            --mWarpCooldownSteps;
+        }
+        if (mP2State == P2State::Active && InPlay(m)) {
+            if (const uint32_t holder = Word(m, mP2 + kPlayerStateHolder); holder != 0U) {
+                if (const uint32_t figDir = Word(m, holder + kStateHolderFigureDirector); figDir != 0U) {
+                    const uint32_t fig = Word(m, figDir);
+                    if (fig <= 6U) {
+                        mLastP2CourseFigure = static_cast<uint8_t>(fig);
+                    }
+                }
+            }
+        }
+        // Fallback grounded-edge haptic attribution for builds without PlayerSeStartSe (KR).
+        if (InPlay(m)) {
+            const bool p1G = !mP1Bubbled && IsActorGrounded(m, mP1);
+            const bool p2G = mP2State == P2State::Active && IsActorGrounded(m, mP2);
+            if (mPrevP1GroundedValid && p1G != mPrevP1Grounded && !mP1Bubbled) {
+                NotePlayerHapticActivity(1U);
+            }
+            if (mPrevP2GroundedValid && p2G != mPrevP2Grounded && mP2State == P2State::Active) {
+                NotePlayerHapticActivity(2U);
+            }
+            mPrevP1Grounded = p1G;
+            mPrevP1GroundedValid = true;
+            mPrevP2Grounded = p2G;
+            mPrevP2GroundedValid = true;
+        }
+        // 3D World GoalPole dual-player grace window (~2.5s): hold the first grabber
+        // safely clinging on the pole so the second player can jump for the top too,
+        // then commit cleanly with zero softlock risk.
+        if (mGoalGraceActive) {
+            const uint32_t partner = (mGoalFirstActor == mP1) ? mP2 : mP1;
+            const bool partnerAlive =
+                partner != 0U && Live() && !mSitsOut &&
+                ((partner == mP1) ? !mP1Bubbled : (mP2State == P2State::Active)) &&
+                !IsActorDeadOrMissed(m, partner);
+            if (!InActiveCoursePlayNerve(m) || mGoalPoleObj == 0U || mGoalFirstActor == 0U) {
+                mGoalGraceActive = false;
+                mGoalCommitPending = false;
+            } else if (!partnerAlive || mGoalGraceSteps == 0U) {
+                mGoalGraceActive = false;
+                mGoalCommitPending = true;
+                mGoalCommitTimeout = 15U;
+                sc::Vec3 commitPos = mGoalFirstPos;
+                if (const uint32_t poleT = TransAddr(m, mGoalPoleObj); poleT != 0U) {
+                    const sc::Vec3 polePos = ReadVec(m, poleT);
+                    commitPos.x = polePos.x;
+                    commitPos.z = polePos.z;
+                }
+                commitPos.y = mGoalBestY;
+                (void)SetPlayerPos(m, mGoalFirstActor, commitPos, true);
+                WritePlayerVelocity(m, mGoalFirstActor, sc::Vec3{0.0F, -1.0F, 0.0F});
+            } else {
+                --mGoalGraceSteps;
+                (void)SetPlayerPos(m, mGoalFirstActor, mGoalFirstPos, true);
+                GrantActorInvuln(m, mGoalFirstActor, 15U);
+            }
+        } else if (mGoalCommitPending) {
+            if (mGoalCommitted || !InActiveCoursePlayNerve(m) || mGoalPoleObj == 0U ||
+                mGoalFirstActor == 0U || mGoalCommitTimeout == 0U) {
+                mGoalCommitPending = false;
+            } else {
+                --mGoalCommitTimeout;
+                sc::Vec3 commitPos = mGoalFirstPos;
+                if (const uint32_t poleT = TransAddr(m, mGoalPoleObj); poleT != 0U) {
+                    const sc::Vec3 polePos = ReadVec(m, poleT);
+                    commitPos.x = polePos.x;
+                    commitPos.z = polePos.z;
+                }
+                commitPos.y = mGoalBestY;
+                (void)SetPlayerPos(m, mGoalFirstActor, commitPos, true);
+                WritePlayerVelocity(m, mGoalFirstActor, sc::Vec3{0.0F, -1.0F, 0.0F});
+            }
+        }
+        if (mActiveWarpObj != 0U && !mWantWarp && !mWantP1Warp && !mP1WasBound && !mP2WasBound &&
+            mWarpLeader == 0U && !IsActorBound(m, mP1) && !IsActorBound(m, mP2) &&
+            (mActiveWarpBinderOff == 0U || Word(m, mActiveWarpObj + mActiveWarpBinderOff) == 0U)) {
+            mActiveWarpObj = 0U;
+            mActiveWarpBinderOff = 0U;
+            mActiveWarpTouchTimerOff = 0U;
+        }
+        if (StarboardCtr::CoopReserveItemRequester() == 2U) {
+            if (++mReserveReqWaitFrames > 8U) {
+                StarboardCtr::SetCoopReserveItemRequester(0U);
+                mReserveReqWaitFrames = 0U;
+            }
+        } else {
+            mReserveReqWaitFrames = 0U;
+        }
+        SyncGlobalPlayer(m);
         const uint32_t shadowHold = Word(m, mShadow + kCtrlHold);
         const bool manualChordHeld = (shadowHold & kGameBubbleChordMask) == kGameBubbleChordMask;
         const bool manualChordRising = manualChordHeld && !mPrevManualBubbleChord;
@@ -1391,22 +2307,36 @@ class CoopHooks {
         const bool p1ManualChordRising = p1ManualChordHeld && !mPrevP1ManualBubbleChord;
         mPrevP1ManualBubbleChord = p1ManualChordHeld;
 
-        // Track last known active P1 position for emergency drop-out wake-up.
+        // Track last known active P1 position and grounded safe-ground positions.
         if (!mP1Bubbled && InPlay(m)) {
             if (const uint32_t p1t = TransAddr(m, mP1); p1t != 0U) {
-                mP1SafePos = ReadVec(m, p1t);
+                const sc::Vec3 p1Cur = ReadVec(m, p1t);
+                mP1SafePos = p1Cur;
                 mP1SafePosValid = true;
+                if (IsActorGrounded(m, mP1) && (!mP1SafeGroundValid || mP2State == P2State::Hidden)) {
+                    mP1SafeGroundPos = p1Cur;
+                    mP1SafeGroundValid = true;
+                }
+            }
+        }
+        if (mP2State == P2State::Active && InPlay(m)) {
+            if (const uint32_t p2t = TransAddr(m, mP2); p2t != 0U) {
+                const sc::Vec3 p2Cur = ReadVec(m, p2t);
+                if (IsActorGrounded(m, mP2) && (!mP2SafeGroundValid || mP1Bubbled)) {
+                    mP2SafeGroundPos = p2Cur;
+                    mP2SafeGroundValid = true;
+                }
             }
         }
 
         // Symmetric P1 bubble state (while P2 is active and equal):
-        // P1 glides toward P2, P2 can jump-pop P1, or P1 can press A/B/X/Y to pop out beside P2.
+        // P1 glides toward P2, P2 can jump-pop P1, or P1 can press A/B/X/Y to pop out above P2.
         if (mP1Bubbled) {
             ++mHiddenFrames;
             const float hidden = static_cast<float>(mHiddenFrames) * mConfig.GameStepSeconds;
             const bool inPlay = InPlay(m);
-            const bool partnerAlive = Live() && mP2State == P2State::Active && !mSitsOut &&
-                                      !IsActorDeadOrMissed(m, mP2);
+            const bool p2Dead = IsActorDeadOrMissed(m, mP2);
+            const bool partnerAlive = Live() && mP2State == P2State::Active && !mSitsOut && !p2Dead;
             // If the course leaves play (e.g. Mystery Box end, Time Up, or P2
             // finishing a boss arena) while P1 floats in a bubble, wake P1
             // immediately so the end sequence never waits forever on a dead P1.
@@ -1417,40 +2347,113 @@ class CoopHooks {
             if (!partnerAlive || courseLeftPlay) {
                 // Co-op ended or P2 dropped/died while P1 was bubbled: wake P1 immediately so
                 // the course can never softlock with both players inactive.
+                const bool bothDiedInPit = mPitRespawnPending && p2Dead;
+                mPitRespawnPending = false;
+                mDeathRespawnInvulnPending = false;
                 mLastPopByTouch = false;
-                if (const uint32_t p2t = TransAddr(m, mP2); p2t != 0U && !IsActorDeadOrMissed(m, mP2)) {
-                    (void)PlaceActorNextTo(m, mP1, mP2);
-                } else if (mP1SafePosValid) {
-                    const uint32_t p1t = TransAddr(m, mP1);
-                    const sc::Vec3 oldP1 = p1t != 0U ? ReadVec(m, p1t) : mP1SafePos;
-                    (void)SetPlayerPos(m, mP1, mP1SafePos, true);
-                    mP1TrackValid = false;
-                    mCamera.ShiftAnchor(mP1SafePos - oldP1);
+                if (!bothDiedInPit) {
+                    if (const uint32_t p2t = TransAddr(m, mP2); p2t != 0U && !p2Dead) {
+                        (void)PlaceActorNextTo(m, mP1, mP2);
+                    } else if (mP1SafeGroundValid || mP1SafePosValid) {
+                        const sc::Vec3 safeAt = mP1SafeGroundValid ? mP1SafeGroundPos : mP1SafePos;
+                        const uint32_t p1t = TransAddr(m, mP1);
+                        const sc::Vec3 oldP1 = p1t != 0U ? ReadVec(m, p1t) : safeAt;
+                        mReviveTargetPos = safeAt;
+                        mReviveTargetValid = true;
+                        (void)SetPlayerPos(m, mP1, safeAt, true);
+                        mP1TrackValid = false;
+                        if (!mGlobalPlayerSwappedToP2) {
+                            mCamera.ShiftAnchor(safeAt - oldP1);
+                        }
+                    }
                 }
+                RestoreGlobalPlayerToP1(m);
                 ++mPopBurstSeq;
                 mBubbleActor = mP1;
+                // Double-death wipeout (-2 total): P1 owed a deferred enemy death life
+                // and P2 just died too, so charge P1's uncharged death before waking P1.
+                if (p2Dead && (mP1Died || mP1ChargePending) && mBuild->DecLivesPc != 0U) {
+                    mP1Died = false;
+                    mP1ChargePending = false;
+                    ++mStats.LivesCharged;
+                    mWipeoutWakeP1 = true;
+                    return Call0(mTick, r, mBuild->DecLivesPc, kTickAfterWipeoutDec);
+                }
                 const uint32_t a[] = {mP1};
                 return Call(mTick, r, Virtual(m, mP1, kActorMakeAliveSlot), kTickAfterAlive, a);
             }
+            SyncGlobalPlayer(m);
+            const bool p2Grounded = IsActorGrounded(m, mP2);
+            if (mPitRespawnPending) {
+                // Pit-death hide wait (~2.0s): stay completely hidden with no bubble until
+                // the delay finishes, then spawn a bubble directly above P2's safe grounded spot.
+                mBubblePosValid = false;
+                mBubbleRenderPosValid = false;
+                if (hidden >= mConfig.PitRespawnDelaySeconds && inPlay) {
+                    if (const uint32_t p2t = TransAddr(m, mP2); p2t != 0U) {
+                        const sc::Vec3 p2 =
+                            (!p2Grounded && mP2SafeGroundValid) ? mP2SafeGroundPos : ReadVec(m, p2t);
+                        mPitRespawnPending = false;
+                        mHiddenFrames = 0U;
+                        mBubblePos = p2;
+                        mBubblePos.y += mConfig.BubbleHoverHeight + mConfig.PitBubbleDropHeight;
+                        mBubblePosValid = true;
+                        mBubbleRenderPos = mBubblePos;
+                        mBubbleRenderPosValid = true;
+                        mBubbleAnchorP1Y = p2.y;
+                        sc::Vec3 modelPos = mBubbleRenderPos;
+                        modelPos.y -= ActorTorsoOffset(m, mP1);
+                        SyncActiveModelPos(m, mP1, modelPos);
+                        if (const uint32_t mh = Word(m, mP1 + kPlayerModelHolder); mh != 0U) {
+                            if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
+                                mBubbleActor = mP1;
+                                const uint32_t a[] = {mh};
+                                return Call(mTick, r, showFn, kTickAfterShowBubbleModel, a);
+                            }
+                        }
+                        mModelHidden = false;
+                    }
+                    return FinishTick(r, m);
+                }
+                if (!mModelHidden || !IsActorModelHidden(m, mP1)) {
+                    if (const uint32_t mh = Word(m, mP1 + kPlayerModelHolder); mh != 0U) {
+                        if (const uint32_t hideFn = Virtual(m, mh, kModelHolderHideSlot); hideFn != 0U) {
+                            mBubbleActor = mP1;
+                            const uint32_t a[] = {mh};
+                            return Call(mTick, r, hideFn, kTickAfterHideBubbleModel, a);
+                        }
+                    }
+                    mModelHidden = true;
+                }
+                return FinishTick(r, m);
+            }
             const uint32_t p2t = TransAddr(m, mP2);
             bool touchPop = false;
+            sc::Vec3 p2Now{};
             if (p2t != 0U) {
-                const sc::Vec3 p2 = ReadVec(m, p2t);
-                sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
-                if (mCamValid) {
-                    const sc::Vec3 back = mLastCamEye - mLastCamTarget;
-                    const sc::Vec3 right = sc::Cross(mLastCamUp, back);
-                    const float len = sc::Length(right);
-                    if (len > 1e-4F) {
-                        sideDir = right * (1.0F / len);
+                p2Now = ReadVec(m, p2t);
+                const bool centerOverPartner =
+                    mBubbleReason == BubbleReason::Death || mBubbleReason == BubbleReason::Rescue;
+                const sc::Vec3 anchor =
+                    (centerOverPartner && !p2Grounded && mP2SafeGroundValid) ? mP2SafeGroundPos : p2Now;
+                sc::Vec3 target = anchor;
+                if (!centerOverPartner && mConfig.BubbleHoverSideOffset != 0.0F) {
+                    sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
+                    if (mCamValid) {
+                        const sc::Vec3 back = mLastCamEye - mLastCamTarget;
+                        const sc::Vec3 right = sc::Cross(mLastCamUp, back);
+                        const float len = sc::Length(right);
+                        if (len > 1e-4F) {
+                            sideDir = right * (1.0F / len);
+                        }
                     }
+                    target = target + sideDir * mConfig.BubbleHoverSideOffset;
                 }
-                sc::Vec3 target = p2 + sideDir * mConfig.BubbleHoverSideOffset;
                 target.y += mConfig.BubbleHoverHeight;
                 if (!mBubblePosValid) {
                     mBubblePos = target;
                     mBubblePosValid = true;
-                    mBubbleAnchorP1Y = p2.y;
+                    mBubbleAnchorP1Y = p2Now.y;
                 } else {
                     const sc::Vec3 delta = target - mBubblePos;
                     const float dist = sc::Length(delta);
@@ -1464,34 +2467,43 @@ class CoopHooks {
                         }
                         mBubblePos = mBubblePos + delta * (stepDist / dist);
                     }
-                    if (p2.y < mBubbleAnchorP1Y) {
-                        mBubbleAnchorP1Y = p2.y;
-                    }
-                }
-                if (mConfig.EnableTouchPop && inPlay &&
-                    hidden >= mConfig.TouchPopDelaySeconds &&
-                    (p2.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise) {
-                    sc::Vec3 p2Torso = p2;
-                    p2Torso.y += 55.0F;
-                    if (sc::Length(mBubblePos - p2Torso) <= mConfig.BubbleTouchRadius) {
-                        touchPop = true;
+                    if (p2Now.y < mBubbleAnchorP1Y) {
+                        mBubbleAnchorP1Y = p2Now.y;
                     }
                 }
             }
             if (mBubblePosValid) {
-                const float bobWorld = std::sin(hidden * 3.4F) * 14.0F;
+                const float bobWorld = std::sin(hidden * 3.4F) * 10.0F;
                 mBubbleRenderPos = mBubblePos;
                 mBubbleRenderPos.y += bobWorld;
                 mBubbleRenderPosValid = true;
             }
+            if (p2t != 0U && mBubbleRenderPosValid && mConfig.EnableTouchPop && inPlay &&
+                hidden >= mConfig.TouchPopDelaySeconds) {
+                sc::Vec3 p2Vel{};
+                const bool p2VelValid = ReadPlayerVelocity(m, mP2, &p2Vel);
+                const bool p2Jumping =
+                    IsStateJump(m, Word(m, mP2 + kPlayerStateObject)) ||
+                    (!p2Grounded && p2VelValid && p2Vel.y > 1.0F) ||
+                    (!p2VelValid && (p2Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
+                if (p2Jumping) {
+                    sc::Vec3 p2Torso = p2Now;
+                    p2Torso.y += 55.0F;
+                    if (sc::Length(mBubbleRenderPos - p2Torso) <= mConfig.BubbleTouchRadius) {
+                        touchPop = true;
+                    }
+                }
+            }
             const uint32_t p1Pressed =
                 ctrl0 != 0U ? (Word(m, ctrl0 + kCtrlTrigger) & mConfig.ReviveButtons) : 0U;
-            const bool buttonPop = hidden >= mConfig.ReviveDelaySeconds && p1Pressed != 0U;
+            const bool canSafeButtonPop = p2Grounded || mP2SafeGroundValid;
+            const bool buttonPop =
+                hidden >= mConfig.ReviveDelaySeconds && p1Pressed != 0U && canSafeButtonPop;
             if (!inPlay || (!buttonPop && !touchPop)) {
                 const bool showBubbleModel = InActiveCoursePlayNerve(m) && mBubbleRenderPosValid;
                 if (showBubbleModel) {
                     sc::Vec3 modelPos = mBubbleRenderPos;
-                    modelPos.y -= IsActorMini(m, mP1) ? 52.0F : 76.0F;
+                    modelPos.y -= ActorTorsoOffset(m, mP1);
                     SyncActiveModelPos(m, mP1, modelPos);
                     if (mModelHidden || IsActorModelHidden(m, mP1)) {
                         if (const uint32_t mh = Word(m, mP1 + kPlayerModelHolder); mh != 0U) {
@@ -1520,6 +2532,7 @@ class CoopHooks {
                 ++mStats.TouchPops;
             }
             (void)PlaceActorNextTo(m, mP1, mP2);
+            RestoreGlobalPlayerToP1(m);
             ++mPopBurstSeq;
             mBubbleActor = mP1;
             const uint32_t a[] = {mP1};
@@ -1530,28 +2543,89 @@ class CoopHooks {
             ++mHiddenFrames;
             const float hidden = static_cast<float>(mHiddenFrames) * mConfig.GameStepSeconds;
             const bool inPlay = InPlay(m);
+            // Double-death wipeout (-2 total): if P2 died from an enemy hit (deferred charge)
+            // and P1 also dies before P2 pops out, deduct P2's uncharged life once cleanly.
+            if ((mDied || mChargePending) && IsActorDeadOrMissed(m, mP1) && mBuild->DecLivesPc != 0U) {
+                mDied = false;
+                mChargePending = false;
+                ++mStats.LivesCharged;
+                mWipeoutWakeP1 = false;
+                return Call0(mTick, r, mBuild->DecLivesPc, kTickAfterWipeoutDec);
+            }
+            const bool p1Grounded = IsActorGrounded(m, mP1);
+            if (mPitRespawnPending) {
+                // Pit-death hide wait (~2.0s): stay completely hidden with no bubble until
+                // the delay finishes, then spawn a bubble directly above P1's safe grounded spot
+                // ONLY if P1 is still alive and in play.
+                mBubblePosValid = false;
+                mBubbleRenderPosValid = false;
+                if (hidden >= mConfig.PitRespawnDelaySeconds && Live() && !mSitsOut && inPlay &&
+                    !IsActorDeadOrMissed(m, mP1)) {
+                    if (const uint32_t p1t = TransAddr(m, mP1); p1t != 0U) {
+                        const sc::Vec3 p1 =
+                            (!p1Grounded && mP1SafeGroundValid) ? mP1SafeGroundPos : ReadVec(m, p1t);
+                        mPitRespawnPending = false;
+                        mHiddenFrames = 0U;
+                        mBubblePos = p1;
+                        mBubblePos.y += mConfig.BubbleHoverHeight + mConfig.PitBubbleDropHeight;
+                        mBubblePosValid = true;
+                        mBubbleRenderPos = mBubblePos;
+                        mBubbleRenderPosValid = true;
+                        mBubbleAnchorP1Y = p1.y;
+                        sc::Vec3 modelPos = mBubbleRenderPos;
+                        modelPos.y -= ActorTorsoOffset(m, mP2);
+                        SyncActiveModelPos(m, mP2, modelPos);
+                        if (const uint32_t mh = Word(m, mP2 + kPlayerModelHolder); mh != 0U) {
+                            if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
+                                mBubbleActor = mP2;
+                                const uint32_t a[] = {mh};
+                                return Call(mTick, r, showFn, kTickAfterShowBubbleModel, a);
+                            }
+                        }
+                        mModelHidden = false;
+                    }
+                    return FinishTick(r, m);
+                }
+                if (!mModelHidden || !IsActorModelHidden(m, mP2)) {
+                    if (const uint32_t mh = Word(m, mP2 + kPlayerModelHolder); mh != 0U) {
+                        if (const uint32_t hideFn = Virtual(m, mh, kModelHolderHideSlot); hideFn != 0U) {
+                            mBubbleActor = mP2;
+                            const uint32_t a[] = {mh};
+                            return Call(mTick, r, hideFn, kTickAfterHideBubbleModel, a);
+                        }
+                    }
+                    mModelHidden = true;
+                }
+                return FinishTick(r, m);
+            }
             // Smoothly glide the floating 3D World bubble toward P1!
             const uint32_t p1t = TransAddr(m, mP1);
             bool touchPop = false;
+            sc::Vec3 p1Now{};
             if (p1t != 0U) {
-                const sc::Vec3 p1 = ReadVec(m, p1t);
-                // Hover slightly above and off to P1's left along the camera right-axis so
-                // the floating bubble never obscures Mario's face while staying easy to jump-pop.
-                sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
-                if (mCamValid) {
-                    const sc::Vec3 back = mLastCamEye - mLastCamTarget;
-                    const sc::Vec3 right = sc::Cross(mLastCamUp, back);
-                    const float len = sc::Length(right);
-                    if (len > 1e-4F) {
-                        sideDir = right * (1.0F / len);
+                p1Now = ReadVec(m, p1t);
+                const bool centerOverPartner =
+                    mBubbleReason == BubbleReason::Death || mBubbleReason == BubbleReason::Rescue;
+                const sc::Vec3 anchor =
+                    (centerOverPartner && !p1Grounded && mP1SafeGroundValid) ? mP1SafeGroundPos : p1Now;
+                sc::Vec3 target = anchor;
+                if (!centerOverPartner && mConfig.BubbleHoverSideOffset != 0.0F) {
+                    sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
+                    if (mCamValid) {
+                        const sc::Vec3 back = mLastCamEye - mLastCamTarget;
+                        const sc::Vec3 right = sc::Cross(mLastCamUp, back);
+                        const float len = sc::Length(right);
+                        if (len > 1e-4F) {
+                            sideDir = right * (1.0F / len);
+                        }
                     }
+                    target = target + sideDir * mConfig.BubbleHoverSideOffset;
                 }
-                sc::Vec3 target = p1 + sideDir * mConfig.BubbleHoverSideOffset;
                 target.y += mConfig.BubbleHoverHeight;
                 if (!mBubblePosValid) {
                     mBubblePos = target;
                     mBubblePosValid = true;
-                    mBubbleAnchorP1Y = p1.y;
+                    mBubbleAnchorP1Y = p1Now.y;
                 } else {
                     const sc::Vec3 delta = target - mBubblePos;
                     const float dist = sc::Length(delta);
@@ -1565,28 +2639,37 @@ class CoopHooks {
                         }
                         mBubblePos = mBubblePos + delta * (stepDist / dist);
                     }
-                    if (p1.y < mBubbleAnchorP1Y) {
-                        mBubbleAnchorP1Y = p1.y;
-                    }
-                }
-                if (mConfig.EnableTouchPop && Live() && !mSitsOut && inPlay &&
-                    hidden >= mConfig.TouchPopDelaySeconds &&
-                    (p1.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise) {
-                    sc::Vec3 p1Torso = p1;
-                    p1Torso.y += 55.0F;
-                    if (sc::Length(mBubblePos - p1Torso) <= mConfig.BubbleTouchRadius) {
-                        touchPop = true;
+                    if (p1Now.y < mBubbleAnchorP1Y) {
+                        mBubbleAnchorP1Y = p1Now.y;
                     }
                 }
             }
             if (mBubblePosValid) {
-                const float bobWorld = std::sin(hidden * 3.4F) * 14.0F;
+                const float bobWorld = std::sin(hidden * 3.4F) * 10.0F;
                 mBubbleRenderPos = mBubblePos;
                 mBubbleRenderPos.y += bobWorld;
                 mBubbleRenderPosValid = true;
             }
+            if (p1t != 0U && mBubbleRenderPosValid && mConfig.EnableTouchPop && Live() && !mSitsOut &&
+                inPlay && hidden >= mConfig.TouchPopDelaySeconds) {
+                sc::Vec3 p1Vel{};
+                const bool p1VelValid = ReadPlayerVelocity(m, mP1, &p1Vel);
+                const bool p1Jumping =
+                    IsStateJump(m, Word(m, mP1 + kPlayerStateObject)) ||
+                    (!p1Grounded && p1VelValid && p1Vel.y > 1.0F) ||
+                    (!p1VelValid && (p1Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
+                if (p1Jumping) {
+                    sc::Vec3 p1Torso = p1Now;
+                    p1Torso.y += 55.0F;
+                    if (sc::Length(mBubbleRenderPos - p1Torso) <= mConfig.BubbleTouchRadius) {
+                        touchPop = true;
+                    }
+                }
+            }
             const uint32_t pressed = Word(m, mShadow + kCtrlTrigger) & mConfig.ReviveButtons;
-            const bool buttonPop = hidden >= mConfig.ReviveDelaySeconds && pressed != 0U;
+            const bool canSafeButtonPop = p1Grounded || mP1SafeGroundValid;
+            const bool buttonPop =
+                hidden >= mConfig.ReviveDelaySeconds && pressed != 0U && canSafeButtonPop;
             if (!Live() || mSitsOut || !inPlay || (!buttonPop && !touchPop)) {
                 // Keep real 3D Luigi/Mario smoothly floating inside the soap bubble while
                 // joined and in HUD play; hide the 3D model cleanly if P2 leaves, sits out,
@@ -1598,7 +2681,7 @@ class CoopHooks {
                         mBubbleReason = BubbleReason::Rescue;
                     }
                     sc::Vec3 modelPos = mBubbleRenderPos;
-                    modelPos.y -= IsPlayer2Mini(m) ? 52.0F : 76.0F;
+                    modelPos.y -= ActorTorsoOffset(m, mP2);
                     SyncActiveModelPos(m, mP2, modelPos);
                     if (mModelHidden || IsActorModelHidden(m, mP2)) {
                         if (const uint32_t mh = Word(m, mP2 + kPlayerModelHolder); mh != 0U) {
@@ -1654,32 +2737,36 @@ class CoopHooks {
             }
         }
         // A bubble Player 1 is owed (a fatal hit taken last frame) comes first:
-        // Player 2 stays out to pop it.
-        if (mConfig.EnableManualBubble && manualChordRising && InPlay(m) && !mWantP1Bubble) {
+        // Player 2 stays out to pop it. Block manual L+R bubble while falling fast
+        // (vel.y < -10.0F) so players cannot cheese pits with a mid-fall bubble.
+        if (mConfig.EnableManualBubble && manualChordRising && InPlay(m) && !mWantP1Bubble &&
+            !IsActorFallingTooFastForBubble(m, mP2)) {
             mWantBubble = true;
             mPendingBubbleReason = BubbleReason::Manual;
             ++mStats.ManualBubbles;
             return HideIfWanted(r, m);
         }
         if (mConfig.EnableManualBubble && p1ManualChordRising && InPlay(m) &&
-            !IsActorDeadOrMissed(m, mP1) && !IsActorDeadOrMissed(m, mP2)) {
+            !IsActorDeadOrMissed(m, mP1) && !IsActorDeadOrMissed(m, mP2) &&
+            !IsActorFallingTooFastForBubble(m, mP1)) {
             mWantP1Bubble = true;
             mPendingBubbleReason = BubbleReason::Manual;
             ++mStats.ManualBubbles;
             return HideIfWanted(r, m);
         }
-        if (mWantWarp && !InPlay(m)) {
+        if (mWantWarp && !InActiveCoursePlayNerve(m)) {
             mWantWarp = false;
         }
-        if (mWantP1Warp && !InPlay(m)) {
+        if (mWantP1Warp && !InActiveCoursePlayNerve(m)) {
             mWantP1Warp = false;
         }
         if (mWantWarp && !mWantBubble && InPlay(m)) {
             mWantWarp = false;
-            if (PlaceActorNextTo(m, mP2, mP1)) {
+            if (PlaceActorNextTo(m, mP2, mP1, true)) {
                 ++mPopBurstSeq;
                 ++mStats.Warped;
                 mReviveGraceSteps = mConfig.ReviveGraceSteps;
+                FinishWarpBringAlong(m);
             }
             mHaveLastPos = false;
             mHavePrevPlayerY = false;
@@ -1687,23 +2774,65 @@ class CoopHooks {
         }
         if (mWantP1Warp && !mWantP1Bubble && !mWantBubble && InPlay(m)) {
             mWantP1Warp = false;
-            if (PlaceActorNextTo(m, mP1, mP2)) {
+            if (PlaceActorNextTo(m, mP1, mP2, true)) {
                 ++mPopBurstSeq;
                 ++mStats.Warped;
                 mP1ReviveGraceSteps = mConfig.ReviveGraceSteps;
+                FinishWarpBringAlong(m);
             }
             mP1HaveLastPos = false;
             mHavePrevPlayerY = false;
             return FinishTick(r, m);
         }
-        if (mConfig.EnablePlayerInteraction && InPlay(m) && !mWantBubble && !mWantWarp &&
-            !mWantP1Bubble && !mWantP1Warp &&
-            !IsActorDeadOrMissed(m, mP1) && !IsActorDeadOrMissed(m, mP2)) {
+        const bool boundOrCooldown =
+            IsActorBound(m, mP1) || IsActorBound(m, mP2) || mWarpCooldownSteps > 0U ||
+            mGoalGraceActive || mGoalCommitPending;
+        if (boundOrCooldown) {
+            mHavePrevPlayerY = false;
+        } else if (mConfig.EnablePlayerInteraction && InPlay(m) && !mWantBubble && !mWantWarp &&
+                   !mWantP1Bubble && !mWantP1Warp &&
+                   !IsActorDeadOrMissed(m, mP1) && !IsActorDeadOrMissed(m, mP2)) {
             if (const uint32_t bouncePc = HandlePlayerInteraction(r, m); bouncePc != 0U) {
                 return bouncePc;
             }
         }
+        if (mPendingBounceVictimActor != 0U) {
+            if (mPendingBounceVictimDelay > 0U) {
+                --mPendingBounceVictimDelay;
+            }
+            if (mPendingBounceVictimDelay == 0U) {
+                const uint32_t victim = mPendingBounceVictimActor;
+                mPendingBounceVictimActor = 0U;
+                if ((victim == mP1 || victim == mP2) && !IsActorDeadOrMissed(m, victim) && InPlay(m)) {
+                    if (const uint32_t pc =
+                            CallPlayerSe(r, m, victim, "SePvDamageS", kTickAfterDelayedSquishSe);
+                        pc != 0U) {
+                        return pc;
+                    }
+                }
+            }
+        }
         return ContinueP2PitCheck(r, m);
+    }
+
+    template <typename Memory>
+    bool IsActorFallingTooFastForBubble(Memory& m, uint32_t actor) const noexcept {
+        sc::Vec3 vel{};
+        if (ReadPlayerVelocity(m, actor, &vel)) {
+            return vel.y < mConfig.ManualBubbleMaxFallSpeed;
+        }
+        const uint32_t t = TransAddr(m, actor);
+        if (t == 0U) {
+            return false;
+        }
+        const sc::Vec3 pos = ReadVec(m, t);
+        if (actor == mP2 && mHaveLastPos) {
+            return (pos.y - mLastPos.y) < mConfig.ManualBubbleMaxFallSpeed;
+        }
+        if (actor == mP1 && mP1HaveLastPos) {
+            return (pos.y - mP1LastPos.y) < mConfig.ManualBubbleMaxFallSpeed;
+        }
+        return false;
     }
 
     template <typename Memory>
@@ -1713,23 +2842,17 @@ class CoopHooks {
             return FinishTick(r, m);
         }
         const sc::Vec3 pos = ReadVec(m, p2t);
-        if (mReviveGraceSteps > 0U) {
-            --mReviveGraceSteps;
-            mLastPos = pos;
-            mHaveLastPos = true;
-            return CheckP1Pit(r, m);
-        }
-        sc::Vec3 ahead = pos;
-        if (mHaveLastPos) {
-            const sc::Vec3 step = pos - mLastPos;
-            ahead = pos + step * mConfig.LookAheadSteps;
-            if (step.y < -mConfig.FallDropMinSpeed) {
-                ahead.y -= mConfig.FallExtraDrop;
-            }
-        }
         mLastPos = pos;
         mHaveLastPos = true;
-        if (!WriteVec(m, mTick.Scratch(), ahead)) {
+        if (!InActiveCoursePlayNerve(m)) {
+            return CheckP1Pit(r, m);
+        }
+        if (mReviveGraceSteps > 0U) {
+            --mReviveGraceSteps;
+            return CheckP1Pit(r, m);
+        }
+        // Authentic 3D World pit death: test actual position inside DeathArea (no free look-ahead).
+        if (!WriteVec(m, mTick.Scratch(), pos)) {
             return HideIfWanted(r, m);
         }
         const uint32_t a[] = {mTick.Scratch()};
@@ -1740,40 +2863,18 @@ class CoopHooks {
     uint32_t CheckP1Pit(uint32_t* r, Memory& m) noexcept {
         const uint32_t p1t = TransAddr(m, mP1);
         if (p1t == 0U || mP1Bubbled || mP2State != P2State::Active || mWantBubble || !Live() ||
-            mSitsOut || !InPlay(m)) {
+            mSitsOut || !InPlay(m) || IsActorDeadOrMissed(m, mP2)) {
             return CheckP2Dead(r, m);
         }
         const sc::Vec3 pos = ReadVec(m, p1t);
-        if (mP1ReviveGraceSteps > 0U) {
-            --mP1ReviveGraceSteps;
-            mP1LastPos = pos;
-            mP1HaveLastPos = true;
-            return CheckP2Dead(r, m);
-        }
-        sc::Vec3 step{};
-        const bool hadLast = mP1HaveLastPos;
-        if (hadLast) {
-            step = pos - mP1LastPos;
-        }
         mP1LastPos = pos;
         mP1HaveLastPos = true;
-        // Only probe DeathArea for P1 when genuinely falling (never on standing play or
-        // single-frame downward teleports out of a warp pipe/box).
-        sc::Vec3 vel{};
-        const bool velValid = ReadPlayerVelocity(m, mP1, &vel);
-        if (velValid) {
-            if (vel.y >= -0.5F) {
-                return CheckP2Dead(r, m);
-            }
-        } else if (!hadLast || step.y >= -0.5F || step.y < -80.0F) {
+        if (mP1ReviveGraceSteps > 0U) {
+            --mP1ReviveGraceSteps;
             return CheckP2Dead(r, m);
         }
-        const sc::Vec3 motion = velValid ? vel : step;
-        sc::Vec3 ahead = pos + motion * mConfig.LookAheadSteps;
-        if (motion.y < -mConfig.FallDropMinSpeed) {
-            ahead.y -= mConfig.FallExtraDrop;
-        }
-        if (!WriteVec(m, mTick.Scratch(), ahead)) {
+        // Test actual P1 position inside DeathArea (no free look-ahead above pits).
+        if (!WriteVec(m, mTick.Scratch(), pos)) {
             return CheckP2Dead(r, m);
         }
         const uint32_t a[] = {mTick.Scratch()};
@@ -1806,31 +2907,75 @@ class CoopHooks {
         return true;
     }
 
+    static constexpr bool IsAlignedPtr(uint32_t addr) noexcept {
+        return addr != 0U && (addr & 3U) == 0U;
+    }
+
+    template <typename Memory>
+    bool ResolveVoiceSlots(Memory& m, uint32_t* fnAddr, uint32_t* tbl1Addr,
+                           uint32_t* tbl2Addr) const noexcept {
+        if (!IsAlignedPtr(mSeSystem) || mBuild == nullptr || mBuild->MarioVoiceFn == 0U ||
+            mBuild->LuigiVoiceFn == 0U || mBuild->MarioVoiceTbl == 0U || mBuild->LuigiVoiceTbl == 0U) {
+            return false;
+        }
+        uint32_t sub4 = 0U;
+        uint32_t sub40 = 0U;
+        uint32_t sub20 = 0U;
+        if (!Read(m, mSeSystem + kSeSystemSub4, &sub4) || !IsAlignedPtr(sub4) ||
+            !Read(m, mSeSystem + kSeSystemSub40, &sub40) || !IsAlignedPtr(sub40) ||
+            !Read(m, mSeSystem + kSeSystemSub20, &sub20) || !IsAlignedPtr(sub20)) {
+            return false;
+        }
+        const uint32_t fAddr = sub4 + kSeSub4VoiceFn;
+        const uint32_t t1Addr = sub40 + kSeSub40VoiceTbl;
+        const uint32_t t2Addr = sub20 + kSeSub20VoiceTbl;
+        uint32_t curFn = 0U;
+        uint32_t curTbl1 = 0U;
+        uint32_t curTbl2 = 0U;
+        if (!Read(m, fAddr, &curFn) || !Read(m, t1Addr, &curTbl1) || !Read(m, t2Addr, &curTbl2)) {
+            return false;
+        }
+        const bool fnOk = curFn == mBuild->MarioVoiceFn || curFn == mBuild->LuigiVoiceFn;
+        const bool tbl1Ok = curTbl1 == mBuild->MarioVoiceTbl || curTbl1 == mBuild->LuigiVoiceTbl;
+        const bool tbl2Ok = curTbl2 == mBuild->MarioVoiceTbl || curTbl2 == mBuild->LuigiVoiceTbl;
+        if (!fnOk || !tbl1Ok || !tbl2Ok) {
+            return false;
+        }
+        *fnAddr = fAddr;
+        *tbl1Addr = t1Addr;
+        *tbl2Addr = t2Addr;
+        return true;
+    }
+
     template <typename Memory>
     void BeginBounceCharFlag(Memory& m, uint32_t actor) noexcept {
-        if (mSaveFile == 0U || mP1Luigi == mP2Luigi || mBounceFlagActive) {
+        if (mP1Luigi == mP2Luigi || mBounceFlagActive) {
             return;
         }
         const bool wantLuigi = (actor == mP2) ? mP2Luigi : mP1Luigi;
-        if (wantLuigi == mP1Luigi) {
-            return;
+        mBounceSaveFlagSwapped = false;
+        if (mSaveFile != 0U && wantLuigi != mP1Luigi) {
+            uint32_t cur = 0U;
+            if (Read(m, mSaveFile + kSaveLuigiFlag, &cur)) {
+                mBounceFlagSaved = cur;
+                if (m.Write32(mSaveFile + kSaveLuigiFlag, (cur & ~0xFFU) | (wantLuigi ? 1U : 0U))) {
+                    mBounceSaveFlagSwapped = true;
+                }
+            }
         }
-        uint32_t cur = 0U;
-        if (!Read(m, mSaveFile + kSaveLuigiFlag, &cur)) {
-            return;
-        }
-        mBounceFlagSaved = cur;
-        if (m.Write32(mSaveFile + kSaveLuigiFlag, (cur & ~0xFFU) | (wantLuigi ? 1U : 0U))) {
-            mBounceFlagActive = true;
-        }
+        mBounceFlagActive = mBounceSaveFlagSwapped;
     }
 
     template <typename Memory>
     void EndBounceCharFlag(Memory& m) noexcept {
-        if (mBounceFlagActive && mSaveFile != 0U) {
-            (void)m.Write32(mSaveFile + kSaveLuigiFlag, mBounceFlagSaved);
-            mBounceFlagActive = false;
+        if (!mBounceFlagActive) {
+            return;
         }
+        if (mBounceSaveFlagSwapped && mSaveFile != 0U) {
+            (void)m.Write32(mSaveFile + kSaveLuigiFlag, mBounceFlagSaved);
+            mBounceSaveFlagSwapped = false;
+        }
+        mBounceFlagActive = false;
     }
 
     template <typename Memory>
@@ -1870,7 +3015,7 @@ class CoopHooks {
     template <typename Memory>
     uint32_t BounceStepSquishSe(uint32_t* r, Memory& m) noexcept {
         if (mBounceBottom != 0U) {
-            if (const uint32_t pc = CallPlayerSe(r, m, mBounceBottom, "SePvSquat", kTickAfterSquishSe);
+            if (const uint32_t pc = CallPlayerSe(r, m, mBounceBottom, "SePvDamageS", kTickAfterSquishSe);
                 pc != 0U) {
                 return pc;
             }
@@ -1959,14 +3104,14 @@ class CoopHooks {
         // 1. Super Mario 3D World head-stomp bounce (either brother jumping on the other's head).
         // Sets SM3DL's native PlayerTrigger bit 1 (Trample) so the bouncer executes SM3DL's real
         // PlayerActionTrample (velocity + jump-hold boost + TrampleJump anim + SePvTrampleJump voice),
-        // plays the crisp stomp SFX, and gives the bottom brother a harmless SquatLand squish + voice.
+        // and gives the bottom brother an authentic SePvDamageS voice line + harmless SquatLand squish.
         if (mBounceCooldownSteps == 0U && mReviveGraceSteps == 0U && dxz <= mConfig.PlayerBounceRadiusXZ) {
             auto tryHeadBounce = [&](uint32_t top, uint32_t bottom, sc::Vec3 topPos, sc::Vec3 botPos,
                                      float topVy, float botVy, float topPrevY,
                                      bool botVelValid, sc::Vec3 botVel) noexcept -> bool {
-                const float botH = IsActorMini(m, bottom) ? 108.0F : 148.0F;
+                const float botH = IsActorMini(m, bottom) ? 64.0F : 92.0F;
                 const float dy = topPos.y - botPos.y;
-                if (dy < botH * 0.42F || dy > botH + 28.0F) {
+                if (dy < botH * 0.45F || dy > botH - 2.0F) {
                     return false;
                 }
                 const bool descending = (topVy < -1.0F) || (havePrev && (topPos.y - topPrevY) < -0.75F);
@@ -1981,7 +3126,7 @@ class CoopHooks {
                         }
                     }
                 }
-                const float minClearY = botPos.y + botH * 0.85F;
+                const float minClearY = botPos.y + botH * 0.72F;
                 if (topPos.y < minClearY) {
                     topPos.y = minClearY;
                     (void)SetPlayerPos(m, top, topPos, false);
@@ -1993,7 +3138,7 @@ class CoopHooks {
                 }
                 mBounceCooldownSteps = mConfig.BounceCooldownSteps;
                 ++mStats.PlayerBounces;
-                EmitEvent(CoopEvent::PlayerBounce);
+                EmitEvent(CoopEvent::PlayerBounce, 3U);
                 mBounceTop = top;
                 mBounceBottom = bottom;
                 mBounceBottomGrounded = botGrounded;
@@ -2001,19 +3146,20 @@ class CoopHooks {
             };
             if (tryHeadBounce(mP1, mP2, p1, p2, vy1, vy2, prevP1Y, v2Valid, v2) ||
                 tryHeadBounce(mP2, mP1, p2, p1, vy2, vy1, prevP2Y, v1Valid, v1)) {
-                if (const uint32_t pc =
-                        CallPlayerSe(r, m, mBounceTop, "SeSyBeatEnemySequentially", kTickAfterBounceSe);
-                    pc != 0U) {
-                    return pc;
-                }
-                return BounceStepSquishSe(r, m);
+                // Delay victim's SePvDamageS by 4 steps (~133ms) so the bouncer's TrampleJump
+                // voice does not immediately cut off the jumped-on brother's voice on SM3DL's
+                // single SePv channel; play the visual SquatLand squish immediately.
+                mPendingBounceVictimActor = mBounceBottom;
+                mPendingBounceVictimDelay = 4U;
+                return BounceStepSquishAnim(r, m);
             }
         }
 
-        // 2. Side-by-side solid bump / push-out (keeps Mario & Luigi physically solid without
-        // micro-jittering when walking closely side by side).
-        const float minH = std::min(IsActorMini(m, mP1) ? 108.0F : 148.0F,
-                                    IsActorMini(m, mP2) ? 108.0F : 148.0F);
+        // 2. Side-by-side solid bump / push-out: give a gentle positional-only shove
+        //    to a standing partner (ZERO horizontal velocity added so they never ice-skate/slide)
+        //    while resisting the moving player cleanly like Super Mario 3D World.
+        const float minH = std::min(IsActorMini(m, mP1) ? 64.0F : 92.0F,
+                                    IsActorMini(m, mP2) ? 64.0F : 92.0F);
         const float pen = mConfig.PlayerSolidDistance - dxz;
         if (std::fabs(p2.y - p1.y) < minH * 0.56F && pen > 4.0F) {
             float nx = 1.0F;
@@ -2029,23 +3175,65 @@ class CoopHooks {
                     nz = right.z / rLen;
                 }
             }
-            const float halfPush = std::min((pen - 4.0F) * 0.35F, std::min(mConfig.PlayerMaxPushPerStep, 6.0F));
-            p1.x -= nx * halfPush;
-            p1.z -= nz * halfPush;
-            p2.x += nx * halfPush;
-            p2.z += nz * halfPush;
-            (void)SetPlayerPos(m, mP1, p1, false);
-            (void)SetPlayerPos(m, mP2, p2, false);
-            if (v1Valid && v2Valid) {
-                const float closing = (v1.x - v2.x) * nx + (v1.z - v2.z) * nz;
-                if (closing > 2.5F) {
-                    const float imp = std::min(closing * 0.55F, 5.5F);
-                    v1.x -= nx * imp;
-                    v1.z -= nz * imp;
-                    v2.x += nx * imp;
-                    v2.z += nz * imp;
-                    WritePlayerVelocity(m, mP1, v1);
-                    WritePlayerVelocity(m, mP2, v2);
+            constexpr float kStationarySpeed = 1.5F;
+            const float spd1 = v1Valid ? std::hypot(v1.x, v1.z) : 0.0F;
+            const float spd2 = v2Valid ? std::hypot(v2.x, v2.z) : 0.0F;
+            const bool p1Still = v1Valid && spd1 < kStationarySpeed;
+            const bool p2Still = v2Valid && spd2 < kStationarySpeed;
+            const float shove = std::min((pen - 4.0F) * 0.28F, 2.4F);
+            const float resistPush = std::min((pen - 4.0F) * 0.45F, mConfig.PlayerMaxPushPerStep);
+            if (p1Still && !p2Still) {
+                p1.x -= nx * shove;
+                p1.z -= nz * shove;
+                p2.x += nx * resistPush;
+                p2.z += nz * resistPush;
+                (void)SetPlayerPos(m, mP1, p1, false);
+                (void)SetPlayerPos(m, mP2, p2, false);
+                if (v1Valid && v2Valid) {
+                    const float closing = (v1.x - v2.x) * nx + (v1.z - v2.z) * nz;
+                    if (closing > 2.5F) {
+                        const float imp = std::min(closing * 0.70F, 6.0F);
+                        v2.x += nx * imp;
+                        v2.z += nz * imp;
+                        WritePlayerVelocity(m, mP2, v2);
+                    }
+                }
+            } else if (!p1Still && p2Still) {
+                p2.x += nx * shove;
+                p2.z += nz * shove;
+                p1.x -= nx * resistPush;
+                p1.z -= nz * resistPush;
+                (void)SetPlayerPos(m, mP1, p1, false);
+                (void)SetPlayerPos(m, mP2, p2, false);
+                if (v1Valid && v2Valid) {
+                    const float closing = (v1.x - v2.x) * nx + (v1.z - v2.z) * nz;
+                    if (closing > 2.5F) {
+                        const float imp = std::min(closing * 0.70F, 6.0F);
+                        v1.x -= nx * imp;
+                        v1.z -= nz * imp;
+                        WritePlayerVelocity(m, mP1, v1);
+                    }
+                }
+            } else {
+                const float halfPush =
+                    std::min((pen - 4.0F) * 0.35F, std::min(mConfig.PlayerMaxPushPerStep, 6.0F));
+                p1.x -= nx * halfPush;
+                p1.z -= nz * halfPush;
+                p2.x += nx * halfPush;
+                p2.z += nz * halfPush;
+                (void)SetPlayerPos(m, mP1, p1, false);
+                (void)SetPlayerPos(m, mP2, p2, false);
+                if (v1Valid && v2Valid) {
+                    const float closing = (v1.x - v2.x) * nx + (v1.z - v2.z) * nz;
+                    if (closing > 2.5F) {
+                        const float imp = std::min(closing * 0.45F, 4.5F);
+                        v1.x -= nx * imp;
+                        v1.z -= nz * imp;
+                        v2.x += nx * imp;
+                        v2.z += nz * imp;
+                        WritePlayerVelocity(m, mP1, v1);
+                        WritePlayerVelocity(m, mP2, v2);
+                    }
                 }
             }
             ++mStats.PlayerBumps;
@@ -2056,19 +3244,23 @@ class CoopHooks {
     template <typename Memory>
     bool SetPlayerPos(Memory& m, uint32_t actor, sc::Vec3 pos, bool zeroVelocity) noexcept {
         bool ok = false;
-        if (const uint32_t t = TransAddr(m, actor); t != 0U) {
-            ok = WriteVec(m, t, pos);
+        if (const uint32_t pose = Word(m, actor + kActorPoseKeeper); pose != 0U) {
+            ok = WriteVec(m, pose + kPoseTrans, pos);
+            if (zeroVelocity) {
+                (void)WriteVec(m, pose + kPoseVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
+            }
         }
         // SM3DL PlayerActor::movement copies PlayerProperty->mTrans
         // (**((actor)+0x74) + 0x00) back into mPoseKeeper->mTrans every frame,
-        // so both must be updated when spawning, popping, or warping P2.
+        // and PoseKeeper->mVelocity (+0x28) drives collider sweep steps, so BOTH
+        // must be updated and zeroed when spawning, popping, or warping a player.
         if (const uint32_t holder = Word(m, actor + kPlayerStateHolder); holder != 0U) {
             if (const uint32_t prop = Word(m, holder); prop != 0U) {
                 if (WriteVec(m, prop, pos)) {
                     ok = true;
                 }
                 if (zeroVelocity) {
-                    (void)WriteVec(m, prop + 0x24U, sc::Vec3{0.0F, 0.0F, 0.0F});
+                    (void)WriteVec(m, prop + kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
                 }
             }
         }
@@ -2093,11 +3285,13 @@ class CoopHooks {
     }
 
     template <typename Memory>
-    bool PlaceActorNextTo(Memory& m, uint32_t movingActor, uint32_t anchorActor) noexcept {
+    bool PlaceActorNextTo(Memory& m, uint32_t movingActor, uint32_t anchorActor,
+                          bool useWarpSideOffset = false) noexcept {
         const uint32_t anchorT = TransAddr(m, anchorActor);
         if (anchorT == 0U || movingActor == 0U) {
             return false;
         }
+        const sc::Vec3 anchorLivePos = ReadVec(m, anchorT);
         sc::Vec3 oldMoving{};
         bool haveOldMoving = false;
         if (movingActor == mP1) {
@@ -2106,12 +3300,28 @@ class CoopHooks {
                 haveOldMoving = true;
             }
         }
-        sc::Vec3 at = ReadVec(m, anchorT);
+        const bool anchorGrounded = IsActorGrounded(m, anchorActor);
+        const bool haveSafeGround =
+            (anchorActor == mP1) ? mP1SafeGroundValid : mP2SafeGroundValid;
+        const sc::Vec3 safeGround =
+            (anchorActor == mP1) ? mP1SafeGroundPos : mP2SafeGroundPos;
+        sc::Vec3 at = (!useWarpSideOffset && !anchorGrounded && haveSafeGround) ? safeGround : anchorLivePos;
         if (mConfig.ReviveOffsetX != 0.0F) {
             at.x += mConfig.ReviveOffsetX;
+        } else if (useWarpSideOffset && mConfig.WarpSideOffset > 0.0F) {
+            float sx = 1.0F;
+            float sz = 0.0F;
+            if (mCamValid) {
+                const sc::Vec3 right = sc::Cross(mLastCamUp, mLastCamEye - mLastCamTarget);
+                const float rl = std::hypot(right.x, right.z);
+                if (rl > 1e-3F) {
+                    sx = right.x / rl;
+                    sz = right.z / rl;
+                }
+            }
+            at.x += sx * mConfig.WarpSideOffset;
+            at.z += sz * mConfig.WarpSideOffset;
         } else if (mConfig.ReviveSideOffset > 0.0F) {
-            // Pop out just beside the active partner toward where the bubble was hovering so
-            // Mario and Luigi never overlap or z-fight on pop-out while staying on solid ground.
             float sx = -1.0F;
             float sz = 0.0F;
             if (mBubblePosValid) {
@@ -2134,17 +3344,64 @@ class CoopHooks {
             at.z += sz * mConfig.ReviveSideOffset;
         }
         at.y += mConfig.ReviveOffsetY;
-        const float centerOff = IsActorMini(m, movingActor) ? 52.0F : 76.0F;
+        const float centerOff = ActorTorsoOffset(m, movingActor);
         mPopBurstPos = at;
         mPopBurstPos.y += centerOff;
+        mReviveTargetPos = at;
+        mReviveTargetValid = true;
         const bool ok = SetPlayerPos(m, movingActor, at, true);
         if (movingActor == mP1) {
             mP1TrackValid = false;  // the engine's move, not a trip of Player 1's own
+        } else if (movingActor == mP2) {
+            mP2TrackValid = false;  // the engine's move, not a trip of Player 2's own
         }
-        if (ok && movingActor == mP1 && haveOldMoving) {
-            mCamera.ShiftAnchor(at - oldMoving);
+        if (ok && movingActor == mP1) {
+            if (mGlobalPlayerSwappedToP2) {
+                mCamera.ShiftAnchor(at - anchorLivePos);
+            } else if (haveOldMoving) {
+                mCamera.ShiftAnchor(at - oldMoving);
+            }
         }
         return ok;
+    }
+
+    template <typename Memory>
+    void FinishWarpBringAlong(Memory& m) noexcept {
+        if (mActiveWarpObj != 0U && mActiveWarpTouchTimerOff != 0U) {
+            (void)m.Write32(mActiveWarpObj + mActiveWarpTouchTimerOff, 0U);
+        }
+        mWarpCooldownSteps = mConfig.WarpCooldownSteps;
+        const bool stillBound =
+            IsActorBound(m, mP1) || IsActorBound(m, mP2) ||
+            (mActiveWarpObj != 0U && mActiveWarpBinderOff != 0U &&
+             Word(m, mActiveWarpObj + mActiveWarpBinderOff) != 0U);
+        if (!stillBound) {
+            mActiveWarpObj = 0U;
+            mActiveWarpBinderOff = 0U;
+            mActiveWarpTouchTimerOff = 0U;
+        }
+        SyncGlobalPlayer(m);
+    }
+
+    template <typename Memory>
+    void RelocateBubbledPartner(Memory& m, uint32_t bubbledActor, sc::Vec3 leaderPos) noexcept {
+        if (mActiveWarpObj != 0U && mActiveWarpTouchTimerOff != 0U) {
+            (void)m.Write32(mActiveWarpObj + mActiveWarpTouchTimerOff, 0U);
+        }
+        mWarpCooldownSteps = mConfig.WarpCooldownSteps;
+        if (mPitRespawnPending || (bubbledActor == mP2 && mSitsOut)) {
+            return;
+        }
+        const float torsoOff = ActorTorsoOffset(m, bubbledActor);
+        mBubblePos = leaderPos;
+        mBubblePos.y += torsoOff;
+        mBubblePosValid = true;
+        mBubbleRenderPos = mBubblePos;
+        mBubbleRenderPosValid = true;
+        mBubbleAnchorP1Y = leaderPos.y;
+        if (!mModelHidden) {
+            SyncActiveModelPos(m, bubbledActor, leaderPos);
+        }
     }
 
     template <typename Memory>
@@ -2185,6 +3442,9 @@ class CoopHooks {
     template <typename Memory>
     uint32_t FinishTick(uint32_t* r, Memory& m) noexcept {
         EndBounceCharFlag(m);
+        mPitDeathActor = 0U;
+        mPitDeathCanRespawn = false;
+        mWipeoutWakeP1 = false;
         (void)mTick.Finish(r, true);
         WriteMirror(m);
         const uint32_t original = mBuild->PlayerMovement.Original;
@@ -2209,6 +3469,7 @@ class CoopHooks {
             if (IsSceneCreation(r[14])) {
                 if (mScope.Depth() > 0U) {
                     (void)mScope.EndFrame(m);
+                    SyncHapticMask();
                 }
                 if (!mTick.Active()) {
                     ResetScene();
@@ -2294,10 +3555,41 @@ class CoopHooks {
                         return Call(mV3, r, mBuild->AddResourceCategoryPc, kV3AfterCategory, a);
                     }
                 }
+                return StartV3VoicePreload(r);
+            }
+            case kV3AfterCategory: {
+                (void)mV3.Returned(r);
+                return StartV3VoicePreload(r);
+            }
+            case kV3AfterSeSystem: {
+                const uint32_t sys = mV3.Returned(r);
+                mV3SeSystem = IsAlignedPtr(sys) ? sys : 0U;
+                if (mV3SeSystem != 0U && mBuild->LoadSoundGroupPc != 0U) {
+                    const uint32_t a[] = {mV3Luigi ? kSoundGroupLuigi : kSoundGroupMario};
+                    return Call(mV3, r, mBuild->LoadSoundGroupPc, kV3AfterSoundGroup, a);
+                }
                 const uint32_t a[] = {mV3.Scratch()};
                 return Call(mV3, r, mBuild->BuildPlayerInitBlockPc, kV3AfterBlock, a);
             }
-            case kV3AfterCategory: {
+            case kV3AfterSoundGroup: {
+                (void)mV3.Returned(r);
+                if (mBuild->LoadSoundGroupPc != 0U) {
+                    const uint32_t a[] = {mV3Luigi ? kSoundGroupLuigi2 : kSoundGroupMario2};
+                    return Call(mV3, r, mBuild->LoadSoundGroupPc, kV3AfterSoundGroup2, a);
+                }
+                const uint32_t a[] = {mV3.Scratch()};
+                return Call(mV3, r, mBuild->BuildPlayerInitBlockPc, kV3AfterBlock, a);
+            }
+            case kV3AfterSoundGroup2: {
+                (void)mV3.Returned(r);
+                if (mBuild->LoadSoundGroupPc != 0U) {
+                    const uint32_t a[] = {mV3Luigi ? kSoundGroupLuigi3 : kSoundGroupMario3};
+                    return Call(mV3, r, mBuild->LoadSoundGroupPc, kV3AfterSoundGroup3, a);
+                }
+                const uint32_t a[] = {mV3.Scratch()};
+                return Call(mV3, r, mBuild->BuildPlayerInitBlockPc, kV3AfterBlock, a);
+            }
+            case kV3AfterSoundGroup3: {
                 (void)mV3.Returned(r);
                 const uint32_t a[] = {mV3.Scratch()};
                 return Call(mV3, r, mBuild->BuildPlayerInitBlockPc, kV3AfterBlock, a);
@@ -2327,12 +3619,13 @@ class CoopHooks {
                 mP1Luigi = mV3P1Luigi;
                 mP2Luigi = mV3Luigi;
                 mSaveFile = mV3Save;
+                mSeSystem = mV3SeSystem;
                 mNeedsInitialOffset = true;
                 mCourseIntroHudSteps = mConfig.CourseIntroHudDelaySteps;
                 ++mStats.ShadowCreated;
                 ++mStats.Spawned;
                 mMirrorOk = true;  // made with kP2AllocSize
-                EmitEvent(CoopEvent::Spawned);
+                EmitEvent(CoopEvent::Spawned, 2U);
                 if (!Live()) {
                     // P2 has not joined yet: hide P2 immediately before frame 1 renders
                     // so no unjoined ghost overlaps P1 during the course intro.
@@ -2359,6 +3652,15 @@ class CoopHooks {
             default:
                 return 0U;
         }
+    }
+
+    uint32_t StartV3VoicePreload(uint32_t* r) noexcept {
+        mV3SeSystem = 0U;
+        if (mV3Luigi != mV3P1Luigi && mBuild->GetSeSystemPc != 0U) {
+            return Call0(mV3, r, mBuild->GetSeSystemPc, kV3AfterSeSystem);
+        }
+        const uint32_t a[] = {mV3.Scratch()};
+        return Call(mV3, r, mBuild->BuildPlayerInitBlockPc, kV3AfterBlock, a);
     }
 
     template <typename Memory>
@@ -2393,29 +3695,39 @@ class CoopHooks {
     void Relearn(uint32_t self, Memory& m) noexcept {
         const uint32_t app = App(m);
         const uint32_t current = app == 0U ? 0U : Word(m, app + kAppPlayerActor);
-        if (current != 0U && self == current) {
-            if (!mEnabled && ++mLookSeen >= kLookFrames) {
+        if (IsP2Block(m, self)) {
+            // Check P2 mirror BEFORE current == self, because when P1 is bubbled
+            // [App + kAppPlayerActor] holds mP2 so stage triggers see active P2.
+            if (PersistBlock mirror;
+                mConfig.GuestMirror && ReadMirror(m, self, &mirror) && mirror.P2 == self &&
+                ((current != 0U && mirror.P1 == current) ||
+                 (current == self && (mirror.P1Flags & 1U) != 0U && mirror.P1 != 0U)) &&
+                BlockFitsGuest(m, mirror)) {
+                AdoptBlock(mirror);
+                mGlobalPlayerSwappedToP2 = (current == self);
+                mMirrorOk = true;
                 mRelearn = false;
+                ++mStats.Relearnt;
+                ++mStats.MirrorRestored;
+                return;
+            }
+            const uint32_t p1Cand = (current != 0U && current != self) ? current : mRelearnNonP2;
+            if (p1Cand == 0U) {
+                return;
+            }
+            mP1 = p1Cand;
+        } else {
+            if (Word(m, self) == PlayerVt()) {
+                mRelearnNonP2 = self;
+            }
+            if (current != 0U && self == current) {
+                if (!mEnabled && ++mLookSeen >= kLookFrames) {
+                    mRelearn = false;
+                }
             }
             return;
         }
-        if (current == 0U || !IsP2Block(m, self)) {
-            return;
-        }
-        // The state's own copy of the block, when this layout wrote one: the
-        // course carries on as it was saved (who is in a bubble and why,
-        // lives owed, characters, the camera's smoothing).
-        if (PersistBlock mirror; mConfig.GuestMirror && ReadMirror(m, self, &mirror) &&
-                                 mirror.P2 == self && mirror.P1 == current && BlockFitsGuest(m, mirror)) {
-            AdoptBlock(mirror);
-            mMirrorOk = true;
-            mRelearn = false;
-            ++mStats.Relearnt;
-            ++mStats.MirrorRestored;
-            return;
-        }
-        mP1 = current;
-        mBasis = Word(m, current + kPlayerCameraBasis);
+        mBasis = Word(m, mP1 + kPlayerCameraBasis);
         mScene = 0U;
         mP2 = self;
         mShadow = self + kPlayerActorSize;
@@ -2442,6 +3754,10 @@ class CoopHooks {
     uint32_t OnScope(uint32_t index, uint32_t* r, Memory& m) noexcept {
         if (index == kScopePost) {
             const uint32_t resume = mScope.ExitTop(m);
+            SyncHapticMask();
+            if (mScope.Depth() == 0U) {
+                SyncGlobalPlayer(m);
+            }
             if (resume == 0U) {
                 ++mStats.ScopeFaults;
             }
@@ -2488,6 +3804,7 @@ class CoopHooks {
             if (index == kV4) {
                 if (mScope.Depth() > 0U) {
                     (void)mScope.EndFrame(m);
+                    SyncHapticMask();
                 }
                 if (mTickFrame == mFrameNo) {
                     return original;
@@ -2618,7 +3935,8 @@ class CoopHooks {
             return original;
         }
         if (mScope.Depth() == 0U) {
-            mP1World = {Word(m, arr), Word(m, app + kAppPlayerActor), Word(m, holder + kConstHolderActive)};
+            mP1World = {Word(m, arr), mP1 != 0U ? mP1 : Word(m, app + kAppPlayerActor),
+                        Word(m, holder + kConstHolderActive)};
         }
         const World p2World{mShadow, mP2, mP2Luigi ? mBuild->LuigiConst : mBuild->MarioConst};
         return EnterScope(r, m, mP2, p2World, original, false);
@@ -2631,6 +3949,778 @@ class CoopHooks {
     };
 
     template <typename Memory>
+    uint32_t OnClimbMove(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kClimbPole         ? mBuild->PoleMove.Original
+            : index == kClimbRope       ? mBuild->RopeMove.Original
+            : index == kClimbTreeA      ? mBuild->TreeAMove.Original
+            : index == kClimbTreeAChild ? mBuild->TreeAChildUpdate.Original
+                                        : mBuild->TreeACalcAnim.Original;
+        const uint32_t self = r[0];
+        if (mP2 == 0U || mShadow == 0U || mP2State != P2State::Active || self == 0U ||
+            mScope.TopId() == mP2) {
+            return original;
+        }
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        if (p2Binder == 0U) {
+            return original;
+        }
+        uint32_t objBinder = 0U;
+        if (index == kClimbPole) {
+            objBinder = Word(m, self + kPoleBinder);
+        } else if (index == kClimbRope) {
+            objBinder = Word(m, self + kRopeBinder);
+        } else if (index == kClimbTreeAChild) {
+            objBinder = Word(m, self + kTreeAChildBinder);
+        } else {
+            const uint32_t sub = Word(m, self + kTreeAChild);
+            objBinder = sub != 0U ? Word(m, sub + kTreeAChildBinder) : 0U;
+        }
+        if (objBinder != 0U) {
+            if (objBinder == p2Binder) {
+                MarkNonWarpBind(mP2, self);
+                return ScopeP2(r, m, original);
+            }
+            if (mP1 != 0U && objBinder == Word(m, mP1 + kPlayerBinder)) {
+                MarkNonWarpBind(mP1, self);
+            }
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnClimbReceiveMsg(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kClimbRopeRecv  ? mBuild->RopeReceiveMsg.Original
+            : index == kClimbPoleRecv ? mBuild->PoleReceiveMsg.Original
+                                      : mBuild->TreeAReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender == 0U) {
+            return original;
+        }
+        uint32_t curBinder = 0U;
+        if (index == kClimbRopeRecv) {
+            curBinder = Word(m, self + kRopeBinder);
+        } else if (index == kClimbPoleRecv) {
+            curBinder = Word(m, self + kPoleBinder);
+        } else {
+            const uint32_t sub = Word(m, self + kTreeAChild);
+            curBinder = sub != 0U ? Word(m, sub + kTreeAChildBinder) : 0U;
+        }
+        const uint32_t senderBinder = Word(m, sender + kPlayerBinder);
+        if (msgId == kGrabAskMessageId || msgId == kGrabMessageId) {
+            if (curBinder != 0U && curBinder != senderBinder) {
+                r[0] = 0U;
+                return r[14];
+            }
+            if (msgId == kGrabMessageId) {
+                MarkNonWarpBind(sender, self);
+            }
+        }
+        if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnTelescope(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = index == kTelescopeMove ? mBuild->TelescopeMove.Original
+                                                          : mBuild->TelescopeCalcAnim.Original;
+        const uint32_t self = r[0];
+        if (mP2 == 0U || mShadow == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t binder = Word(m, self + kTelescopeBinder);
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        if (binder != 0U) {
+            mActiveTelescope = self;
+            if (p2Binder != 0U && binder == p2Binder) {
+                MarkNonWarpBind(mP2, self);
+                StarboardCtr::SetCoopMotionOwnerPort(1U);
+            } else {
+                MarkNonWarpBind(mP1, self);
+                StarboardCtr::SetCoopMotionOwnerPort(0U);
+            }
+        } else if (mActiveTelescope == self) {
+            mActiveTelescope = 0U;
+            StarboardCtr::SetCoopMotionOwnerPort(0U);
+        }
+        if (mP2State == P2State::Active && binder != 0U && mScope.TopId() != mP2) {
+            if (p2Binder != 0U && binder == p2Binder) {
+                return ScopeP2(r, m, original);
+            }
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnTelescopeReceiveMsg(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->TelescopeReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender == 0U) {
+            return original;
+        }
+        const uint32_t curBinder = Word(m, self + kTelescopeBinder);
+        const uint32_t senderBinder = Word(m, sender + kPlayerBinder);
+        if (msgId == kGrabAskMessageId || msgId == kGrabMessageId) {
+            if (curBinder != 0U && curBinder != senderBinder) {
+                r[0] = 0U;
+                return r[14];
+            }
+            if (msgId == kGrabMessageId) {
+                MarkNonWarpBind(sender, self);
+                mActiveTelescope = self;
+                StarboardCtr::SetCoopMotionOwnerPort(sender == mP2 ? 1U : 0U);
+            }
+        }
+        if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    [[nodiscard]] uint32_t FindTrampolineOwner(uint32_t obj) const noexcept {
+        for (const auto& e : mTrampolineOwners) {
+            if (e.Obj == obj && e.Ttl > 0U) {
+                return e.Owner;
+            }
+        }
+        return 0U;
+    }
+
+    void SetTrampolineOwner(uint32_t obj, uint32_t owner, uint8_t ttl) noexcept {
+        if (obj == 0U || owner == 0U) {
+            return;
+        }
+        std::size_t freeSlot = mTrampolineOwners.size();
+        for (std::size_t i = 0U; i < mTrampolineOwners.size(); ++i) {
+            if (mTrampolineOwners[i].Obj == obj) {
+                mTrampolineOwners[i].Owner = owner;
+                mTrampolineOwners[i].Ttl = ttl;
+                return;
+            }
+            if (freeSlot == mTrampolineOwners.size() && mTrampolineOwners[i].Ttl == 0U) {
+                freeSlot = i;
+            }
+        }
+        const std::size_t slot = freeSlot < mTrampolineOwners.size() ? freeSlot : 0U;
+        mTrampolineOwners[slot] = {obj, owner, ttl};
+    }
+
+    template <typename Memory>
+    uint32_t OnTrampolineReceiveMsg(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->TrampolineReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender == 0U) {
+            return original;
+        }
+        const uint32_t curBinder = Word(m, self + kTrampolineBinder);
+        const uint32_t senderBinder = Word(m, sender + kPlayerBinder);
+        if (msgId == kGrabAskMessageId || msgId == kGrabMessageId || msgId == kMsgPlayerFloorTouch) {
+            // Single-binder mutex: never overwrite an active trampoline rider (prevents permanent
+            // bind softlock where the overwritten player keeps mBindRecvSensor != 0 forever).
+            if (curBinder != 0U && curBinder != senderBinder) {
+                r[0] = 0U;
+                return r[14];
+            }
+            if (msgId == kMsgPlayerFloorTouch) {
+                const uint32_t existing = FindTrampolineOwner(self);
+                if (existing != 0U && existing != sender) {
+                    r[0] = 0U;
+                    return r[14];
+                }
+                SetTrampolineOwner(self, sender, 6U);
+            } else if (msgId == kGrabMessageId) {
+                MarkNonWarpBind(sender, self);
+                SetTrampolineOwner(self, sender, 12U);
+            }
+        }
+        if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnTrampolineMoveOrControl(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = index == kTrampolineMove ? mBuild->TrampolineMove.Original
+                                                           : mBuild->TrampolineControl.Original;
+        const uint32_t self = r[0];
+        if (mP1 == 0U || mP2 == 0U || mShadow == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t curBinder = Word(m, self + kTrampolineBinder);
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        const uint32_t p1Binder = Word(m, mP1 + kPlayerBinder);
+        if (curBinder != 0U) {
+            if (p2Binder != 0U && curBinder == p2Binder && mP2State == P2State::Active) {
+                MarkNonWarpBind(mP2, self);
+                SetTrampolineOwner(self, mP2, 6U);
+                if (mScope.TopId() != mP2) {
+                    return ScopeP2(r, m, original);
+                }
+            } else if (p1Binder != 0U && curBinder == p1Binder) {
+                MarkNonWarpBind(mP1, self);
+                SetTrampolineOwner(self, mP1, 6U);
+            }
+            return original;
+        }
+        if (Word(m, self + kTrampolineTouchTimer) != 0U && FindTrampolineOwner(self) == mP2 &&
+            mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnBlockNoteReceiveMsg(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->BlockNoteReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender == 0U) {
+            return original;
+        }
+        const uint32_t child = Word(m, self + kBlockNoteChild);
+        const uint32_t curBinder = child != 0U ? Word(m, child + kBlockNoteChildBinder) : 0U;
+        const uint32_t senderBinder = Word(m, sender + kPlayerBinder);
+        if (msgId == kGrabAskMessageId || msgId == kGrabMessageId) {
+            if (curBinder != 0U && curBinder != senderBinder) {
+                r[0] = 0U;
+                return r[14];
+            }
+            if (msgId == kGrabMessageId) {
+                MarkNonWarpBind(sender, self);
+            }
+        }
+        if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnBlockNoteMove(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->BlockNoteMove.Original;
+        const uint32_t self = r[0];
+        if (mP1 == 0U || mP2 == 0U || mShadow == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t child = Word(m, self + kBlockNoteChild);
+        const uint32_t curBinder = child != 0U ? Word(m, child + kBlockNoteChildBinder) : 0U;
+        if (curBinder == 0U) {
+            return original;
+        }
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        if (p2Binder != 0U && curBinder == p2Binder && mP2State == P2State::Active) {
+            MarkNonWarpBind(mP2, self);
+            if (mScope.TopId() != mP2) {
+                return ScopeP2(r, m, original);
+            }
+        } else if (curBinder == Word(m, mP1 + kPlayerBinder)) {
+            MarkNonWarpBind(mP1, self);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnGoalPoleReceiveMsg(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->GoalPoleReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender == 0U) {
+            return original;
+        }
+        const uint32_t curBinder = Word(m, self + kGoalPoleBinder);
+        const uint32_t senderBinder = Word(m, sender + kPlayerBinder);
+        if (msgId == kGrabAskMessageId || msgId == kGrabMessageId) {
+            if (curBinder != 0U && curBinder != senderBinder) {
+                r[0] = 0U;
+                return r[14];
+            }
+            if (mGoalGraceActive) {
+                if (sender == mGoalFirstActor) {
+                    r[0] = 0U;
+                    return r[14];
+                }
+                // Second player reached the pole during the grace window!
+                if (msgId == kGrabMessageId) {
+                    const uint32_t sT = TransAddr(m, sender);
+                    sc::Vec3 sPos = sT != 0U ? ReadVec(m, sT) : mGoalFirstPos;
+                    const float bestY = std::max(mGoalBestY, sPos.y);
+                    sPos.y = bestY;
+                    (void)SetPlayerPos(m, sender, sPos, false);
+                    // Release first grabber cleanly beside the pole base so they celebrate together.
+                    if (const uint32_t poleT = TransAddr(m, self); poleT != 0U && mGoalFirstActor != 0U) {
+                        sc::Vec3 base = ReadVec(m, poleT);
+                        base.x -= 96.0F;
+                        (void)SetPlayerPos(m, mGoalFirstActor, base, true);
+                    }
+                    mGoalGraceActive = false;
+                    mGoalCommitPending = false;
+                    mGoalCommitted = true;
+                    mGoalPoleObj = self;
+                    MarkNonWarpBind(sender, self);
+                }
+            } else if (!mGoalCommitPending && !mGoalCommitted && msgId == kGrabMessageId &&
+                       InActiveCoursePlayNerve(m)) {
+                // First player reached GoalPole: if the partner is active, alive, and within
+                // 1400u, open a 2.5s (75-step) 3D World grace window so both can hit the top!
+                const uint32_t partner = (sender == mP1) ? mP2 : mP1;
+                const bool partnerAlive =
+                    Live() && !mSitsOut &&
+                    ((partner == mP1) ? !mP1Bubbled : (mP2State == P2State::Active)) &&
+                    !IsActorDeadOrMissed(m, partner);
+                const uint32_t sT = TransAddr(m, sender);
+                const uint32_t pT = TransAddr(m, partner);
+                if (partnerAlive && sT != 0U && pT != 0U &&
+                    sc::Length(ReadVec(m, sT) - ReadVec(m, pT)) <= 1400.0F) {
+                    mGoalPoleObj = self;
+                    mGoalFirstActor = sender;
+                    mGoalFirstPos = ReadVec(m, sT);
+                    mGoalBestY = mGoalFirstPos.y;
+                    mGoalGraceSteps = 75U;
+                    mGoalGraceActive = true;
+                    mGoalCommitPending = false;
+                    EmitEvent(CoopEvent::PlayerBounce, (sender == mP2) ? 2U : 1U);
+                    r[0] = 0U;
+                    return r[14];
+                }
+                mGoalPoleObj = self;
+                mGoalCommitted = true;
+                MarkNonWarpBind(sender, self);
+            } else if (msgId == kGrabMessageId) {
+                mGoalCommitPending = false;
+                mGoalCommitted = true;
+                mGoalPoleObj = self;
+                MarkNonWarpBind(sender, self);
+            }
+        }
+        if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnGoalPoleMove(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->GoalPoleMove.Original;
+        const uint32_t self = r[0];
+        if (mP1 == 0U || mP2 == 0U || mShadow == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t binder = Word(m, self + kGoalPoleBinder);
+        if (binder == 0U) {
+            return original;
+        }
+        mGoalPoleObj = self;
+        mGoalCommitted = true;
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        if (p2Binder != 0U && binder == p2Binder && mP2State == P2State::Active) {
+            MarkNonWarpBind(mP2, self);
+            SyncGlobalPlayer(m);
+            if (mScope.TopId() != mP2) {
+                return ScopeP2(r, m, original);
+            }
+        } else if (binder == Word(m, mP1 + kPlayerBinder)) {
+            MarkNonWarpBind(mP1, self);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnPlayerSeStartSe(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->PlayerSeStartSe.Original;
+        const uint32_t seKeeper = r[0];
+        if (mP1 == 0U || mP2 == 0U || seKeeper == 0U) {
+            return original;
+        }
+        if (seKeeper == Word(m, mP2 + kPlayerSeKeeper)) {
+            NotePlayerHapticActivity(2U);
+        } else if (seKeeper == Word(m, mP1 + kPlayerSeKeeper)) {
+            NotePlayerHapticActivity(1U);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnStateIsJump(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->StateIsJump.Original;
+        if (mScope.Depth() != 0U || mP1 == 0U || mP2 == 0U || mP2State != P2State::Active) {
+            return original;
+        }
+        const uint32_t p1State = Word(m, mP1 + kPlayerStateObject);
+        if (p1State == 0U || r[0] != p1State) {
+            return original;
+        }
+        const uint32_t p2State = Word(m, mP2 + kPlayerStateObject);
+        const bool jumping = (!mP1Bubbled && IsStateJump(m, p1State)) || IsStateJump(m, p2State);
+        r[0] = jumping ? 1U : 0U;
+        return r[14];
+    }
+
+    struct ActorEmitterCache {
+        static constexpr std::size_t kMaxEmitters = 16U;
+        uint32_t Actor = 0U;
+        uint32_t ModelHolder = 0U;
+        uint32_t ActiveModelIdx = 0xFFFFFFFFU;
+        uint32_t Count = 0U;
+        std::array<uint32_t, kMaxEmitters> Emitters{};
+        bool Valid = false;
+    };
+
+    static void AddCachedEmitter(ActorEmitterCache& cache, uint32_t emitter) noexcept {
+        if (emitter == 0U || cache.Count >= ActorEmitterCache::kMaxEmitters) {
+            return;
+        }
+        for (uint32_t i = 0U; i < cache.Count; ++i) {
+            if (cache.Emitters[i] == emitter) {
+                return;
+            }
+        }
+        cache.Emitters[cache.Count++] = emitter;
+    }
+
+    template <typename Memory>
+    static void CollectSeKeeperEmitters(Memory& m, uint32_t seKeeper,
+                                        ActorEmitterCache& cache) noexcept {
+        if (!IsAlignedPtr(seKeeper)) {
+            return;
+        }
+        const uint32_t eh = Word(m, seKeeper + kSeKeeperEmitterHolder);
+        if (!IsAlignedPtr(eh)) {
+            return;
+        }
+        const uint32_t cnt = Word(m, eh);
+        const uint32_t arr = Word(m, eh + 0x08U);
+        if (cnt == 0U || cnt > 32U || !IsAlignedPtr(arr)) {
+            return;
+        }
+        for (uint32_t i = 0U; i < cnt; ++i) {
+            const uint32_t entry = Word(m, arr + i * 4U);
+            AddCachedEmitter(cache, entry);
+            if (IsAlignedPtr(entry)) {
+                AddCachedEmitter(cache, Word(m, entry));
+            }
+        }
+    }
+
+    template <typename Memory>
+    static void RefreshActorEmitters(Memory& m, uint32_t actor,
+                                     ActorEmitterCache& cache) noexcept {
+        if (!IsAlignedPtr(actor)) {
+            cache = {};
+            return;
+        }
+        const uint32_t mh = Word(m, actor + kPlayerModelHolder);
+        const uint32_t activeIdx =
+            IsAlignedPtr(mh) ? Word(m, mh + kModelHolderActiveIndex) : 0xFFFFFFFFU;
+        if (cache.Valid && cache.Actor == actor && cache.ModelHolder == mh &&
+            cache.ActiveModelIdx == activeIdx) {
+            return;
+        }
+        cache = {};
+        cache.Actor = actor;
+        cache.ModelHolder = mh;
+        cache.ActiveModelIdx = activeIdx;
+        CollectSeKeeperEmitters(m, Word(m, actor + kActorSeKeeper), cache);
+        if (IsAlignedPtr(mh)) {
+            // PlayerModelHolder holds 7 PlayerModel* pointers at +0x10..+0x28 (+0x2C is mActiveIndex).
+            for (uint32_t i = 0U; i < 7U; ++i) {
+                const uint32_t model = Word(m, mh + kModelHolderArray + i * 4U);
+                if (IsAlignedPtr(model)) {
+                    CollectSeKeeperEmitters(m, Word(m, model + kActorSeKeeper), cache);
+                }
+            }
+        }
+        cache.Valid = cache.Count > 0U;
+    }
+
+    [[nodiscard]] static bool CacheHasEmitter(const ActorEmitterCache& cache,
+                                              uint32_t emitter) noexcept {
+        for (uint32_t i = 0U; i < cache.Count; ++i) {
+            if (cache.Emitters[i] == emitter) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    template <typename Memory>
+    uint32_t OnVoiceApply(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = index == kVoiceLuigiApply ? mBuild->LuigiVoiceApply.Original
+                                                            : mBuild->MarioVoiceApply.Original;
+        if (mP1 == 0U || mP2 == 0U || mP1Luigi == mP2Luigi || mBuild->SeRequestVt == 0U ||
+            !IsAlignedPtr(r[1]) || r[1] < kSeRequestPlayParamOff) {
+            return original;
+        }
+        if (Word(m, r[1] - kSeRequestPlayParamOff) != mBuild->SeRequestVt) {
+            return original;
+        }
+        const uint32_t emitter = Word(m, r[1] + (kSeRequestEmitterOff - kSeRequestPlayParamOff));
+        if (emitter == 0U) {
+            return original;
+        }
+        RefreshActorEmitters(m, mP2, mP2Emitters);
+        RefreshActorEmitters(m, mP1, mP1Emitters);
+        bool wantLuigi = false;
+        if (CacheHasEmitter(mP2Emitters, emitter)) {
+            wantLuigi = mP2Luigi;
+        } else if (CacheHasEmitter(mP1Emitters, emitter)) {
+            wantLuigi = mP1Luigi;
+        } else {
+            return original;
+        }
+        if (wantLuigi) {
+            r[0] = mBuild->LuigiVoiceTbl;
+            return mBuild->LuigiVoiceApply.Original;
+        }
+        // Defensively clear [SeRequest + 0x28] (= [r[1] + 0x14]) so reused request slots
+        // never retain a stale Luigi wave-remap pointer on Mario's voice path.
+        (void)m.Write32(r[1] + 0x14U, 0U);
+        return r[14];
+    }
+
+    [[nodiscard]] static constexpr uint32_t WarpBinderOffset(uint32_t index) noexcept {
+        if (index == kDokanWorldWarpMove || index == kDokanWorldWarpReceiveMsg) {
+            return kDokanWorldWarpBinder;
+        }
+        if (index == kWarpCubeMove || index == kWarpCubeReceiveMsg) {
+            return kWarpCubeBinder;
+        }
+        if (index == kWarpDoorMove || index == kWarpDoorReceiveMsg) {
+            return kWarpDoorBinder;
+        }
+        return kDokanBinder;
+    }
+
+    [[nodiscard]] static constexpr uint32_t WarpTouchTimerOffset(uint32_t index) noexcept {
+        if (index == kDokanMove || index == kDokanReceiveMsg) {
+            return kDokanTouchTimer;
+        }
+        if (index == kDokanWorldWarpMove || index == kDokanWorldWarpReceiveMsg) {
+            return kDokanWorldWarpTouchTimer;
+        }
+        if (index == kWarpDoorMove || index == kWarpDoorReceiveMsg) {
+            return kWarpDoorTouchTimer;
+        }
+        return 0U;
+    }
+
+    template <typename Memory>
+    uint32_t OnWarpReceiveMsg(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kDokanReceiveMsg           ? mBuild->DokanReceiveMsg.Original
+            : index == kDokanWorldWarpReceiveMsg ? mBuild->DokanWorldWarpReceiveMsg.Original
+            : index == kWarpCubeReceiveMsg      ? mBuild->WarpCubeReceiveMsg.Original
+                                                : mBuild->WarpDoorReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (mP1 == 0U || mP2 == 0U || self == 0U) {
+            return original;
+        }
+        const bool isWarpMsg = msgId == kMsgPlayerFloorTouch || msgId == kMsgPlayerWallTouch ||
+                               msgId == kMsgPlayerDokanAsk || msgId == kGrabAskMessageId ||
+                               msgId == kGrabMessageId;
+        if (!isWarpMsg) {
+            return original;
+        }
+        const uint32_t hostActor = IsAlignedPtr(r[2]) ? Word(m, r[2] + kSensorHostActor) : 0U;
+        const bool fromP2 = (hostActor == mP2) || (r[2] == mP2) ||
+                            (hostActor == 0U && r[2] != mP1 && mScope.TopId() == mP2);
+        if ((fromP2 && mP2State != P2State::Active) || (!fromP2 && mP1Bubbled)) {
+            r[0] = 0U;
+            return r[14];
+        }
+        const uint32_t binderOff = WarpBinderOffset(index);
+        const uint32_t otherPlayer = fromP2 ? mP1 : mP2;
+        const uint8_t senderTag = fromP2 ? 2U : 1U;
+        const bool otherWarpObjActive =
+            mWarpLeader != 0U && mWarpLeader != senderTag && mActiveWarpObj != 0U &&
+            mActiveWarpBinderOff != 0U && Word(m, mActiveWarpObj + mActiveWarpBinderOff) != 0U;
+        if (Word(m, self + binderOff) != 0U || IsActorBound(m, otherPlayer) ||
+            otherWarpObjActive || mWarpCooldownSteps > 0U) {
+            r[0] = 0U;
+            return r[14];
+        }
+        if (msgId == kGrabMessageId) {
+            ClearNonWarpBind(fromP2 ? mP2 : mP1);
+            mActiveWarpObj = self;
+            mActiveWarpBinderOff = binderOff;
+            mActiveWarpTouchTimerOff = WarpTouchTimerOffset(index);
+            mWarpLeader = senderTag;
+            mWarpLeaderSec = LeadDuration();
+            mWarpJumped = false;
+            if (fromP2) {
+                mWantBubble = false;
+                mWantWarp = false;
+            } else {
+                mWantP1Bubble = false;
+                mWantP1Warp = false;
+            }
+        }
+        if (fromP2 && mShadow != 0U && mScope.TopId() != mP2) {
+            return ScopeP2(r, m, original);
+        }
+        if (!fromP2 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+            return EnterScope(r, m, mP1, mP1World, original, true);
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnWarpMove(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kDokanMove            ? mBuild->DokanMove.Original
+            : index == kDokanWorldWarpMove ? mBuild->DokanWorldWarpMove.Original
+            : index == kWarpCubeMove       ? mBuild->WarpCubeMove.Original
+                                           : mBuild->WarpDoorMove.Original;
+        const uint32_t self = r[0];
+        if (mP1 == 0U || mP2 == 0U || mShadow == 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t binderOff = WarpBinderOffset(index);
+        const uint32_t objBinder = Word(m, self + binderOff);
+        if (objBinder == 0U) {
+            return original;
+        }
+        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
+        if (mP2State == P2State::Active && p2Binder != 0U && objBinder == p2Binder) {
+            ClearNonWarpBind(mP2);
+            mActiveWarpObj = self;
+            mActiveWarpBinderOff = binderOff;
+            mActiveWarpTouchTimerOff = WarpTouchTimerOffset(index);
+            mWarpLeader = 2U;
+            mWarpLeaderSec = LeadDuration();
+            SyncGlobalPlayer(m);
+            if (mScope.TopId() != mP2) {
+                return ScopeP2(r, m, original);
+            }
+            return original;
+        }
+        const uint32_t p1Binder = Word(m, mP1 + kPlayerBinder);
+        if (!mP1Bubbled && p1Binder != 0U && objBinder == p1Binder) {
+            ClearNonWarpBind(mP1);
+            mActiveWarpObj = self;
+            mActiveWarpBinderOff = binderOff;
+            mActiveWarpTouchTimerOff = WarpTouchTimerOffset(index);
+            mWarpLeader = 1U;
+            mWarpLeaderSec = LeadDuration();
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnItemStockWait(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        if (index == kItemStockNrvWaitPost) {
+            const uint32_t resume = mScope.ExitTop(m);
+            SyncHapticMask();
+            const bool consumed =
+                mItemStockWaitKeeper == 0U ||
+                Word(m, mItemStockWaitKeeper + kKeeperNextNerve) != 0U;
+            mItemStockWaitKeeper = 0U;
+            if (consumed || ++mReserveReqWaitFrames >= 4U) {
+                StarboardCtr::SetCoopReserveItemRequester(0U);
+                mReserveReqWaitFrames = 0U;
+            }
+            if (resume == 0U) {
+                ++mStats.ScopeFaults;
+            }
+            return resume;
+        }
+        const uint32_t original = mBuild->ItemStockNrvWait.Original;
+        if (StarboardCtr::CoopReserveItemRequester() != 2U || mP2 == 0U ||
+            mP2State != P2State::Active || IsActorDeadOrMissed(m, mP2)) {
+            return original;
+        }
+        const uint32_t app = App(m);
+        if (app == 0U) {
+            return original;
+        }
+        const std::array<sc::WordSwap, 1> swap{{{app + kAppPlayerActor, mP2}}};
+        if (mScope.Enter(m, mP2, swap, r[14])) {
+            mItemStockWaitKeeper = r[1];
+            SyncHapticMask();
+            ++mStats.ScopesEntered;
+            r[14] = Pc(kItemStockNrvWaitPost);
+        } else {
+            ++mStats.ScopeFaults;
+        }
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnKillerGeneratorMove(uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->KillerGeneratorMove.Original;
+        const uint32_t self = r[0];
+        if (mP1 == 0U || mP2 == 0U || mP2State != P2State::Active || mP1Bubbled ||
+            mScope.Depth() != 0U || self == 0U) {
+            return original;
+        }
+        const uint32_t selfT = TransAddr(m, self);
+        const uint32_t p1T = TransAddr(m, mP1);
+        const uint32_t p2T = TransAddr(m, mP2);
+        const uint32_t app = App(m);
+        if (selfT == 0U || p1T == 0U || p2T == 0U || app == 0U) {
+            return original;
+        }
+        const sc::Vec3 pos = ReadVec(m, selfT);
+        const sc::Vec3 d1 = ReadVec(m, p1T) - pos;
+        const sc::Vec3 d2 = ReadVec(m, p2T) - pos;
+        const float d1Sq = d1.x * d1.x + d1.y * d1.y + d1.z * d1.z;
+        const float d2Sq = d2.x * d2.x + d2.y * d2.y + d2.z * d2.z;
+        if (d2Sq < d1Sq) {
+            const std::array<sc::WordSwap, 1> swap{{{app + kAppPlayerActor, mP2}}};
+            if (mScope.Enter(m, mP2, swap, r[14])) {
+                SyncHapticMask();
+                ++mStats.ScopesEntered;
+                r[14] = Pc(kScopePost);
+            } else {
+                ++mStats.ScopeFaults;
+            }
+        }
+        return original;
+    }
+
+    template <typename Memory>
     uint32_t EnterScope(uint32_t* r, Memory& m, uint32_t owner, const World& w, uint32_t original,
                         bool forP1) noexcept {
         const uint32_t arr = PadArray(m);
@@ -2639,28 +4729,43 @@ class CoopHooks {
         if (arr == 0U || app == 0U || holder == 0U) {
             return original;
         }
-        std::array<sc::WordSwap, 4> swaps{{
+        std::array<sc::WordSwap, 7> swaps{{
             {arr, w.Pad},
             {app + kAppPlayerActor, w.Player},
             {holder + kConstHolderActive, w.Const},
             {},
+            {},
+            {},
+            {},
         }};
         std::size_t swapCount = 3U;
-        // Also scope SaveFile::mIsLuigi while P2 runs so Luigi gets authentic Luigi animations
-        // (e.g. JumpLuigi scuttle) and voice lines, and Mario gets Mario's when P1 is Luigi.
-        if (mSaveFile != 0U && mP1Luigi != mP2Luigi) {
-            uint32_t curFlagWord = 0U;
-            if (Read(m, mSaveFile + kSaveLuigiFlag, &curFlagWord)) {
-                const bool wantLuigi = forP1 ? mP1Luigi : mP2Luigi;
-                swaps[3] = {mSaveFile + kSaveLuigiFlag,
-                            (curFlagWord & ~0xFFU) | (wantLuigi ? 1U : 0U)};
-                swapCount = 4U;
+        // Also scope SaveFile::mIsLuigi and SeSystem's Mario/Luigi voice dispatch pointers
+        // so both brothers simultaneously use their own authentic animations and voices.
+        if (mP1Luigi != mP2Luigi) {
+            const bool wantLuigi = forP1 ? mP1Luigi : mP2Luigi;
+            if (mSaveFile != 0U) {
+                uint32_t curFlagWord = 0U;
+                if (Read(m, mSaveFile + kSaveLuigiFlag, &curFlagWord)) {
+                    swaps[swapCount++] = {mSaveFile + kSaveLuigiFlag,
+                                          (curFlagWord & ~0xFFU) | (wantLuigi ? 1U : 0U)};
+                }
+            }
+            uint32_t fnAddr = 0U;
+            uint32_t tbl1Addr = 0U;
+            uint32_t tbl2Addr = 0U;
+            if (ResolveVoiceSlots(m, &fnAddr, &tbl1Addr, &tbl2Addr)) {
+                const uint32_t wantFn = wantLuigi ? mBuild->LuigiVoiceFn : mBuild->MarioVoiceFn;
+                const uint32_t wantTbl = wantLuigi ? mBuild->LuigiVoiceTbl : mBuild->MarioVoiceTbl;
+                swaps[swapCount++] = {fnAddr, wantFn};
+                swaps[swapCount++] = {tbl1Addr, wantTbl};
+                swaps[swapCount++] = {tbl2Addr, wantTbl};
             }
         }
         if (!mScope.Enter(m, owner, std::span<const sc::WordSwap>(swaps.data(), swapCount), r[14])) {
             ++mStats.ScopeFaults;
             return original;
         }
+        SyncHapticMask();
         ++(forP1 ? mStats.P1ScopesEntered : mStats.ScopesEntered);
         r[14] = Pc(kScopePost);
         return original;
@@ -2741,6 +4846,19 @@ class CoopHooks {
                 }
                 return original;
             }
+            // Bypass SharedCamera completely while EITHER player is looking through binoculars
+            // so first-person Telescope camera never glitches or snaps.
+            if (mActiveTelescope != 0U) {
+                if (Word(m, mActiveTelescope + kTelescopeBinder) != 0U) {
+                    mCamPaired = false;
+                    mEyeDelta = {};
+                    mTargetDelta = {};
+                    mCamera.Reset();
+                    return original;
+                }
+                mActiveTelescope = 0U;
+                StarboardCtr::SetCoopMotionOwnerPort(0U);
+            }
             sc::CameraPose pose;
             pose.Eye = ReadVec(m, cam + kLookAtPos);
             pose.Target = ReadVec(m, cam + kLookAtAt);
@@ -2750,12 +4868,8 @@ class CoopHooks {
 
             const bool p2Out = mP2State == P2State::Active;
             if (!Live() && !p2Out && !mP1Bubbled && !mCamera.Started()) {
-                // Keep live camera vectors fresh for 3D overlay projection even while idle.
+                // Main camera pass (CameraMainReturnPc) exclusively populates mLastCam* / mCamValid.
                 mP1TrackValid = false;
-                mLastCamEye = pose.Eye;
-                mLastCamTarget = pose.Target;
-                mLastCamUp = pose.Up;
-                mCamValid = true;
                 return original;
             }
             const uint32_t t1 = TransAddr(m, mP1);
@@ -2763,7 +4877,7 @@ class CoopHooks {
             if (t1 == 0U || t2 == 0U) {
                 return original;
             }
-            const bool inPlay = InPlay(m);
+            const bool inPlay = InActiveCoursePlayNerve(m);
             if (p2Out && !inPlay) {
                 ++mStats.CameraOutOfPlay;
             }
@@ -2776,44 +4890,230 @@ class CoopHooks {
                                          std::bit_cast<float>(Word(m, ctrl0 + kCtrlStickY)))
                             : 0.0F;
             const float p2Move =
-                mShadow != 0U ? std::hypot(std::bit_cast<float>(Word(m, mShadow + kCtrlStickX)),
-                                           std::bit_cast<float>(Word(m, mShadow + kCtrlStickY)))
-                              : 0.0F;
+                Live() ? std::hypot(mPort1.StickX, mPort1.StickY) : 0.0F;
             const bool p1Active = !mP1Bubbled;
             const bool p1GameHidden = p1Active && IsActorDeadOrMissed(m, mP1);
-            const bool p2Active = p2Out && inPlay;
+            const bool p2InPlay = p2Out && inPlay;
+            const bool p1Bound = p1Active && IsActorInWarpBind(m, mP1);
+            const bool p2Bound = p2InPlay && IsActorInWarpBind(m, mP2);
             const sc::Vec3 p1Pos = ReadVec(m, t1);
-            // A jump of Player 1's own (a pipe, a warp box, a door): it leads
-            // from here, and a pull back to Player 2 asked for before the trip
-            // is dropped. The engine's own placements of Player 1 are not
-            // seen here (they clear the tracked position).
+            const sc::Vec3 p2Pos = ReadVec(m, t2);
+            // Track smoothed player movement activity (driven by stick input so synthetic
+            // teleports never falsely invert leadership) and real camera scroll direction so the
+            // trailing/further-behind brother is always the one bubbled (never the player going ahead).
+            if (p1Active && p2InPlay) {
+                mP1Activity = mP1Activity * 0.85F + p1Move * 0.15F;
+                mP2Activity = mP2Activity * 0.85F + p2Move * 0.15F;
+                if (mHavePrevCamAnchor) {
+                    sc::Vec3 dCam = pose.Target - mPrevCamAnchor;
+                    dCam.y = 0.0F;
+                    const float dLen = std::hypot(dCam.x, dCam.z);
+                    if (dLen > 1.5F && dLen < 200.0F) {
+                        const float inv = 1.0F / dLen;
+                        mCamScrollDir.x = mCamScrollDir.x * 0.88F + (dCam.x * inv) * 0.12F;
+                        mCamScrollDir.z = mCamScrollDir.z * 0.88F + (dCam.z * inv) * 0.12F;
+                        const float nLen = std::hypot(mCamScrollDir.x, mCamScrollDir.z);
+                        if (nLen > 1e-3F) {
+                            mCamScrollDir.x /= nLen;
+                            mCamScrollDir.z /= nLen;
+                        }
+                        mCamScrollAccum += dLen;
+                        if (mCamScrollAccum >= 80.0F) {
+                            mCamScrollValid = true;
+                        }
+                    }
+                }
+                mPrevCamAnchor = pose.Target;
+                mHavePrevCamAnchor = true;
+            }
+            const float leadDuration = LeadDuration();
+            const float jumpThresh = mConfig.P1WarpStepDistance;
+            const float leaderJumpThresh =
+                (jumpThresh > 0.0F && mConfig.WarpLeaderJumpDistance > 0.0F)
+                    ? std::min(mConfig.WarpLeaderJumpDistance, jumpThresh)
+                    : (mConfig.WarpLeaderJumpDistance > 0.0F ? mConfig.WarpLeaderJumpDistance : jumpThresh);
+            const float bringDist =
+                std::min(mConfig.WarpBringAlongDistance, mConfig.Framing.LeashDistance);
+
+            // Unified equal P1 & P2 warp-leader state machine:
+            // Tracks active bind via [actor + 0x8C] (mBindRecvSensor) and 1-step room jumps (> 400u).
+            const bool p1JustExitedBind = mP1WasBound && !p1Bound;
+            const bool p2JustExitedBind = mP2WasBound && !p2Bound;
+            const bool p1TrackedWarp =
+                p1Active && (mWarpLeader == 1U || p1Bound || p1JustExitedBind);
+            const bool p2TrackedWarp =
+                p2InPlay && (mWarpLeader == 2U || p2Bound || p2JustExitedBind);
+            bool p1JumpedNow = false;
+            bool p2JumpedNow = false;
             if (!p1Active) {
                 mP1TrackValid = false;
+                mP1WasBound = false;
             } else {
-                if (mP1TrackValid && mConfig.P1WarpStepDistance > 0.0F &&
-                    sc::Length(p1Pos - mP1TrackPos) > mConfig.P1WarpStepDistance) {
-                    mP1LeadSteps = mConfig.P1WarpLeadSteps;
+                if (p1Bound && !p2Bound) {
+                    mWarpLeader = 1U;
+                    mWarpLeaderSec = leadDuration;
+                    mWantP1Bubble = false;
                     mWantP1Warp = false;
+                    mP1WasBound = true;
+                }
+                const float p1JumpLimit = p1TrackedWarp ? leaderJumpThresh : jumpThresh;
+                if (mP1TrackValid && p1JumpLimit > 0.0F && mWarpLeader != 2U &&
+                    sc::Length(p1Pos - mP1TrackPos) > p1JumpLimit) {
+                    mWarpLeader = 1U;
+                    mWarpLeaderSec = leadDuration;
+                    mWarpJumped = true;
+                    p1JumpedNow = true;
+                    mWantP1Bubble = false;
+                    mWantP1Warp = false;
+                    mP1SafeGroundValid = false;
+                    mP2SafeGroundValid = false;
+                    mCamera.Reset();
                     ++mStats.P1Jumps;
                 }
                 mP1TrackPos = p1Pos;
                 mP1TrackValid = true;
             }
-            const bool p1Leads = p1Active && mP1LeadSteps > 0U;
-            if (mP1LeadSteps > 0U) {
-                --mP1LeadSteps;
+            if (!p2InPlay) {
+                mP2TrackValid = false;
+                mP2WasBound = false;
+            } else {
+                if (p2Bound && !p1Bound) {
+                    mWarpLeader = 2U;
+                    mWarpLeaderSec = leadDuration;
+                    mWantBubble = false;
+                    mWantWarp = false;
+                    mP2WasBound = true;
+                }
+                if (mP2TrackValid && p2TrackedWarp && leaderJumpThresh > 0.0F && !p1JumpedNow &&
+                    sc::Length(p2Pos - mP2TrackPos) > leaderJumpThresh) {
+                    mWarpLeader = 2U;
+                    mWarpLeaderSec = leadDuration;
+                    mWarpJumped = true;
+                    p2JumpedNow = true;
+                    mWantBubble = false;
+                    mWantWarp = false;
+                    mP1SafeGroundValid = false;
+                    mP2SafeGroundValid = false;
+                    mCamera.Reset();
+                }
+                mP2TrackPos = p2Pos;
+                mP2TrackValid = true;
             }
+            if (!p1Bound) {
+                mP1WasBound = false;
+            }
+            if (!p2Bound) {
+                mP2WasBound = false;
+            }
+            const bool leaderBound =
+                (mWarpLeader == 1U && p1Bound) || (mWarpLeader == 2U && p2Bound);
+            if (!leaderBound && mWarpLeader != 0U) {
+                if (mWarpLeaderSec > 0.0F) {
+                    mWarpLeaderSec = std::max(0.0F, mWarpLeaderSec - mConfig.GameStepSeconds);
+                }
+                if (mWarpLeaderSec <= 1e-4F) {
+                    mWarpLeaderSec = 0.0F;
+                    mWarpLeader = 0U;
+                    mWarpJumped = false;
+                }
+            }
+
+            // SM3DW bubbled partner bring-along: keep partner bubbled and relocate the bubble
+            // immediately into the destination room on tracked warp-leader jump or bind exit.
+            if (p1TrackedWarp && mWarpLeader == 1U && mP2State == P2State::Hidden &&
+                (p1JumpedNow ||
+                 (p1JustExitedBind &&
+                  (!mBubblePosValid || sc::Length(p1Pos - mBubblePos) > bringDist)))) {
+                RelocateBubbledPartner(m, mP2, p1Pos);
+            } else if (p2TrackedWarp && mWarpLeader == 2U && mP1Bubbled &&
+                       (p2JumpedNow ||
+                        (p2JustExitedBind &&
+                         (!mBubblePosValid || sc::Length(p2Pos - mBubblePos) > bringDist)))) {
+                RelocateBubbledPartner(m, mP1, p2Pos);
+            }
+
+            const bool p1Leads = p1Active && mWarpLeader == 1U && (p1Bound || mWarpLeaderSec > 1e-4F);
+            const bool p2Leads = p2InPlay && mWarpLeader == 2U && (p2Bound || mWarpLeaderSec > 1e-4F);
+            const float p1p2Dist = sc::Length(p2Pos - p1Pos);
+            const float vertSep = std::fabs(p1Pos.y - p2Pos.y);
+            const float leadIgnoreDist =
+                jumpThresh > 0.0F
+                    ? std::min(jumpThresh, mConfig.Framing.LeashDistance)
+                    : mConfig.Framing.LeashDistance;
+            const bool p2IgnoredDuringLead = p1Leads && p1p2Dist > leadIgnoreDist;
+            const bool p1IgnoredDuringLead = p2Leads && p1p2Dist > leadIgnoreDist;
+            bool p2Active = p2InPlay && !p2IgnoredDuringLead;
+            bool p1FrameActive = p1Active && !p1IgnoredDuringLead;
+            const bool vertLeashTripped =
+                p1FrameActive && !p1GameHidden && p2Active && mConfig.MaxVerticalSep > 0.0F &&
+                vertSep > mConfig.MaxVerticalSep;
+            if (vertLeashTripped) {
+                // Exclude the lower player from this frame's camera framing so the camera never
+                // drags downward for a falling brother who is immediately entering a rescue bubble.
+                if (p1Leads || (!p2Leads && p2Pos.y <= p1Pos.y)) {
+                    p2Active = false;
+                } else {
+                    p1FrameActive = false;
+                }
+            }
+            // Continuous 3D World leadership progress: whichever brother is actively advancing
+            // or further ahead along the course scroll leads; the trailing brother bubbles forward!
+            float p1Prog = 0.0F;
+            float p2Prog = 0.0F;
+            if (p1GameHidden || p1Leads) {
+                p1Prog = 10000.0F;
+            } else if (p2Leads) {
+                p2Prog = 10000.0F;
+            } else {
+                if (p1Move > 0.25F && p2Move <= 0.15F) {
+                    p1Prog += 400.0F;
+                } else if (p2Move > 0.25F && p1Move <= 0.15F) {
+                    p2Prog += 400.0F;
+                }
+                const float actDiff = mP1Activity - mP2Activity;
+                if (actDiff > 0.08F) {
+                    p1Prog += actDiff * 350.0F;
+                } else if (actDiff < -0.08F) {
+                    p2Prog += (-actDiff) * 350.0F;
+                }
+                if (mCamScrollValid) {
+                    const sc::Vec3 diff = p2Pos - p1Pos;
+                    const float along = diff.x * mCamScrollDir.x + diff.z * mCamScrollDir.z;
+                    if (along > 40.0F) {
+                        p2Prog += along * 0.55F;
+                    } else if (along < -40.0F) {
+                        p1Prog += (-along) * 0.55F;
+                    }
+                }
+                if (p2Pos.y - p1Pos.y > 120.0F) {
+                    p2Prog += (p2Pos.y - p1Pos.y) * 0.60F;
+                } else if (p1Pos.y - p2Pos.y > 120.0F) {
+                    p1Prog += (p1Pos.y - p2Pos.y) * 0.60F;
+                }
+            }
+            // Anchor targets[0] to whichever player SM3DL's native CameraDirector tracks
+            // ([App + kAppPlayerActor]), keeping PreserveAnchorOffset exact for both P1 and P2.
+            const bool anchoredOnP2 = mGlobalPlayerSwappedToP2;
             std::array<sc::CoopTarget, 2> targets{};
-            targets[0].Position = p1Pos;
-            targets[0].Radius = mConfig.PlayerRadius;
-            targets[0].Active = p1Active;
-            targets[0].Progress =
-                (p1GameHidden || p1Leads || (p1Move > 0.25F && p2Move <= 0.15F)) ? 1.0F : 0.0F;
-            targets[1].Position = ReadVec(m, t2);
-            targets[1].Radius = mConfig.PlayerRadius;
-            targets[1].Active = p2Active;
-            targets[1].Progress =
-                (!p1GameHidden && !p1Leads && p2Move > 0.25F && p1Move <= 0.15F) ? 1.0F : 0.0F;
+            if (anchoredOnP2) {
+                targets[0].Position = p2Pos;
+                targets[0].Radius = mConfig.PlayerRadius;
+                targets[0].Active = p2Active;
+                targets[0].Progress = p2Prog;
+                targets[1].Position = p1Pos;
+                targets[1].Radius = mConfig.PlayerRadius;
+                targets[1].Active = p1FrameActive;
+                targets[1].Progress = p1Prog;
+            } else {
+                targets[0].Position = p1Pos;
+                targets[0].Radius = mConfig.PlayerRadius;
+                targets[0].Active = p1FrameActive;
+                targets[0].Progress = p1Prog;
+                targets[1].Position = p2Pos;
+                targets[1].Radius = mConfig.PlayerRadius;
+                targets[1].Active = p2Active;
+                targets[1].Progress = p2Prog;
+            }
             const sc::FramingResult result = mCamera.Update(mConfig.GameStepSeconds, pose, targets);
             mEyeDelta = result.Pose.Eye - pose.Eye;
             mTargetDelta = result.Pose.Target - pose.Target;
@@ -2823,33 +5123,51 @@ class CoopHooks {
                 mCamPaired = false;
                 mEyeDelta = {};
                 mTargetDelta = {};
-                mLastCamEye = pose.Eye;
-                mLastCamTarget = pose.Target;
-                mLastCamUp = pose.Up;
-                mCamValid = true;
                 ++mStats.CameraSettled;
                 return original;
             }
             mCamPaired = true;
             (void)WriteVec(m, cam + kLookAtPos, result.Pose.Eye);
             (void)WriteVec(m, cam + kLookAtAt, result.Pose.Target);
-            mLastCamEye = result.Pose.Eye;
-            mLastCamTarget = result.Pose.Target;
-            mLastCamUp = pose.Up;
-            mCamValid = true;
-            if (p2Active && result.RescueFor[1] == sc::Rescue::Bubble) {
+            // SM3DW equal P1/P2 bring-along on warp jump (> 400u) or bind exit (> 350u),
+            // and 3D World Rescue Bubble for normal leash/vertical separation.
+            const float subAreaWarpDist =
+                mConfig.SubAreaWarpDistance > 0.0F
+                    ? std::min(mConfig.SubAreaWarpDistance, mConfig.Framing.LeashDistance)
+                    : mConfig.Framing.LeashDistance;
+            const sc::Rescue rescueP1 = anchoredOnP2 ? result.RescueFor[1] : result.RescueFor[0];
+            const sc::Rescue rescueP2 = anchoredOnP2 ? result.RescueFor[0] : result.RescueFor[1];
+            if (p2InPlay && p1Leads &&
+                ((p1JumpedNow && p1p2Dist > bringDist) ||
+                 (!p1Bound && p1JustExitedBind && p1p2Dist > bringDist) ||
+                 (!p1Bound && mWarpJumped && p1p2Dist > subAreaWarpDist))) {
+                mWantWarp = true;
+            } else if (p1Active && !p1GameHidden && inPlay && p2Leads &&
+                       ((p2JumpedNow && p1p2Dist > bringDist) ||
+                        (!p2Bound && p2JustExitedBind && p1p2Dist > bringDist) ||
+                        (!p2Bound && mWarpJumped && p1p2Dist > subAreaWarpDist))) {
+                mWantP1Warp = true;
+            } else if (vertLeashTripped) {
+                if (p1Leads || (!p2Leads && p2Pos.y <= p1Pos.y)) {
+                    mWantBubble = true;
+                    mPendingBubbleReason = BubbleReason::Rescue;
+                } else {
+                    mWantP1Bubble = true;
+                    mPendingBubbleReason = BubbleReason::Rescue;
+                }
+            } else if (p2InPlay && !p2Leads &&
+                       ((p2Active && (rescueP2 == sc::Rescue::Bubble || rescueP2 == sc::Rescue::Warp)) ||
+                        (!p1Bound && p1Leads && p1p2Dist > mConfig.Framing.LeashDistance))) {
                 mWantBubble = true;
                 mPendingBubbleReason = BubbleReason::Rescue;
-            } else if (p2Active && result.RescueFor[1] == sc::Rescue::Warp) {
-                mWantWarp = true;
-            } else if (p1Active && !p1GameHidden && p2Active &&
-                       result.RescueFor[0] == sc::Rescue::Bubble) {
+            } else if (p1Active && !p1GameHidden && !p1Leads &&
+                       ((p1FrameActive && p2Active &&
+                         (rescueP1 == sc::Rescue::Bubble || rescueP1 == sc::Rescue::Warp)) ||
+                        (!p2Bound && p2Leads && p1p2Dist > mConfig.Framing.LeashDistance))) {
                 mWantP1Bubble = true;
                 mPendingBubbleReason = BubbleReason::Rescue;
-            } else if (p1Active && !p1GameHidden && p2Active &&
-                       result.RescueFor[0] == sc::Rescue::Warp) {
-                mWantP1Warp = true;
             }
+            SyncGlobalPlayer(m);
             ++mStats.CameraFramed;
         } else if (lr == mBuild->CameraMainReturnPc) {
             sc::Vec3 eye = ReadVec(m, cam + kLookAtPos);
@@ -2877,13 +5195,31 @@ class CoopHooks {
                 }
             }
             mCamValid = true;
+            // Publish Step N's live camera & bubble snapshot right when the main camera commits,
+            // BEFORE PresentVisualFrame fires OnVisualFrameCommitted, eliminating 1-step 30 Hz lag!
+            if (CourseAlive(m)) {
+                RefreshHudSnapshot(m);
+            }
         }
         return original;
     }
 
     // ------------------------------------------------------------ V7
-    uint32_t OnGrab(uint32_t i, uint32_t* r) noexcept {
-        if (mP2 != 0U && mScope.TopId() == mP2 && r[1] == kGrabMessageId) {
+    template <typename Memory>
+    uint32_t OnGrab(uint32_t i, uint32_t* r, Memory& m) noexcept {
+        if (i >= mBuild->GrabFilter.size()) {
+            return 0U;
+        }
+        const bool fromP2 =
+            mP2 != 0U &&
+            (mScope.TopId() == mP2 ||
+             (IsAlignedPtr(r[2]) && Word(m, r[2] + kSensorHostActor) == mP2));
+        const uint32_t msgId = r[1];
+        const bool isFilteredMsg =
+            msgId == kGrabAskMessageId || msgId == kGrabMessageId ||
+            msgId == kMsgPlayerDokanAsk || msgId == kMsgPlayerFloorTouch ||
+            msgId == kMsgPlayerWallTouch;
+        if (fromP2 && isFilteredMsg) {
             ++mStats.GrabsFiltered;
             r[0] = 0U;
             return r[14];
@@ -2931,7 +5267,9 @@ class CoopHooks {
     void EndScene(Memory& m, bool byV8) noexcept {
         if (mScope.Depth() > 0U) {
             (void)mScope.EndFrame(m);
+            SyncHapticMask();
         }
+        RestoreGlobalPlayerToP1(m);
         if (byV8 && mP2 != 0U) {
             ++mStats.SceneEnded;
         }
@@ -2947,6 +5285,410 @@ class CoopHooks {
         return true;
     }
 
+    // ------------------------------------------------------------ World Map P2 Follow
+    template <typename Memory>
+    uint32_t ReadMapPlayerNerve(Memory& m, uint32_t player) const noexcept {
+        const uint32_t nk = player == 0U ? 0U : Word(m, player + 4U);
+        if (nk == 0U) {
+            return 0U;
+        }
+        const uint32_t next = Word(m, nk + kKeeperNextNerve);
+        return next != 0U ? next : Word(m, nk + kKeeperNerve);
+    }
+
+    template <typename Memory>
+    bool GuestCStringStartsWith(Memory& m, uint32_t strAddr, const char* prefix) const noexcept {
+        if (strAddr == 0U || prefix == nullptr) {
+            return false;
+        }
+        uint32_t cachedBase = 0xFFFFFFFFU;
+        uint32_t cachedWord = 0U;
+        for (std::size_t i = 0U; prefix[i] != '\0' && i < 64U; ++i) {
+            const uint32_t byteAddr = strAddr + static_cast<uint32_t>(i);
+            const uint32_t wordAddr = byteAddr & ~3U;
+            if (wordAddr != cachedBase) {
+                if (!Read(m, wordAddr, &cachedWord)) {
+                    return false;
+                }
+                cachedBase = wordAddr;
+            }
+            const char c = static_cast<char>((cachedWord >> (8U * (byteAddr & 3U))) & 0xFFU);
+            if (c != prefix[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    template <typename Memory>
+    void RestoreMapSaveFlag(Memory& m) noexcept {
+        if (mMapV3FlagWritten) {
+            (void)m.Write32(mMapV3Save + kSaveLuigiFlag, mMapV3OldFlagWord);
+            mMapV3FlagWritten = false;
+        }
+        if (mMapV3FigureWritten) {
+            (void)m.Write32(mMapV3Save + (kSaveFigure & ~3U), mMapV3OldFigureWord);
+            mMapV3FigureWritten = false;
+        }
+    }
+
+    template <typename Memory>
+    uint32_t AbortMapV3(uint32_t* r, Memory& m) noexcept {
+        RestoreMapSaveFlag(m);
+        ++mStats.ChainFaults;
+        return mMapV3.Finish(r, false);
+    }
+
+    // Hook A: PlayerModel::appear (vtable +0x0C) from CourseSelectPlayer::init.
+    template <typename Memory>
+    uint32_t OnMapAppear(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->PlayerModelAppear.Original;
+        if (index == kMapAppear) {
+            if (!mEnabled || mBuild->CourseSelectAppearReturnPc == 0U ||
+                r[14] != mBuild->CourseSelectAppearReturnPc || mMapV3.Active() ||
+                mBuild->CourseSelectPlayerCtorPc == 0U || mBuild->CourseSelectPlayerInitPc == 0U ||
+                mMapP2 != 0U || r[0] == 0U || r[4] == 0U || r[6] == 0U) {
+                return original;
+            }
+            mMapV3P1 = r[4];
+            mMapV3InitInfo = r[6];
+            mMapV3NodeIdx = Word(m, mMapV3P1 + kMapCurNode);
+            mMapV3P2 = 0U;
+            mMapV3Save = 0U;
+            mMapV3OldFlagWord = 0U;
+            mMapV3FlagWritten = false;
+            mMapV3CategoryAdded = 0U;
+            if (!mMapV3.Begin(r, r[14], 16U)) {
+                ++mStats.ChainFaults;
+                return original;
+            }
+            const uint32_t a[] = {r[0]};
+            return Call(mMapV3, r, original, kMapV3AfterP1Appear, a);
+        }
+        switch (index) {
+            case kMapV3AfterP1Appear: {
+                (void)mMapV3.Returned(r);
+                const uint32_t a[] = {kCourseSelectPlayerSize};
+                return Call(mMapV3, r, mBuild->OperatorNewHeapPc, kMapV3AfterAlloc, a);
+            }
+            case kMapV3AfterAlloc: {
+                mMapV3P2 = mMapV3.Returned(r);
+                if (mMapV3P2 == 0U) {
+                    return mMapV3.Finish(r, false);
+                }
+                const uint32_t a[] = {mMapV3P2, mBuild->MarioCategoryStr, mMapV3NodeIdx, 800U};
+                return Call(mMapV3, r, mBuild->CourseSelectPlayerCtorPc, kMapV3AfterCtor, a);
+            }
+            case kMapV3AfterCtor: {
+                (void)mMapV3.Returned(r);
+                return Call0(mMapV3, r, mBuild->GetGameDataHolderPc, kMapV3AfterHolder);
+            }
+            case kMapV3AfterHolder: {
+                const uint32_t holder = mMapV3.Returned(r);
+                if (holder == 0U) {
+                    return 0U;
+                }
+                const uint32_t a[] = {holder};
+                return Call(mMapV3, r, mBuild->GetCurrentSaveFilePc, kMapV3AfterSave, a);
+            }
+            case kMapV3AfterSave: {
+                mMapV3Save = mMapV3.Returned(r);
+                if (mMapV3Save == 0U || !Read(m, mMapV3Save + kSaveLuigiFlag, &mMapV3OldFlagWord)) {
+                    return 0U;
+                }
+                const bool p1IsLuigi = (mMapV3OldFlagWord & 0xFFU) != 0U;
+                const bool p2Luigi = !p1IsLuigi;
+                mMapV3P1Luigi = p1IsLuigi;
+                mMapV3P2Luigi = p2Luigi;
+                const uint32_t flag = p2Luigi ? 1U : 0U;
+                if (!m.Write32(mMapV3Save + kSaveLuigiFlag, (mMapV3OldFlagWord & ~0xFFU) | flag)) {
+                    return 0U;
+                }
+                mMapV3FlagWritten = true;
+                mMapV3FigureWritten = false;
+                if (mLastP2CourseFigure <= 6U) {
+                    const uint32_t figAddr = mMapV3Save + (kSaveFigure & ~3U);
+                    const uint32_t figShift = 8U * (kSaveFigure & 3U);
+                    if (Read(m, figAddr, &mMapV3OldFigureWord)) {
+                        const uint32_t nextWord =
+                            (mMapV3OldFigureWord & ~(0xFFU << figShift)) |
+                            (static_cast<uint32_t>(mLastP2CourseFigure) << figShift);
+                        if (m.Write32(figAddr, nextWord)) {
+                            mMapV3FigureWritten = true;
+                        }
+                    }
+                }
+                const uint32_t partnerCat = p2Luigi ? mBuild->LuigiCategoryStr : mBuild->MarioCategoryStr;
+                const uint32_t csHeap = CourseSelectResourceHeap(m);
+                if (csHeap != 0U && partnerCat != 0U && mBuild->AddResourceCategoryPc != 0U &&
+                    mBuild->SafeStringVtable != 0U) {
+                    const uint32_t s = mMapV3.Scratch();
+                    if (m.Write32(s, mBuild->SafeStringVtable) && m.Write32(s + 4U, partnerCat)) {
+                        mMapV3CategoryAdded = partnerCat;
+                        mMapCategoryAdded = partnerCat;
+                        const uint32_t a[] = {s, 24U, csHeap};
+                        return Call(mMapV3, r, mBuild->AddResourceCategoryPc, kMapV3AfterCategory, a);
+                    }
+                }
+                const uint32_t a[] = {mMapV3P2, mMapV3InitInfo};
+                return Call(mMapV3, r, mBuild->CourseSelectPlayerInitPc, kMapV3AfterInit, a);
+            }
+            case kMapV3AfterCategory: {
+                (void)mMapV3.Returned(r);
+                const uint32_t a[] = {mMapV3P2, mMapV3InitInfo};
+                return Call(mMapV3, r, mBuild->CourseSelectPlayerInitPc, kMapV3AfterInit, a);
+            }
+            case kMapV3AfterInit: {
+                (void)mMapV3.Returned(r);
+                RestoreMapSaveFlag(m);
+                sc::Vec3 p1InitPos{
+                    static_cast<float>(static_cast<int32_t>(mMapV3NodeIdx)) * 800.0F,
+                    0.0F,
+                    0.0F,
+                };
+                if (const uint32_t p1Model = Word(m, mMapV3P1 + kMapPlayerModel); p1Model != 0U) {
+                    if (const uint32_t p1t = TransAddr(m, p1Model); p1t != 0U) {
+                        p1InitPos = ReadVec(m, p1t);
+                    }
+                }
+                const sc::Vec3 initPos{p1InitPos.x - 86.0F, p1InitPos.y, p1InitPos.z};
+                const uint32_t p2Model = Word(m, mMapV3P2 + kMapPlayerModel);
+                if (p2Model != 0U) {
+                    if (const uint32_t mt = TransAddr(m, p2Model); mt != 0U) {
+                        (void)WriteVec(m, mt, initPos);
+                    }
+                }
+                (void)WriteVec(m, mMapV3P2 + kMapTargetPos, initPos);
+                mMapP1 = mMapV3P1;
+                mMapP2 = mMapV3P2;
+                mMapCategoryAdded = mMapV3CategoryAdded;
+                mP1Luigi = mMapV3P1Luigi;
+                mP2Luigi = mMapV3P2Luigi;
+                mMapDirX = 1.0F;
+                mMapHaveLastP1X = false;
+                mMapSpecialHidden = false;
+                const bool visible = Live();
+                mMapP2Visible = visible;
+                if (!visible && p2Model != 0U) {
+                    if (const uint32_t deadFn = Virtual(m, p2Model, kLiveActorMakeDeadOff); deadFn != 0U) {
+                        const uint32_t a[] = {p2Model};
+                        return Call(mMapV3, r, deadFn, kMapV3AfterHide, a);
+                    }
+                }
+                return mMapV3.Finish(r, false);
+            }
+            case kMapV3AfterHide: {
+                (void)mMapV3.Returned(r);
+                return mMapV3.Finish(r, false);
+            }
+            default:
+                return 0U;
+        }
+    }
+
+    uint32_t FinishMapTick(uint32_t* r) noexcept {
+        mMapTickPendingNerve = 0U;
+        (void)mMapTick.Finish(r, true);
+        return mBuild->CourseSelectMove.Original;
+    }
+
+    uint32_t ContinueMapTickAfterVis(uint32_t* r) noexcept {
+        if (mMapTickPendingNerve != 0U && mBuild->SetNervePc != 0U) {
+            const uint32_t nrv = mMapTickPendingNerve;
+            mMapTickPendingNerve = 0U;
+            const uint32_t a[] = {mMapP2, nrv};
+            return Call(mMapTick, r, mBuild->SetNervePc, kMapTickAfterSetNerve, a);
+        }
+        const uint32_t a[] = {mMapP2};
+        return Call(mMapTick, r, mBuild->CourseSelectPlayerUpdatePc, kMapTickAfterUpdate, a);
+    }
+
+    // Hook B: CourseSelectScene::movement (vtable +0x18).
+    template <typename Memory>
+    uint32_t OnMapMove(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->CourseSelectMove.Original;
+        if (index == kMapMove) {
+            const uint32_t scene = r[0];
+            if (mMapP2 == 0U || mMapP1 == 0U || scene == 0U ||
+                (Word(m, scene + kCourseSelectSceneLiveOffset) & 0xFFU) == 0U ||
+                mMapV3.Active() || mMapTick.Active() || mMapDtor.Active() ||
+                mBuild->CourseSelectPlayerUpdatePc == 0U) {
+                return original;
+            }
+            const uint32_t p1Model = Word(m, mMapP1 + kMapPlayerModel);
+            const uint32_t p2Model = Word(m, mMapP2 + kMapPlayerModel);
+            if (p1Model == 0U || p2Model == 0U) {
+                return original;
+            }
+            const uint32_t p1TransAddr = TransAddr(m, p1Model);
+            const uint32_t p2TransAddr = TransAddr(m, p2Model);
+            sc::Vec3 p1Pos{};
+            bool worldJump = false;
+            if (p1TransAddr != 0U) {
+                p1Pos = ReadVec(m, p1TransAddr);
+                if (mMapHaveLastP1X) {
+                    const float dx = p1Pos.x - mMapLastP1X;
+                    if (std::fabs(dx) > 200.0F) {
+                        mMapDirX = 1.0F;
+                        worldJump = true;
+                    } else if (dx > 2.0F) {
+                        mMapDirX = 1.0F;
+                    } else if (dx < -2.0F) {
+                        mMapDirX = -1.0F;
+                    }
+                }
+                mMapLastP1X = p1Pos.x;
+                mMapHaveLastP1X = true;
+            }
+            const uint32_t nrvWait = mBuild->CourseSelectNrvWait;
+            const uint32_t nrvMove = nrvWait != 0U ? nrvWait + 0x04U : 0U;
+            const uint32_t nrvActionLoop = nrvWait != 0U ? nrvWait + 0x0CU : 0U;
+            const uint32_t nrvActionOnce = nrvWait != 0U ? nrvWait + 0x10U : 0U;
+            const uint32_t nrvHide = nrvWait != 0U ? nrvWait + 0x20U : 0U;
+            const uint32_t p1Nerve = ReadMapPlayerNerve(m, mMapP1);
+            const bool p1InAction =
+                nrvWait != 0U && (p1Nerve == nrvActionLoop || p1Nerve == nrvActionOnce);
+            const uint32_t p1SpecAction = p1InAction ? Word(m, mMapP1 + kMapSpecAction) : 0U;
+            uint32_t p1DeadWord = 0U;
+            const bool p1ModelDead =
+                Read(m, p1Model + (kActorDeadFlag & ~3U), &p1DeadWord) &&
+                ((p1DeadWord >> (8U * (kActorDeadFlag & 3U))) & 0xFFU) != 0U;
+            const bool p1HideDemo =
+                p1ModelDead ||
+                (nrvHide != 0U && p1Nerve == nrvHide) ||
+                (p1InAction && p1SpecAction != 0U &&
+                 (GuestCStringStartsWith(m, p1SpecAction, "DemoDokan") ||
+                  GuestCStringStartsWith(m, p1SpecAction, "DemoMysteryBox") ||
+                  GuestCStringStartsWith(m, p1SpecAction, "DemoChangePlayer")));
+            const bool p1CheerDemo =
+                p1InAction && p1SpecAction != 0U &&
+                (GuestCStringStartsWith(m, p1SpecAction, "DemoStageStart") ||
+                 GuestCStringStartsWith(m, p1SpecAction, "DemoStageEnd") ||
+                 GuestCStringStartsWith(m, p1SpecAction, "Surprise"));
+            mMapSpecialHidden = p1HideDemo;
+            const bool wantVisible = Live() && !p1HideDemo;
+
+            if (!wantVisible && !mMapP2Visible) {
+                return original;
+            }
+            if (!mMapTick.Begin(r, r[14], 16U)) {
+                ++mStats.ChainFaults;
+                return original;
+            }
+            if (!wantVisible && mMapP2Visible) {
+                mMapTickToggleShow = false;
+                mMapTickPendingNerve = 0U;
+                if (const uint32_t deadFn = Virtual(m, p2Model, kLiveActorMakeDeadOff); deadFn != 0U) {
+                    const uint32_t a[] = {p2Model};
+                    return Call(mMapTick, r, deadFn, kMapTickAfterToggleVis, a);
+                }
+                mMapP2Visible = false;
+                return FinishMapTick(r);
+            }
+
+            // Visible (or transitioning to visible): update target, mirrors, distance, nerve.
+            uint32_t desiredNerve = 0U;
+            if (p1TransAddr != 0U) {
+                const bool p1Running = (nrvMove != 0U && p1Nerve == nrvMove);
+                const float followOffset = p1Running ? 62.0F : 86.0F;
+                const sc::Vec3 target{p1Pos.x - mMapDirX * followOffset, p1Pos.y, p1Pos.z};
+                (void)WriteVec(m, mMapP2 + kMapTargetPos, target);
+                const uint32_t p1Fast = Word(m, mMapP1 + kMapFastMove) & 0xFFU;
+                const uint32_t p2FastWord = Word(m, mMapP2 + kMapFastMove);
+                (void)m.Write32(mMapP2 + kMapFastMove, (p2FastWord & ~0xFFU) | p1Fast);
+                (void)m.Write32(mMapP2 + kMapWaitAction, Word(m, mMapP1 + kMapWaitAction));
+
+                float dist = 0.0F;
+                if (p2TransAddr != 0U) {
+                    if (!mMapP2Visible || worldJump) {
+                        (void)WriteVec(m, p2TransAddr, target);
+                    } else {
+                        const sc::Vec3 p2Pos = ReadVec(m, p2TransAddr);
+                        dist = sc::Length(target - p2Pos);
+                        if (dist > 1200.0F) {
+                            (void)WriteVec(m, p2TransAddr, target);
+                            dist = 0.0F;
+                        }
+                    }
+                }
+                const uint32_t p2Nerve = ReadMapPlayerNerve(m, mMapP2);
+                if (p1CheerDemo && mBuild->SetNervePc != 0U) {
+                    if (p2Nerve != p1Nerve || Word(m, mMapP2 + kMapSpecAction) != p1SpecAction) {
+                        (void)m.Write32(mMapP2 + kMapSpecAction, p1SpecAction);
+                        desiredNerve = p1Nerve;
+                    }
+                } else if (nrvWait != 0U && mBuild->SetNervePc != 0U) {
+                    if (dist > 18.0F && (p2Nerve == nrvWait || p2Nerve == nrvActionLoop)) {
+                        (void)m.Write32(mMapP2 + kMapMoveStep, 0U);
+                        desiredNerve = nrvMove;
+                    } else if (dist <= 18.0F && p2Nerve == nrvActionLoop) {
+                        desiredNerve = nrvWait;
+                    }
+                }
+            }
+            mMapTickPendingNerve = desiredNerve;
+            if (!mMapP2Visible) {
+                mMapTickToggleShow = true;
+                if (const uint32_t aliveFn = Virtual(m, p2Model, kLiveActorMakeAliveOff); aliveFn != 0U) {
+                    const uint32_t a[] = {p2Model};
+                    return Call(mMapTick, r, aliveFn, kMapTickAfterToggleVis, a);
+                }
+                mMapP2Visible = true;
+            }
+            return ContinueMapTickAfterVis(r);
+        }
+        switch (index) {
+            case kMapTickAfterToggleVis: {
+                (void)mMapTick.Returned(r);
+                mMapP2Visible = mMapTickToggleShow;
+                if (!mMapP2Visible) {
+                    return FinishMapTick(r);
+                }
+                return ContinueMapTickAfterVis(r);
+            }
+            case kMapTickAfterSetNerve: {
+                (void)mMapTick.Returned(r);
+                const uint32_t a[] = {mMapP2};
+                return Call(mMapTick, r, mBuild->CourseSelectPlayerUpdatePc, kMapTickAfterUpdate, a);
+            }
+            case kMapTickAfterUpdate: {
+                (void)mMapTick.Returned(r);
+                return FinishMapTick(r);
+            }
+            default:
+                return 0U;
+        }
+    }
+
+    // Hook C: CourseSelectScene::~CourseSelectScene (vtable +0x08).
+    template <typename Memory>
+    uint32_t OnMapDtor(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original = mBuild->CourseSelectDtor.Original;
+        if (index == kMapDtorAfterRemoveCategory) {
+            (void)mMapDtor.Returned(r);
+            (void)mMapDtor.Finish(r, true);
+            ResetMap();
+            return original;
+        }
+        if (mMapDtor.Active()) {
+            return original;
+        }
+        if (mMapCategoryAdded != 0U && mBuild->RemoveResourceCategoryPc != 0U &&
+            mBuild->SafeStringVtable != 0U) {
+            if (mMapDtor.Begin(r, r[14], 16U)) {
+                const uint32_t s = mMapDtor.Scratch();
+                if (m.Write32(s, mBuild->SafeStringVtable) && m.Write32(s + 4U, mMapCategoryAdded)) {
+                    const uint32_t a[] = {s};
+                    return Call(mMapDtor, r, mBuild->RemoveResourceCategoryPc,
+                                kMapDtorAfterRemoveCategory, a);
+                }
+                (void)mMapDtor.Finish(r, true);
+            }
+        }
+        ResetMap();
+        return original;
+    }
+
     HookConfig mConfig;
     const CoopBuild* mBuild = nullptr;
     BuildSupport mSupport = BuildSupport::NotChecked;
@@ -2958,6 +5700,7 @@ class CoopHooks {
     bool mV3Luigi = true;
     bool mRestorePending = false;
     bool mRelearn = false;
+    uint32_t mRelearnNonP2 = 0U;
     uint32_t mLookSeen = 0U;
     static constexpr uint32_t kLookFrames = 4U;
     static constexpr float kCamSettled = 0.01F;
@@ -2971,17 +5714,48 @@ class CoopHooks {
     void* mPortContext = nullptr;
     EventCallback mEventCallback = nullptr;
     void* mEventContext = nullptr;
+    HapticMaskCallback mHapticMaskCallback = nullptr;
+    void* mHapticMaskContext = nullptr;
+    uint8_t mLastHapticMask = 1U;
+    uint8_t mLastEventPlayerMask = 1U;
     HookStats mStats{};
 
     sc::GuestScope mScope;
     sc::GuestCallChain mTick;
     sc::GuestCallChain mV3;
     sc::GuestCallChain mV8;
+    sc::GuestCallChain mMapV3;
+    sc::GuestCallChain mMapTick;
+    sc::GuestCallChain mMapDtor;
+    uint32_t mMapV3P1 = 0U;
+    uint32_t mMapV3InitInfo = 0U;
+    uint32_t mMapV3NodeIdx = 0U;
+    uint32_t mMapV3P2 = 0U;
+    uint32_t mMapV3Save = 0U;
+    uint32_t mMapV3OldFlagWord = 0U;
+    uint32_t mMapV3OldFigureWord = 0U;
+    uint32_t mMapV3CategoryAdded = 0U;
+    bool mMapV3FlagWritten = false;
+    bool mMapV3FigureWritten = false;
+    uint8_t mLastP2CourseFigure = 0xFFU;
+    bool mMapV3P1Luigi = false;
+    bool mMapV3P2Luigi = true;
+    uint32_t mMapP1 = 0U;
+    uint32_t mMapP2 = 0U;
+    uint32_t mMapCategoryAdded = 0U;
+    bool mMapP2Visible = false;
+    bool mMapSpecialHidden = false;
+    float mMapDirX = 1.0F;
+    bool mMapHaveLastP1X = false;
+    float mMapLastP1X = 0.0F;
+    uint32_t mMapTickPendingNerve = 0U;
+    bool mMapTickToggleShow = false;
     uint8_t mP2CategoryAdded = 0U; // 0 = none, 1 = Luigi, 2 = Mario
     uint32_t mV3Scene = 0U;
     uint32_t mV3Basis = 0U;
     uint32_t mV3P2 = 0U;
     uint32_t mV3Save = 0U;
+    uint32_t mV3SeSystem = 0U;
     uint32_t mV3OldFlagWord = 0U;
     bool mV3FlagWritten = false;
 
@@ -2993,6 +5767,12 @@ class CoopHooks {
     uint32_t mShadow = 0U;
     uint32_t mSaveFile = 0U;
     bool mSaveFileAsked = false;  // the tick asked the game for it after a load
+    uint32_t mSeSystem = 0U;
+    bool mSeSystemAsked = false;  // the tick asked the game for SeSystem after a load
+    uint32_t mPitDeathActor = 0U;
+    bool mPitDeathCanRespawn = false;
+    bool mPitRespawnPending = false;
+    bool mDeathRespawnInvulnPending = false;
     uint32_t mHiddenFrames = 0U;
     uint32_t mReviveGraceSteps = 0U;
     uint32_t mBounceCooldownSteps = 0U;
@@ -3003,7 +5783,10 @@ class CoopHooks {
     uint32_t mBounceBottom = 0U;
     bool mBounceBottomGrounded = false;
     bool mBounceFlagActive = false;
+    bool mBounceSaveFlagSwapped = false;
     uint32_t mBounceFlagSaved = 0U;
+    ActorEmitterCache mP1Emitters{};
+    ActorEmitterCache mP2Emitters{};
     P2State mP2State = P2State::None;
     BubbleReason mBubbleReason = BubbleReason::None;
     BubbleReason mPendingBubbleReason = BubbleReason::None;
@@ -3028,7 +5811,66 @@ class CoopHooks {
     uint32_t mP1ReviveGraceSteps = 0U;
     sc::Vec3 mP1TrackPos{};        // Player 1 at the last camera call
     bool mP1TrackValid = false;
-    uint32_t mP1LeadSteps = 0U;    // Player 1 leads after a jump of its own
+    sc::Vec3 mP2TrackPos{};        // Player 2 at the last camera call
+    bool mP2TrackValid = false;
+    uint8_t mWarpLeader = 0U;      // 0 = none, 1 = P1, 2 = P2
+    float mWarpLeaderSec = 0.0F;   // active warp leader grace duration
+    bool mWarpJumped = false;
+    bool mP1WasBound = false;
+    bool mP2WasBound = false;
+    uint32_t mWarpCooldownSteps = 0U;
+    uint32_t mActiveWarpObj = 0U;
+    uint32_t mActiveWarpBinderOff = 0U;
+    uint32_t mActiveWarpTouchTimerOff = 0U;
+    uint32_t mItemStockWaitKeeper = 0U;
+    uint32_t mReserveReqWaitFrames = 0U;
+    uint32_t mActiveTelescope = 0U;
+    uint32_t mV2PauseSavedLr = 0U;
+    uint32_t mV2PauseCtrl = 0U;
+    std::array<uint32_t, 2> mNonWarpBindObj{};
+    struct TrampolineOwnerEntry {
+        uint32_t Obj = 0U;
+        uint32_t Owner = 0U;
+        uint8_t Ttl = 0U;
+    };
+    std::array<TrampolineOwnerEntry, 8> mTrampolineOwners{};
+    uint32_t mGoalPoleObj = 0U;
+    uint32_t mGoalFirstActor = 0U;
+    sc::Vec3 mGoalFirstPos{};
+    uint32_t mGoalGraceSteps = 0U;
+    bool mGoalGraceActive = false;
+    bool mGoalCommitPending = false;
+    uint32_t mGoalCommitTimeout = 0U;
+    bool mGoalCommitted = false;
+    float mGoalBestY = 0.0F;
+    uint32_t mPendingBounceVictimActor = 0U;
+    uint32_t mPendingBounceVictimDelay = 0U;
+    uint8_t mStepHapticActivity = 0U;
+    uint8_t mDspHapticMask = 1U;
+    uint8_t mDspHapticHoldSteps = 0U;
+    bool mPrevP1GroundedValid = false;
+    bool mPrevP1Grounded = true;
+    bool mPrevP2GroundedValid = false;
+    bool mPrevP2Grounded = true;
+    float mP1Activity = 0.0F;
+    float mP2Activity = 0.0F;
+    sc::Vec3 mCamScrollDir{1.0F, 0.0F, 0.0F};
+    sc::Vec3 mPrevCamAnchor{};
+    bool mHavePrevCamAnchor = false;
+    float mCamScrollAccum = 0.0F;
+    bool mCamScrollValid = false;
+    uint8_t mP2CrouchJumpHold = 0U;
+    uint32_t mP2CrouchJumpBits = 0U;
+    bool mPrevP2CrouchHeld = false;
+    bool mPrevP2JumpHeld = false;
+    bool mGlobalPlayerSwappedToP2 = false;
+    sc::Vec3 mP1SafeGroundPos{};
+    bool mP1SafeGroundValid = false;
+    sc::Vec3 mP2SafeGroundPos{};
+    bool mP2SafeGroundValid = false;
+    sc::Vec3 mReviveTargetPos{};
+    bool mReviveTargetValid = false;
+    bool mWipeoutWakeP1 = false;
     uint32_t mBubbleActor = 0U;
     bool mMirrorOk = false;      // Player 2's allocation has room for the guest copy
     bool mMirrorWritten = false; // mMirrorWords is what the guest copy holds

@@ -56,13 +56,32 @@ inline constexpr std::array<TableCapacityPatch, 13> kExecuteTableCapacityPatches
     {0x003A955CU, 8U, 24U},  // Draw3[27]:  PlayerDeco2
 }};
 
-// Message id with which a player grabs or enters an object (docs/coop/README.md, grab objects).
-inline constexpr uint32_t kGrabMessageId = 56U;
+// Message ids with which a player asks to grab or enters an object (docs/coop/README.md, grab objects).
+inline constexpr uint32_t kMsgPlayerFloorTouch = 27U;  // Dokan floor-touch pre-arm (0x273318 EU)
+inline constexpr uint32_t kMsgPlayerWallTouch = 29U;   // Dokan wall/side-touch pre-arm (0x21E76C EU)
+inline constexpr uint32_t kMsgPlayerDokanAsk = 54U;    // Dokan/GyroLauncher bind ask (0x26AB48 EU)
+inline constexpr uint32_t kGrabAskMessageId = 55U;     // isMsgPlayerBindAsk
+inline constexpr uint32_t kGrabMessageId = 56U;        // isMsgPlayerBindStart
+inline constexpr uint32_t kSensorHostActor = 0x28U;    // HitSensor::mHostActor (0x26EC28 EU)
 
 // Struct offsets and sizes: identical in all three regions. All verified in
 // the code except where marked [inferred].
 inline constexpr uint32_t kAppHeapHolder = 0x18U;      // app: HeapHolder** (*(*app+0x18)+0x0C = SceneHeapResource)
 inline constexpr uint32_t kHeapHolderSceneResource = 0x0CU; // HeapHolder: SceneHeapResource*
+inline constexpr uint32_t kHeapHolderCourseSelectResource = 0x18U; // HeapHolder: CourseSelectHeapResource*
+inline constexpr uint32_t kCourseSelectScenePlayerOffset = 0x40U;  // CourseSelectScene: CourseSelectPlayer*
+inline constexpr uint32_t kCourseSelectSceneLiveOffset = 0x30U;    // CourseSelectScene: live flag byte
+inline constexpr uint32_t kCourseSelectPlayerSize = 0x40U;         // CourseSelectPlayer object size
+inline constexpr uint32_t kMapPlayerModel = 0x08U;                 // CourseSelectPlayer: PlayerModel*
+inline constexpr uint32_t kMapTargetPos = 0x0CU;                   // CourseSelectPlayer: target Vec3 (+0x0C..+0x14)
+inline constexpr uint32_t kMapCurNode = 0x18U;                     // CourseSelectPlayer: current node index
+inline constexpr uint32_t kMapMoveStep = 0x30U;                    // CourseSelectPlayer: move step counter
+inline constexpr uint32_t kMapWaitAction = 0x34U;                  // CourseSelectPlayer: wait action name ptr
+inline constexpr uint32_t kMapSpecAction = 0x38U;                  // CourseSelectPlayer: special action name ptr
+inline constexpr uint32_t kMapFastMove = 0x3CU;                    // CourseSelectPlayer: fast-move flag byte
+inline constexpr uint32_t kPlayerModelAppearSlotOff = 0x0CU;       // PlayerModel vtable: appear
+inline constexpr uint32_t kLiveActorMakeAliveOff = 0x10U;          // LiveActor vtable: makeActorAlive
+inline constexpr uint32_t kLiveActorMakeDeadOff = 0x18U;           // LiveActor vtable: makeActorDead
 inline constexpr uint32_t kAppSceneHolder = 0x54U;     // app: SceneHolder
 inline constexpr uint32_t kAppPlayerActor = 0x5CU;     // app: the PlayerActor pointer ("the player")
 inline constexpr uint32_t kMgrControllerCount = 0xD0U; // ControllerManager: controller count
@@ -79,7 +98,11 @@ inline constexpr uint32_t kCtrlManager = 0x138U;       // Controller: its manage
 inline constexpr uint32_t kPlayerActorSize = 0x15CU;   // PlayerActor object size
 inline constexpr uint32_t kActorPoseKeeper = 0x14U;    // LiveActor: pose keeper; trans at *(actor+0x14)+4
 inline constexpr uint32_t kPoseTrans = 0x4U;           // pose keeper: trans (Vec3)
+inline constexpr uint32_t kPoseVelocity = 0x28U;       // pose keeper: velocity (Vec3, vt+0x20 = add r0,#40)
+inline constexpr uint32_t kActorCollider = 0x20U;      // LiveActor: Collider* (Collider::reset)
+inline constexpr uint32_t kActorSeKeeper = 0x38U;      // LiveActor: AudioKeeper/SeKeeper*
 inline constexpr uint32_t kActorDeadFlag = 0x54U;      // LiveActor: dead flag (byte)
+inline constexpr uint32_t kActorNoCollideFlag = 0x56U; // LiveActor: no-collide/off-ground flag (byte)
 inline constexpr uint32_t kPlayerStateHolder = 0x74U;  // PlayerActor: state holder; +0x38 is PlayerNoDamage
 inline constexpr uint32_t kStateHolderProp = 0x00U;    // state holder: PlayerProperty* (+0 trans, +0x24 vel)
 inline constexpr uint32_t kPropVelocity = 0x24U;       // PlayerProperty: velocity (Vec3)
@@ -98,8 +121,48 @@ inline constexpr uint32_t kMsgEnemyAttack = 45U;       // receiveMsg: enemy cont
 inline constexpr uint32_t kMsgEnemyAttackNeedle = 50U; // receiveMsg: needle/spike attack
 inline constexpr uint32_t kMsgPlayerDamage = 53U;      // receiveMsg: general player damage
 inline constexpr uint32_t kPlayerCameraBasis = 0x84U;  // PlayerActor: camera basis passed to the ctor
+inline constexpr uint32_t kPlayerBindRecvSensor = 0x8CU; // PlayerActor: active bind receive sensor (non-null ONLY while bound)
+inline constexpr uint32_t kPlayerBinder = 0x94U;       // PlayerActor: permanent PlayerBind* allocated in init (identity key only)
 inline constexpr uint32_t kPlayerStateObject = 0x98U;  // PlayerActor: state object; vtable +0x4 = is dead
+inline constexpr uint32_t kPoleBinder = 0x60U;         // Pole: bound player binder pointer (+0x60)
+inline constexpr uint32_t kRopeBinder = 0x114U;        // Rope: bound player binder pointer (+0x114)
+inline constexpr uint32_t kTreeAChild = 0x60U;         // TreeA: child climbable trunk/pole (+0x60)
+inline constexpr uint32_t kTreeAChildBinder = 0x10U;   // TreeA child: bound player binder pointer (+0x10)
+inline constexpr uint32_t kTelescopeBinder = 0x60U;    // Telescope: bound player binder pointer (+0x60)
+inline constexpr uint32_t kDokanBinder = 0x60U;        // Dokan: bound player binder pointer (+0x60)
+inline constexpr uint32_t kDokanTouchTimer = 0xB4U;    // Dokan: entry touch pre-arm timer (+0xB4)
+inline constexpr uint32_t kDokanWorldWarpBinder = 0x64U; // DokanWorldWarp: bound player binder pointer (+0x64)
+inline constexpr uint32_t kDokanWorldWarpTouchTimer = 0xB0U; // DokanWorldWarp: entry touch timer (+0xB0)
+inline constexpr uint32_t kWarpCubeBinder = 0x60U;     // WarpCube: bound player binder pointer (+0x60)
+inline constexpr uint32_t kWarpDoorBinder = 0x60U;     // WarpDoor: bound player binder pointer (+0x60)
+inline constexpr uint32_t kWarpDoorTouchTimer = 0xA4U; // WarpDoor: entry touch pre-arm timer (+0xA4)
+inline constexpr uint32_t kTrampolineBinder = 0x64U;   // Trampoline: bound player binder pointer (+0x64)
+inline constexpr uint32_t kTrampolineTouchTimer = 0x68U; // Trampoline: floor-touch pre-arm timer (+0x68)
+inline constexpr uint32_t kBlockNoteChild = 0x90U;     // BlockNote: child bounce helper (+0x90)
+inline constexpr uint32_t kBlockNoteChildBinder = 0x10U; // BlockNote child: bound player binder (+0x10)
+inline constexpr uint32_t kGoalPoleBinder = 0x68U;     // GoalPole: bound player binder pointer (+0x68)
+inline constexpr uint32_t kFigureNextOffset = 0x4U;    // PlayerFigureDirector: pending next figure enum
+inline constexpr uint32_t kFigureChangeTypeOffset = 0x10U; // PlayerFigureDirector: change type byte (1 = silent instant)
+inline constexpr uint32_t kSeSystemSub4 = 4U;          // SeSystem: voice dispatch sub-object (+0x04)
+inline constexpr uint32_t kSeSystemSub20 = 20U;        // SeSystem: voice table holder A (+0x14)
+inline constexpr uint32_t kSeSystemSub40 = 40U;        // SeSystem: voice table holder B (+0x28)
+inline constexpr uint32_t kSeSub4VoiceFn = 32U;        // [[sys+4]+32]: active character voice resolver fn
+inline constexpr uint32_t kSeSub40VoiceTbl = 20U;      // [[sys+40]+20]: active character voice table
+inline constexpr uint32_t kSeSub20VoiceTbl = 24U;      // [[sys+20]+24]: active character voice table
+inline constexpr uint32_t kSeKeeperEmitterHolder = 0x08U; // SeKeeper: SeEmitterHolder* (+0x08)
+inline constexpr uint32_t kSeRequestPlayParamOff = 0x14U; // SeRequest: play param offset passed to voice apply
+inline constexpr uint32_t kSeRequestEmitterOff = 0x24U;   // SeRequest: SeEmitter* stored by SeSystem::requestSe
+inline constexpr uint32_t kSoundGroupMario = 0x03000000U;  // Mario voice sound group id 1
+inline constexpr uint32_t kSoundGroupMario2 = 0x0300000CU; // Mario voice sound group id 2
+inline constexpr uint32_t kSoundGroupMario3 = 0x03000017U; // Mario voice sound group id 3
+inline constexpr uint32_t kSoundGroupLuigi = 0x03000001U;  // Luigi voice sound group id 1
+inline constexpr uint32_t kSoundGroupLuigi2 = 0x0300000DU; // Luigi voice sound group id 2
+inline constexpr uint32_t kSoundGroupLuigi3 = 0x03000018U; // Luigi voice sound group id 3
 inline constexpr uint32_t kStateIsDeadSlot = 0x4U;     // state object vtable: is dead
+inline constexpr uint32_t kStateIsJumpSlot = 0x8U;     // state object vtable: is jump (Flip-Swap panels)
+inline constexpr uint32_t kStateIsJumpSub = 0x4U;      // state object +0x04: sub-state pointer
+inline constexpr uint32_t kStateIsJumpFlag1 = 0x18U;   // state object +0x18: active byte
+inline constexpr uint32_t kStateIsJumpFlag2 = 0x64U;   // sub-state +0x64: jump byte
 inline constexpr uint32_t kPlayerModelHolder = 0xA4U;  // PlayerActor: PlayerModelHolder*
 inline constexpr uint32_t kModelHolderShowSlot = 0x4U; // PlayerModelHolder vtable: showModel
 inline constexpr uint32_t kModelHolderHideSlot = 0x8U; // PlayerModelHolder vtable: hideModel
@@ -107,6 +170,7 @@ inline constexpr uint32_t kModelHolderArray = 0x10U;   // PlayerModelHolder: Pla
 inline constexpr uint32_t kModelHolderActiveIndex = 0x2CU; // PlayerModelHolder: active model index
 inline constexpr uint32_t kModelHolderHiddenFlag = 0x31U; // PlayerModelHolder: mIsHidden byte (+49)
 inline constexpr uint32_t kConstHolderActive = 0x10U;  // PlayerConst holder: active constants pointer
+inline constexpr uint32_t kSaveFigure = 0x06U;         // save file: saved power-up figure (int8; 0x25B7CC EU)
 inline constexpr uint32_t kSaveLuigiFlag = 0x10U;      // save file: playing as Luigi (int8; setter 0x00251CC0)
 inline constexpr uint32_t kSaveLives = 0x3EU;          // save file: lives (int16)
 inline constexpr uint32_t kLookAtPos = 0x34U;          // LookAtCamera: eye position
@@ -147,6 +211,12 @@ struct CoopBuild {
     uint32_t RefreshLivesHudPc = 0U;  // CounterMarioD flash+refresh from GetLives()
     uint32_t IsPlayingLuigiPc = 0U;  // informational: direct calls only, never hooked
     uint32_t GoalPoleCtorPc = 0U;  // informational: goal pole ctor
+    uint32_t GetSeSystemPc = 0U;  // SeSystem* ()
+    uint32_t LoadSoundGroupPc = 0U;  // void (uint32_t soundGroupId)
+    uint32_t LuigiVoiceFn = 0U;  // voice fn pointer for Luigi
+    uint32_t LuigiVoiceTbl = 0U;  // voice table pointer for Luigi
+    uint32_t MarioVoiceFn = 0U;  // voice fn pointer for Mario
+    uint32_t MarioVoiceTbl = 0U;  // voice table pointer for Mario
     // Hooks V1 to V6 and V8, and the shared damage-check slot (V7 below).
     SlotHook CtrlUpdate{};  // V1 Controller vtable +0xC update
     SlotHook CtrlSample{};  // V2 Controller vtable +0x14 sample
@@ -158,6 +228,9 @@ struct CoopBuild {
     SlotHook LookAtCalcViewSub{};  // V6 same, LookAtCamera subclass
     SlotHook PlayerNoDamage{};  // shared with the invincibility cheat: one dispatcher
     SlotHook StageSceneDelete{};  // V8 course scene vtable +0x8 deleting destructor
+    SlotHook PoleMove{};  // Pole vtable +0x1C movement (scoped to P2 while P2 climbs)
+    SlotHook RopeMove{};  // Rope vtable +0x1C movement (scoped to P2 while P2 climbs)
+    SlotHook TreeAMove{};  // TreeA vtable +0x1C movement (scoped to P2 while P2 climbs)
     // V3 and V6: return addresses that identify the calls we act on.
     uint32_t CourseInitReturnPc = 0U;  // V3: lr of the course scene init call; P2 spawns only here
     uint32_t TitleInitReturnPc = 0U;  // V3: lr of the title demo scene init call (a new scene)
@@ -166,12 +239,57 @@ struct CoopBuild {
     uint32_t CameraBasisReturnPc = 0U;  // V6: lr of the stick-basis camera calcViewMtx call
     uint32_t CameraMainReturnPc = 0U;  // V6: lr of the main camera calcViewMtx call
     // V7: receiveMsg slots of the objects whose grab P2 must not trigger.
-    std::array<SlotHook, 15> GrabFilter{};
+    // Telescope, GoalPole, and warp pipes/doors/boxes are NOT filtered so P1 & P2 share them equally.
+    std::array<SlotHook, 9> GrabFilter{};
     // Tells the builds apart when every slot holds a synthetic PC: the first
     // code word of CtrlUpdate.Original in this build (code is readable).
     uint32_t CodeCheckWord = 0U;
     // Added to every kExecuteTableCapacityPatches address in this build.
     int32_t ExecuteTableShift = 0;
+    // World Map partner follow (CourseSelectPlayer clone). Slot == 0 skips patching.
+    SlotHook PlayerModelAppear{};       // PlayerModel vtable +0x0C appear
+    SlotHook CourseSelectMove{};        // CourseSelectScene vtable +0x18 movement
+    SlotHook CourseSelectDtor{};        // CourseSelectScene vtable +0x08 deleting destructor
+    uint32_t CourseSelectAppearReturnPc = 0U;  // lr in CourseSelectPlayer::init calling appear
+    uint32_t CourseSelectPlayerCtorPc = 0U;    // CourseSelectPlayer::CourseSelectPlayer(this, name, node, 800)
+    uint32_t CourseSelectPlayerInitPc = 0U;    // CourseSelectPlayer::init(this, initInfo)
+    uint32_t CourseSelectPlayerUpdatePc = 0U;  // CourseSelectPlayer::update(this)
+    uint32_t SetNervePc = 0U;                  // al::setNerve(IUseNerve*, const Nerve*)
+    uint32_t CourseSelectNrvWait = 0U;         // NrvWait (+4 Move, +8 MoveEnd, +C ActionLoop, +10 ActionOnce, +1C MoveWorldIn, +20 Hide)
+    // Co-op polish pass hooks & helpers (verified across EU/JP, NA, KR/TW/CN).
+    uint32_t ColliderResetPc = 0U;       // Collider::reset(Collider*) after bubble makeActorAlive
+    uint32_t SeRequestVt = 0U;           // SeRequest vtable at [req+0x00] for deferred voice routing
+    SlotHook TreeAChildUpdate{};         // TreeAChild vtable +0x18 update (exeClimb)
+    SlotHook TreeACalcAnim{};            // TreeA vtable +0x20 calcAnim
+    SlotHook TelescopeMove{};            // Telescope vtable +0x1C movement
+    SlotHook TelescopeCalcAnim{};        // Telescope vtable +0x20 calcAnim
+    SlotHook StateIsJump{};              // PlayerStateObject vtable +0x08 isJump (Flip-Swap panels)
+    SlotHook LuigiVoiceApply{};          // LuigiVoiceTbl vtable +0x08 deferred voice wave remap
+    SlotHook MarioVoiceApply{};          // MarioVoiceTbl vtable +0x08 deferred voice wave remap
+    SlotHook KillerGeneratorMove{};      // KillerGenerator vtable +0x1C movement (3-Airship Cannons)
+    // Equal P1 & P2 warp pipes, doors, and warp boxes + reserve item requester routing.
+    SlotHook DokanMove{};                // Dokan vtable +0x1C movement
+    SlotHook DokanReceiveMsg{};          // Dokan vtable +0x34 receiveMsg
+    SlotHook DokanWorldWarpMove{};       // DokanWorldWarp vtable +0x1C movement
+    SlotHook DokanWorldWarpReceiveMsg{}; // DokanWorldWarp vtable +0x34 receiveMsg
+    SlotHook WarpCubeMove{};             // WarpCube vtable +0x1C movement
+    SlotHook WarpCubeReceiveMsg{};       // WarpCube vtable +0x34 receiveMsg
+    SlotHook WarpDoorMove{};             // WarpDoor vtable +0x1C movement
+    SlotHook WarpDoorReceiveMsg{};       // WarpDoor vtable +0x34 receiveMsg
+    SlotHook ItemStockNrvWait{};         // ItemStockLayout::NrvWait::execute (vtable +0x00)
+    // Build 6: equal Rope/Pole/Tree/Telescope/Trampoline/BlockNote/GoalPole + per-player SE haptics.
+    SlotHook RopeReceiveMsg{};           // Rope vtable +0x34 receiveMsg
+    SlotHook PoleReceiveMsg{};           // Pole vtable +0x34 receiveMsg
+    SlotHook TreeAReceiveMsg{};          // TreeA vtable +0x34 receiveMsg
+    SlotHook TelescopeReceiveMsg{};      // Telescope vtable +0x34 receiveMsg
+    SlotHook TrampolineMove{};           // Trampoline vtable +0x1C movement
+    SlotHook TrampolineReceiveMsg{};     // Trampoline vtable +0x34 receiveMsg
+    SlotHook TrampolineControl{};        // Trampoline vtable +0x4C control
+    SlotHook BlockNoteMove{};            // BlockNote vtable +0x1C movement
+    SlotHook BlockNoteReceiveMsg{};      // BlockNote vtable +0x34 receiveMsg
+    SlotHook GoalPoleMove{};             // GoalPole vtable +0x1C movement
+    SlotHook GoalPoleReceiveMsg{};       // GoalPole vtable +0x34 receiveMsg
+    SlotHook PlayerSeStartSe{};          // PlayerSeKeeper vtable +0x0C startSe
 };
 
 inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
@@ -201,6 +319,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         0x00136818U,  // RefreshLivesHudPc
         0x00277CECU,  // IsPlayingLuigiPc
         0x00318144U,  // GoalPoleCtorPc
+        0x00268E64U,  // GetSeSystemPc
+        0x001BBB9CU,  // LoadSoundGroupPc
+        0x002F5478U,  // LuigiVoiceFn
+        0x0041E270U,  // LuigiVoiceTbl
+        0x002D2A44U,  // MarioVoiceFn
+        0x003E2700U,  // MarioVoiceTbl
         SlotHook{0x003D97F0U, 0x002D9648U},  // CtrlUpdate
         SlotHook{0x003D97F8U, 0x002DB008U},  // CtrlSample
         SlotHook{0x003C6888U, 0x00131ABCU},  // PlayerInit
@@ -211,6 +335,9 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D95A8U, 0x0036DE88U},  // LookAtCalcViewSub
         SlotHook{0x003D095CU, 0x0032E3B0U},  // PlayerNoDamage
         SlotHook{0x003C52D0U, 0x001246B8U},  // StageSceneDelete
+        SlotHook{0x003D2158U, 0x0026DF44U},  // PoleMove
+        SlotHook{0x003D21F0U, 0x0026DF08U},  // RopeMove
+        SlotHook{0x003D2768U, 0x0026DF44U},  // TreeAMove
         0x0012355CU,  // CourseInitReturnPc
         0x00125AA8U,  // TitleInitReturnPc
         0x0017F3B4U,  // ToadHouseInitReturnPc
@@ -224,18 +351,52 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
             SlotHook{0x003C7164U, 0x0013A480U},  // GyroLauncher
             SlotHook{0x003C80F0U, 0x00141900U},  // KoopaDoorLast
             SlotHook{0x003C8740U, 0x00145530U},  // WarpAreaPoint
-            SlotHook{0x003C8DF0U, 0x0014A878U},  // world warp pipe
-            SlotHook{0x003D22A0U, 0x002F5670U},  // Dokan
             SlotHook{0x003D3F44U, 0x00315730U},  // Toad House door
-            SlotHook{0x003D417CU, 0x00316788U},  // GoalPole
-            SlotHook{0x003D440CU, 0x00318C60U},  // WarpCube
-            SlotHook{0x003D44A4U, 0x0031947CU},  // WarpDoor
             SlotHook{0x003D453CU, 0x00319B64U},  // WarpLift
             SlotHook{0x003D4E14U, 0x0031EB2CU},  // KoopaDoor
-            SlotHook{0x003D56D0U, 0x00323FC8U},  // Telescope
         }},
         0xE92D47F0U,  // CodeCheckWord
         0,  // ExecuteTableShift
+        SlotHook{0x003C6A20U, 0x0027FF70U},  // PlayerModelAppear
+        SlotHook{0x003CD234U, 0x0013E2CCU},  // CourseSelectMove
+        SlotHook{0x003CD224U, 0x0017D930U},  // CourseSelectDtor
+        0x00188E3CU,  // CourseSelectAppearReturnPc
+        0x00188F20U,  // CourseSelectPlayerCtorPc
+        0x00188DB0U,  // CourseSelectPlayerInitPc
+        0x00188F10U,  // CourseSelectPlayerUpdatePc
+        0x00280610U,  // SetNervePc
+        0x003F1564U,  // CourseSelectNrvWait
+        0x0024C9ECU,  // ColliderResetPc
+        0x003D61D8U,  // SeRequestVt
+        SlotHook{0x003CCC58U, 0x001E2DBCU},  // TreeAChildUpdate
+        SlotHook{0x003D276CU, 0x00177B60U},  // TreeACalcAnim
+        SlotHook{0x003D56B8U, 0x0026DF44U},  // TelescopeMove
+        SlotHook{0x003D56BCU, 0x0025AA34U},  // TelescopeCalcAnim
+        SlotHook{0x003CF14CU, 0x0032CB0CU},  // StateIsJump
+        SlotHook{0x003D189CU, 0x003448D0U},  // LuigiVoiceApply
+        SlotHook{0x003D18B4U, 0x003449B0U},  // MarioVoiceApply
+        SlotHook{0x003CA824U, 0x0026DF44U},  // KillerGeneratorMove
+        SlotHook{0x003D2288U, 0x0026DF44U},  // DokanMove
+        SlotHook{0x003D22A0U, 0x002F5670U},  // DokanReceiveMsg
+        SlotHook{0x003C8DD8U, 0x0026DF44U},  // DokanWorldWarpMove
+        SlotHook{0x003C8DF0U, 0x0014A878U},  // DokanWorldWarpReceiveMsg
+        SlotHook{0x003D43F4U, 0x0026DF44U},  // WarpCubeMove
+        SlotHook{0x003D440CU, 0x00318C60U},  // WarpCubeReceiveMsg
+        SlotHook{0x003D448CU, 0x0026DF44U},  // WarpDoorMove
+        SlotHook{0x003D44A4U, 0x0031947CU},  // WarpDoorReceiveMsg
+        SlotHook{0x003B2188U, 0x0035E738U},  // ItemStockNrvWait
+        SlotHook{0x003D2208U, 0x002D8578U},  // RopeReceiveMsg
+        SlotHook{0x003D2170U, 0x002D6FF0U},  // PoleReceiveMsg
+        SlotHook{0x003D2780U, 0x002F9538U},  // TreeAReceiveMsg
+        SlotHook{0x003D56D0U, 0x00323FC8U},  // TelescopeReceiveMsg
+        SlotHook{0x003C55CCU, 0x0026DF44U},  // TrampolineMove
+        SlotHook{0x003C55E4U, 0x0012725CU},  // TrampolineReceiveMsg
+        SlotHook{0x003C55FCU, 0x001274D8U},  // TrampolineControl
+        SlotHook{0x003D4750U, 0x0026DF44U},  // BlockNoteMove
+        SlotHook{0x003D4768U, 0x00147D40U},  // BlockNoteReceiveMsg
+        SlotHook{0x003D4164U, 0x0026DF44U},  // GoalPoleMove
+        SlotHook{0x003D417CU, 0x00316788U},  // GoalPoleReceiveMsg
+        SlotHook{0x003C6950U, 0x00326C30U},  // PlayerSeStartSe
     },
     CoopBuild{
         "North America",
@@ -263,6 +424,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         0x00136810U,  // RefreshLivesHudPc
         0x00277CE4U,  // IsPlayingLuigiPc
         0x0031813CU,  // GoalPoleCtorPc
+        0x00268E5CU,  // GetSeSystemPc
+        0x001BBB94U,  // LoadSoundGroupPc
+        0x002F5470U,  // LuigiVoiceFn
+        0x0041E270U,  // LuigiVoiceTbl
+        0x002D2A3CU,  // MarioVoiceFn
+        0x003E2700U,  // MarioVoiceTbl
         SlotHook{0x003D97F0U, 0x002D9640U},  // CtrlUpdate
         SlotHook{0x003D97F8U, 0x002DB000U},  // CtrlSample
         SlotHook{0x003C6888U, 0x00131AB4U},  // PlayerInit
@@ -273,6 +440,9 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D95A8U, 0x0036DE80U},  // LookAtCalcViewSub
         SlotHook{0x003D095CU, 0x0032E3A8U},  // PlayerNoDamage
         SlotHook{0x003C52D0U, 0x001246B0U},  // StageSceneDelete
+        SlotHook{0x003D2158U, 0x0026DF3CU},  // PoleMove
+        SlotHook{0x003D21F0U, 0x0026DF00U},  // RopeMove
+        SlotHook{0x003D2768U, 0x0026DF3CU},  // TreeAMove
         0x00123554U,  // CourseInitReturnPc
         0x00125AA0U,  // TitleInitReturnPc
         0x0017F3ACU,  // ToadHouseInitReturnPc
@@ -286,18 +456,52 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
             SlotHook{0x003C7164U, 0x0013A478U},  // GyroLauncher
             SlotHook{0x003C80F0U, 0x001418F8U},  // KoopaDoorLast
             SlotHook{0x003C8740U, 0x00145528U},  // WarpAreaPoint
-            SlotHook{0x003C8DF0U, 0x0014A870U},  // world warp pipe
-            SlotHook{0x003D22A0U, 0x002F5668U},  // Dokan
             SlotHook{0x003D3F44U, 0x00315728U},  // Toad House door
-            SlotHook{0x003D417CU, 0x00316780U},  // GoalPole
-            SlotHook{0x003D440CU, 0x00318C58U},  // WarpCube
-            SlotHook{0x003D44A4U, 0x00319474U},  // WarpDoor
             SlotHook{0x003D453CU, 0x00319B5CU},  // WarpLift
             SlotHook{0x003D4E14U, 0x0031EB24U},  // KoopaDoor
-            SlotHook{0x003D56D0U, 0x00323FC0U},  // Telescope
         }},
         0xE92D47F0U,  // CodeCheckWord
         0,  // ExecuteTableShift
+        SlotHook{0x003C6A20U, 0x0027FF68U},  // PlayerModelAppear
+        SlotHook{0x003CD234U, 0x0013E2C4U},  // CourseSelectMove
+        SlotHook{0x003CD224U, 0x0017D928U},  // CourseSelectDtor
+        0x00188E34U,  // CourseSelectAppearReturnPc
+        0x00188F18U,  // CourseSelectPlayerCtorPc
+        0x00188DA8U,  // CourseSelectPlayerInitPc
+        0x00188F08U,  // CourseSelectPlayerUpdatePc
+        0x00280608U,  // SetNervePc
+        0x003F1564U,  // CourseSelectNrvWait
+        0x0024C9E4U,  // ColliderResetPc
+        0x003D61D8U,  // SeRequestVt
+        SlotHook{0x003CCC58U, 0x001E2DB4U},  // TreeAChildUpdate
+        SlotHook{0x003D276CU, 0x00177B58U},  // TreeACalcAnim
+        SlotHook{0x003D56B8U, 0x0026DF3CU},  // TelescopeMove
+        SlotHook{0x003D56BCU, 0x0025AA2CU},  // TelescopeCalcAnim
+        SlotHook{0x003CF14CU, 0x0032CB04U},  // StateIsJump
+        SlotHook{0x003D189CU, 0x003448C8U},  // LuigiVoiceApply
+        SlotHook{0x003D18B4U, 0x003449A8U},  // MarioVoiceApply
+        SlotHook{0x003CA824U, 0x0026DF3CU},  // KillerGeneratorMove
+        SlotHook{0x003D2288U, 0x0026DF3CU},  // DokanMove
+        SlotHook{0x003D22A0U, 0x002F5668U},  // DokanReceiveMsg
+        SlotHook{0x003C8DD8U, 0x0026DF3CU},  // DokanWorldWarpMove
+        SlotHook{0x003C8DF0U, 0x0014A870U},  // DokanWorldWarpReceiveMsg
+        SlotHook{0x003D43F4U, 0x0026DF3CU},  // WarpCubeMove
+        SlotHook{0x003D440CU, 0x00318C58U},  // WarpCubeReceiveMsg
+        SlotHook{0x003D448CU, 0x0026DF3CU},  // WarpDoorMove
+        SlotHook{0x003D44A4U, 0x00319474U},  // WarpDoorReceiveMsg
+        SlotHook{0x003B2188U, 0x0035E730U},  // ItemStockNrvWait
+        SlotHook{0x003D2208U, 0x002D8570U},  // RopeReceiveMsg
+        SlotHook{0x003D2170U, 0x002D6FE8U},  // PoleReceiveMsg
+        SlotHook{0x003D2780U, 0x002F9530U},  // TreeAReceiveMsg
+        SlotHook{0x003D56D0U, 0x00323FC0U},  // TelescopeReceiveMsg
+        SlotHook{0x003C55CCU, 0x0026DF3CU},  // TrampolineMove
+        SlotHook{0x003C55E4U, 0x00127254U},  // TrampolineReceiveMsg
+        SlotHook{0x003C55FCU, 0x001274D0U},  // TrampolineControl
+        SlotHook{0x003D4750U, 0x0026DF3CU},  // BlockNoteMove
+        SlotHook{0x003D4768U, 0x00147D38U},  // BlockNoteReceiveMsg
+        SlotHook{0x003D4164U, 0x0026DF3CU},  // GoalPoleMove
+        SlotHook{0x003D417CU, 0x00316780U},  // GoalPoleReceiveMsg
+        SlotHook{0x003C6950U, 0x00326C28U},  // PlayerSeStartSe
     },
     CoopBuild{
         "Korea / Taiwan / China",
@@ -325,6 +529,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         0x00136D90U,  // RefreshLivesHudPc
         0x00277318U,  // IsPlayingLuigiPc
         0x0031675CU,  // GoalPoleCtorPc
+        0x00268444U,  // GetSeSystemPc
+        0x001BC2B8U,  // LoadSoundGroupPc
+        0x002F3C34U,  // LuigiVoiceFn
+        0x0041E888U,  // LuigiVoiceTbl
+        0x002D11CCU,  // MarioVoiceFn
+        0x003E90F8U,  // MarioVoiceTbl
         SlotHook{0x003D8A8CU, 0x002D7DD0U},  // CtrlUpdate
         SlotHook{0x003D8A94U, 0x002D9790U},  // CtrlSample
         SlotHook{0x003C5AB8U, 0x00132040U},  // PlayerInit
@@ -335,6 +545,9 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D8844U, 0x0036C454U},  // LookAtCalcViewSub
         SlotHook{0x003CFB94U, 0x0032CB84U},  // PlayerNoDamage
         SlotHook{0x003C4500U, 0x00124A24U},  // StageSceneDelete
+        SlotHook{0x003D1390U, 0x0026D530U},  // PoleMove
+        SlotHook{0x003D1428U, 0x0026D4F4U},  // RopeMove
+        SlotHook{0x003D19A0U, 0x0026D530U},  // TreeAMove
         0x00123860U,  // CourseInitReturnPc
         0x00125E54U,  // TitleInitReturnPc
         0x0017FB10U,  // ToadHouseInitReturnPc
@@ -348,18 +561,52 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
             SlotHook{0x003C6394U, 0x0013AA18U},  // GyroLauncher
             SlotHook{0x003C7320U, 0x00141EE8U},  // KoopaDoorLast
             SlotHook{0x003C7970U, 0x00145B20U},  // WarpAreaPoint
-            SlotHook{0x003C8020U, 0x0014AE60U},  // world warp pipe
-            SlotHook{0x003D14D8U, 0x002F3E2CU},  // Dokan
             SlotHook{0x003D317CU, 0x00313D48U},  // Toad House door
-            SlotHook{0x003D33B4U, 0x00314DA0U},  // GoalPole
-            SlotHook{0x003D3644U, 0x003172A8U},  // WarpCube
-            SlotHook{0x003D36DCU, 0x00317AC4U},  // WarpDoor
             SlotHook{0x003D3774U, 0x003181ACU},  // WarpLift
             SlotHook{0x003D404CU, 0x0031D174U},  // KoopaDoor
-            SlotHook{0x003D4908U, 0x00322610U},  // Telescope
         }},
         0xE92D47F0U,  // CodeCheckWord
         -0xEA0,  // ExecuteTableShift
+        SlotHook{0U, 0U},  // PlayerModelAppear (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // CourseSelectMove (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // CourseSelectDtor (unsupported on KOR/TW/CN)
+        0U,  // CourseSelectAppearReturnPc
+        0U,  // CourseSelectPlayerCtorPc
+        0U,  // CourseSelectPlayerInitPc
+        0U,  // CourseSelectPlayerUpdatePc
+        0U,  // SetNervePc
+        0U,  // CourseSelectNrvWait
+        0x0024C01CU,  // ColliderResetPc
+        0x003D5410U,  // SeRequestVt
+        SlotHook{0x003CBE90U, 0x001E3590U},  // TreeAChildUpdate
+        SlotHook{0x003D19A4U, 0x001782C4U},  // TreeACalcAnim
+        SlotHook{0x003D48F0U, 0x0026D530U},  // TelescopeMove
+        SlotHook{0x003D48F4U, 0x00259E9CU},  // TelescopeCalcAnim
+        SlotHook{0x003CE384U, 0x0032B2E0U},  // StateIsJump
+        SlotHook{0x003D0AD4U, 0x00342E50U},  // LuigiVoiceApply
+        SlotHook{0x003D0AECU, 0x00342F30U},  // MarioVoiceApply
+        SlotHook{0x003C9A54U, 0x0026D530U},  // KillerGeneratorMove
+        SlotHook{0x003D14C0U, 0x0026D530U},  // DokanMove
+        SlotHook{0x003D14D8U, 0x002F3E2CU},  // DokanReceiveMsg
+        SlotHook{0x003C8008U, 0x0026D530U},  // DokanWorldWarpMove
+        SlotHook{0x003C8020U, 0x0014AE60U},  // DokanWorldWarpReceiveMsg
+        SlotHook{0x003D362CU, 0x0026D530U},  // WarpCubeMove
+        SlotHook{0x003D3644U, 0x003172A8U},  // WarpCubeReceiveMsg
+        SlotHook{0x003D36C4U, 0x0026D530U},  // WarpDoorMove
+        SlotHook{0x003D36DCU, 0x00317AC4U},  // WarpDoorReceiveMsg
+        SlotHook{0x003B135CU, 0x0035CC50U},  // ItemStockNrvWait
+        SlotHook{0U, 0U},  // RopeReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // PoleReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // TreeAReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // TelescopeReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // TrampolineMove (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // TrampolineReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // TrampolineControl (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // BlockNoteMove (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // BlockNoteReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0x003D339CU, 0x0026D530U},  // GoalPoleMove
+        SlotHook{0x003D33B4U, 0x00314DA0U},  // GoalPoleReceiveMsg
+        SlotHook{0U, 0U},  // PlayerSeStartSe (unsupported on KOR/TW/CN)
     },
 }};
 
@@ -392,6 +639,12 @@ static_assert(detail::kNa.DecLivesPc == detail::kEu.DecLivesPc - 8U);
 static_assert(detail::kNa.RefreshLivesHudPc == detail::kEu.RefreshLivesHudPc - 8U);
 static_assert(detail::kNa.IsPlayingLuigiPc == detail::kEu.IsPlayingLuigiPc - 8U);
 static_assert(detail::kNa.GoalPoleCtorPc == detail::kEu.GoalPoleCtorPc - 8U);
+static_assert(detail::kNa.GetSeSystemPc == detail::kEu.GetSeSystemPc - 8U);
+static_assert(detail::kNa.LoadSoundGroupPc == detail::kEu.LoadSoundGroupPc - 8U);
+static_assert(detail::kNa.LuigiVoiceFn == detail::kEu.LuigiVoiceFn - 8U);
+static_assert(detail::kNa.LuigiVoiceTbl == detail::kEu.LuigiVoiceTbl);
+static_assert(detail::kNa.MarioVoiceFn == detail::kEu.MarioVoiceFn - 8U);
+static_assert(detail::kNa.MarioVoiceTbl == detail::kEu.MarioVoiceTbl);
 static_assert(detail::kNa.CtrlUpdate.Slot == detail::kEu.CtrlUpdate.Slot && detail::kNa.CtrlUpdate.Original == detail::kEu.CtrlUpdate.Original - 8U);
 static_assert(detail::kNa.CtrlSample.Slot == detail::kEu.CtrlSample.Slot && detail::kNa.CtrlSample.Original == detail::kEu.CtrlSample.Original - 8U);
 static_assert(detail::kNa.PlayerInit.Slot == detail::kEu.PlayerInit.Slot && detail::kNa.PlayerInit.Original == detail::kEu.PlayerInit.Original - 8U);
@@ -402,12 +655,91 @@ static_assert(detail::kNa.LookAtCalcView.Slot == detail::kEu.LookAtCalcView.Slot
 static_assert(detail::kNa.LookAtCalcViewSub.Slot == detail::kEu.LookAtCalcViewSub.Slot && detail::kNa.LookAtCalcViewSub.Original == detail::kEu.LookAtCalcViewSub.Original - 8U);
 static_assert(detail::kNa.PlayerNoDamage.Slot == detail::kEu.PlayerNoDamage.Slot && detail::kNa.PlayerNoDamage.Original == detail::kEu.PlayerNoDamage.Original - 8U);
 static_assert(detail::kNa.StageSceneDelete.Slot == detail::kEu.StageSceneDelete.Slot && detail::kNa.StageSceneDelete.Original == detail::kEu.StageSceneDelete.Original - 8U);
+static_assert(detail::kNa.PoleMove.Slot == detail::kEu.PoleMove.Slot && detail::kNa.PoleMove.Original == detail::kEu.PoleMove.Original - 8U);
+static_assert(detail::kNa.RopeMove.Slot == detail::kEu.RopeMove.Slot && detail::kNa.RopeMove.Original == detail::kEu.RopeMove.Original - 8U);
+static_assert(detail::kNa.TreeAMove.Slot == detail::kEu.TreeAMove.Slot && detail::kNa.TreeAMove.Original == detail::kEu.TreeAMove.Original - 8U);
 static_assert(detail::kNa.CourseInitReturnPc == detail::kEu.CourseInitReturnPc - 8U);
 static_assert(detail::kNa.TitleInitReturnPc == detail::kEu.TitleInitReturnPc - 8U);
 static_assert(detail::kNa.ToadHouseInitReturnPc == detail::kEu.ToadHouseInitReturnPc - 8U);
 static_assert(detail::kNa.CinemaInitReturnPc == detail::kEu.CinemaInitReturnPc - 8U);
 static_assert(detail::kNa.CameraBasisReturnPc == detail::kEu.CameraBasisReturnPc - 8U);
 static_assert(detail::kNa.CameraMainReturnPc == detail::kEu.CameraMainReturnPc - 8U);
+static_assert(detail::kNa.PlayerModelAppear.Slot == detail::kEu.PlayerModelAppear.Slot &&
+              detail::kNa.PlayerModelAppear.Original == detail::kEu.PlayerModelAppear.Original - 8U);
+static_assert(detail::kNa.CourseSelectMove.Slot == detail::kEu.CourseSelectMove.Slot &&
+              detail::kNa.CourseSelectMove.Original == detail::kEu.CourseSelectMove.Original - 8U);
+static_assert(detail::kNa.CourseSelectDtor.Slot == detail::kEu.CourseSelectDtor.Slot &&
+              detail::kNa.CourseSelectDtor.Original == detail::kEu.CourseSelectDtor.Original - 8U);
+static_assert(detail::kNa.CourseSelectAppearReturnPc == detail::kEu.CourseSelectAppearReturnPc - 8U);
+static_assert(detail::kNa.CourseSelectPlayerCtorPc == detail::kEu.CourseSelectPlayerCtorPc - 8U);
+static_assert(detail::kNa.CourseSelectPlayerInitPc == detail::kEu.CourseSelectPlayerInitPc - 8U);
+static_assert(detail::kNa.CourseSelectPlayerUpdatePc == detail::kEu.CourseSelectPlayerUpdatePc - 8U);
+static_assert(detail::kNa.SetNervePc == detail::kEu.SetNervePc - 8U);
+static_assert(detail::kNa.CourseSelectNrvWait == detail::kEu.CourseSelectNrvWait);
+static_assert(detail::kNa.ColliderResetPc == detail::kEu.ColliderResetPc - 8U);
+static_assert(detail::kNa.SeRequestVt == detail::kEu.SeRequestVt);
+static_assert(detail::kNa.TreeAChildUpdate.Slot == detail::kEu.TreeAChildUpdate.Slot &&
+              detail::kNa.TreeAChildUpdate.Original == detail::kEu.TreeAChildUpdate.Original - 8U);
+static_assert(detail::kNa.TreeACalcAnim.Slot == detail::kEu.TreeACalcAnim.Slot &&
+              detail::kNa.TreeACalcAnim.Original == detail::kEu.TreeACalcAnim.Original - 8U);
+static_assert(detail::kNa.TelescopeMove.Slot == detail::kEu.TelescopeMove.Slot &&
+              detail::kNa.TelescopeMove.Original == detail::kEu.TelescopeMove.Original - 8U);
+static_assert(detail::kNa.TelescopeCalcAnim.Slot == detail::kEu.TelescopeCalcAnim.Slot &&
+              detail::kNa.TelescopeCalcAnim.Original == detail::kEu.TelescopeCalcAnim.Original - 8U);
+static_assert(detail::kNa.StateIsJump.Slot == detail::kEu.StateIsJump.Slot &&
+              detail::kNa.StateIsJump.Original == detail::kEu.StateIsJump.Original - 8U);
+static_assert(detail::kNa.LuigiVoiceApply.Slot == detail::kEu.LuigiVoiceApply.Slot &&
+              detail::kNa.LuigiVoiceApply.Original == detail::kEu.LuigiVoiceApply.Original - 8U);
+static_assert(detail::kNa.MarioVoiceApply.Slot == detail::kEu.MarioVoiceApply.Slot &&
+              detail::kNa.MarioVoiceApply.Original == detail::kEu.MarioVoiceApply.Original - 8U);
+static_assert(detail::kNa.KillerGeneratorMove.Slot == detail::kEu.KillerGeneratorMove.Slot &&
+              detail::kNa.KillerGeneratorMove.Original == detail::kEu.KillerGeneratorMove.Original - 8U);
+static_assert(detail::kNa.DokanMove.Slot == detail::kEu.DokanMove.Slot &&
+              detail::kNa.DokanMove.Original == detail::kEu.DokanMove.Original - 8U);
+static_assert(detail::kNa.DokanReceiveMsg.Slot == detail::kEu.DokanReceiveMsg.Slot &&
+              detail::kNa.DokanReceiveMsg.Original == detail::kEu.DokanReceiveMsg.Original - 8U);
+static_assert(detail::kNa.DokanWorldWarpMove.Slot == detail::kEu.DokanWorldWarpMove.Slot &&
+              detail::kNa.DokanWorldWarpMove.Original == detail::kEu.DokanWorldWarpMove.Original - 8U);
+static_assert(detail::kNa.DokanWorldWarpReceiveMsg.Slot == detail::kEu.DokanWorldWarpReceiveMsg.Slot &&
+              detail::kNa.DokanWorldWarpReceiveMsg.Original == detail::kEu.DokanWorldWarpReceiveMsg.Original - 8U);
+static_assert(detail::kNa.WarpCubeMove.Slot == detail::kEu.WarpCubeMove.Slot &&
+              detail::kNa.WarpCubeMove.Original == detail::kEu.WarpCubeMove.Original - 8U);
+static_assert(detail::kNa.WarpCubeReceiveMsg.Slot == detail::kEu.WarpCubeReceiveMsg.Slot &&
+              detail::kNa.WarpCubeReceiveMsg.Original == detail::kEu.WarpCubeReceiveMsg.Original - 8U);
+static_assert(detail::kNa.WarpDoorMove.Slot == detail::kEu.WarpDoorMove.Slot &&
+              detail::kNa.WarpDoorMove.Original == detail::kEu.WarpDoorMove.Original - 8U);
+static_assert(detail::kNa.WarpDoorReceiveMsg.Slot == detail::kEu.WarpDoorReceiveMsg.Slot &&
+              detail::kNa.WarpDoorReceiveMsg.Original == detail::kEu.WarpDoorReceiveMsg.Original - 8U);
+static_assert(detail::kNa.ItemStockNrvWait.Slot == detail::kEu.ItemStockNrvWait.Slot &&
+              detail::kNa.ItemStockNrvWait.Original == detail::kEu.ItemStockNrvWait.Original - 8U);
+static_assert(detail::kNa.RopeReceiveMsg.Slot == detail::kEu.RopeReceiveMsg.Slot &&
+              detail::kNa.RopeReceiveMsg.Original == detail::kEu.RopeReceiveMsg.Original - 8U);
+static_assert(detail::kNa.PoleReceiveMsg.Slot == detail::kEu.PoleReceiveMsg.Slot &&
+              detail::kNa.PoleReceiveMsg.Original == detail::kEu.PoleReceiveMsg.Original - 8U);
+static_assert(detail::kNa.TreeAReceiveMsg.Slot == detail::kEu.TreeAReceiveMsg.Slot &&
+              detail::kNa.TreeAReceiveMsg.Original == detail::kEu.TreeAReceiveMsg.Original - 8U);
+static_assert(detail::kNa.TelescopeReceiveMsg.Slot == detail::kEu.TelescopeReceiveMsg.Slot &&
+              detail::kNa.TelescopeReceiveMsg.Original == detail::kEu.TelescopeReceiveMsg.Original - 8U);
+static_assert(detail::kNa.TrampolineMove.Slot == detail::kEu.TrampolineMove.Slot &&
+              detail::kNa.TrampolineMove.Original == detail::kEu.TrampolineMove.Original - 8U);
+static_assert(detail::kNa.TrampolineReceiveMsg.Slot == detail::kEu.TrampolineReceiveMsg.Slot &&
+              detail::kNa.TrampolineReceiveMsg.Original == detail::kEu.TrampolineReceiveMsg.Original - 8U);
+static_assert(detail::kNa.TrampolineControl.Slot == detail::kEu.TrampolineControl.Slot &&
+              detail::kNa.TrampolineControl.Original == detail::kEu.TrampolineControl.Original - 8U);
+static_assert(detail::kNa.BlockNoteMove.Slot == detail::kEu.BlockNoteMove.Slot &&
+              detail::kNa.BlockNoteMove.Original == detail::kEu.BlockNoteMove.Original - 8U);
+static_assert(detail::kNa.BlockNoteReceiveMsg.Slot == detail::kEu.BlockNoteReceiveMsg.Slot &&
+              detail::kNa.BlockNoteReceiveMsg.Original == detail::kEu.BlockNoteReceiveMsg.Original - 8U);
+static_assert(detail::kNa.GoalPoleMove.Slot == detail::kEu.GoalPoleMove.Slot &&
+              detail::kNa.GoalPoleMove.Original == detail::kEu.GoalPoleMove.Original - 8U);
+static_assert(detail::kNa.GoalPoleReceiveMsg.Slot == detail::kEu.GoalPoleReceiveMsg.Slot &&
+              detail::kNa.GoalPoleReceiveMsg.Original == detail::kEu.GoalPoleReceiveMsg.Original - 8U);
+static_assert(detail::kNa.PlayerSeStartSe.Slot == detail::kEu.PlayerSeStartSe.Slot &&
+              detail::kNa.PlayerSeStartSe.Original == detail::kEu.PlayerSeStartSe.Original - 8U);
+static_assert(kCoopBuilds[2].PlayerModelAppear.Slot == 0U &&
+              kCoopBuilds[2].CourseSelectMove.Slot == 0U &&
+              kCoopBuilds[2].CourseSelectDtor.Slot == 0U &&
+              kCoopBuilds[2].CourseSelectPlayerCtorPc == 0U);
 static_assert([] {
     for (std::size_t i = 0; i < detail::kEu.GrabFilter.size(); ++i) {
         if (detail::kNa.GrabFilter[i].Slot != detail::kEu.GrabFilter[i].Slot) return false;
@@ -425,6 +757,21 @@ static_assert([] {
         const CoopBuild& o = kCoopBuilds[b];
         if (k.CtrlUpdate.Slot == o.CtrlUpdate.Slot || k.CtrlUpdate.Original == o.CtrlUpdate.Original ||
             k.PlayerInit.Slot == o.PlayerInit.Slot || k.StageSceneDelete.Slot == o.StageSceneDelete.Slot ||
+            k.PoleMove.Slot == o.PoleMove.Slot || k.RopeMove.Slot == o.RopeMove.Slot ||
+            k.TreeAMove.Slot == o.TreeAMove.Slot || k.TreeAChildUpdate.Slot == o.TreeAChildUpdate.Slot ||
+            k.TreeACalcAnim.Slot == o.TreeACalcAnim.Slot || k.TelescopeMove.Slot == o.TelescopeMove.Slot ||
+            k.TelescopeCalcAnim.Slot == o.TelescopeCalcAnim.Slot ||
+            k.StateIsJump.Slot == o.StateIsJump.Slot ||
+            k.LuigiVoiceApply.Slot == o.LuigiVoiceApply.Slot ||
+            k.MarioVoiceApply.Slot == o.MarioVoiceApply.Slot ||
+            k.KillerGeneratorMove.Slot == o.KillerGeneratorMove.Slot ||
+            k.DokanMove.Slot == o.DokanMove.Slot || k.DokanReceiveMsg.Slot == o.DokanReceiveMsg.Slot ||
+            k.DokanWorldWarpMove.Slot == o.DokanWorldWarpMove.Slot ||
+            k.DokanWorldWarpReceiveMsg.Slot == o.DokanWorldWarpReceiveMsg.Slot ||
+            k.WarpCubeMove.Slot == o.WarpCubeMove.Slot || k.WarpCubeReceiveMsg.Slot == o.WarpCubeReceiveMsg.Slot ||
+            k.WarpDoorMove.Slot == o.WarpDoorMove.Slot || k.WarpDoorReceiveMsg.Slot == o.WarpDoorReceiveMsg.Slot ||
+            k.ItemStockNrvWait.Slot == o.ItemStockNrvWait.Slot ||
+            k.GoalPoleMove.Slot == o.GoalPoleMove.Slot || k.GoalPoleReceiveMsg.Slot == o.GoalPoleReceiveMsg.Slot ||
             k.AppPtr == o.AppPtr || k.ControllerManagerPtr == o.ControllerManagerPtr) {
             return false;
         }
@@ -439,6 +786,6 @@ static_assert(detail::kEu.LuigiConst == detail::kEu.MarioConst + 4U &&
               detail::kEu.PlayerConstHolderPtr + 0xCU == detail::kEu.MarioConst);
 
 // Grab objects left unpatched on purpose (P2 may use them): Trampoline,
-// BlockNoteSuper, Pole, Rope, TreeA (docs/coop/README.md, grab objects).
+// BlockNoteSuper, Pole, Rope, TreeA, Telescope (docs/coop/README.md, grab objects).
 
 }  // namespace sm3dl::coop

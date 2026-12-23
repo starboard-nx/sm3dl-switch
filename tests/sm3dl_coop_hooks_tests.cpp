@@ -260,6 +260,7 @@ class Guest {
     // Addresses set up at boot.
     uint32_t CtrlVt = 0, PlayerVt = 0;
     uint32_t App = 0, Mgr = 0, Arr = 0, Real = 0, Holder = 0, Save = 0;
+    uint32_t SeSys = 0, SeSub4 = 0, SeSub20 = 0, SeSub40 = 0;
     uint32_t BasisCam = 0, MainCam = 0, SceneHeap = 0, Info = 0, P1 = 0;
     uint32_t CurrentHeap = 0;  // the heap operator new uses (0x002932B0 takes none)
     uint32_t SceneObj = 0, SceneVt = 0;  // the course scene object (sequence heap, one address)
@@ -271,6 +272,13 @@ class Guest {
     uint64_t OtherScenesDeleted = 0;
     uint32_t LastNewSize = 0;
     uint64_t CtrlAllocs = 0, HeapAllocs = 0, AreaCalls = 0, LivesHudRefreshes = 0;
+    uint64_t SeSystemCalls = 0, ClimbMoveCalls = 0, ColliderResetCalls = 0;
+    uint32_t LastClimbPad = 0, LastClimbPlayer = 0, LastClimbVoiceFn = 0, LastColliderReset = 0;
+    uint32_t LastItemStockPlayer = 0, ItemStockConsumeNerve = 0;
+    uint64_t ItemStockWaitCalls = 0;
+    uint64_t LuigiVoiceApplyCalls = 0, MarioVoiceApplyCalls = 0;
+    uint32_t LastLuigiVoiceTbl = 0, LastLuigiVoiceParam = 0;
+    std::vector<uint32_t> LoadedSoundGroups;
     uint32_t LastAreaPoint = 0;
     int HeapAllocsOk = 0;
 
@@ -447,7 +455,9 @@ class Guest {
             CallVirtual(M.W(M.W(Mgr + co::kMgrControllerArray) + 4U * i), co::kVtCtrlUpdate, {});
         }
         if (CourseLive || WorldLive) {
-            const sc::Vec3 focus = CourseLive ? Pos(P1) : sc::Vec3{100.0F, 0.0F, 0.0F};
+            const uint32_t focusActor = M.W(App + co::kAppPlayerActor);
+            const sc::Vec3 focus =
+                CourseLive ? Pos(focusActor != 0U ? focusActor : P1) : sc::Vec3{100.0F, 0.0F, 0.0F};
             for (uint32_t cam : {BasisCam, MainCam}) {
                 M.SV(cam + co::kLookAtPos, focus + sc::Vec3{0.0F, 5.0F, 20.0F});
                 M.SV(cam + co::kLookAtAt, focus);
@@ -507,7 +517,7 @@ class Guest {
     }
 
     uint32_t MakeObject(uint32_t receiveSlot) noexcept {
-        const uint32_t o = SceneAlloc(0x80U);
+        const uint32_t o = SceneAlloc(0xC0U);
         M.S(o, receiveSlot - co::kVtReceiveMsg);
         return o;
     }
@@ -533,6 +543,45 @@ class Guest {
         M.S(B.LookAtCalcViewSub.Slot, B.LookAtCalcViewSub.Original);
         M.S(B.PlayerNoDamage.Slot, B.PlayerNoDamage.Original);
         M.S(B.StageSceneDelete.Slot, B.StageSceneDelete.Original);
+        M.S(B.PoleMove.Slot, B.PoleMove.Original);
+        M.S(B.RopeMove.Slot, B.RopeMove.Original);
+        M.S(B.TreeAMove.Slot, B.TreeAMove.Original);
+        M.S(B.TreeAChildUpdate.Slot, B.TreeAChildUpdate.Original);
+        M.S(B.TreeACalcAnim.Slot, B.TreeACalcAnim.Original);
+        M.S(B.TelescopeMove.Slot, B.TelescopeMove.Original);
+        M.S(B.TelescopeCalcAnim.Slot, B.TelescopeCalcAnim.Original);
+        M.S(B.StateIsJump.Slot, B.StateIsJump.Original);
+        M.S(B.LuigiVoiceApply.Slot, B.LuigiVoiceApply.Original);
+        M.S(B.MarioVoiceApply.Slot, B.MarioVoiceApply.Original);
+        M.S(B.KillerGeneratorMove.Slot, B.KillerGeneratorMove.Original);
+        M.S(B.DokanMove.Slot, B.DokanMove.Original);
+        M.S(B.DokanReceiveMsg.Slot, B.DokanReceiveMsg.Original);
+        M.S(B.DokanWorldWarpMove.Slot, B.DokanWorldWarpMove.Original);
+        M.S(B.DokanWorldWarpReceiveMsg.Slot, B.DokanWorldWarpReceiveMsg.Original);
+        M.S(B.WarpCubeMove.Slot, B.WarpCubeMove.Original);
+        M.S(B.WarpCubeReceiveMsg.Slot, B.WarpCubeReceiveMsg.Original);
+        M.S(B.WarpDoorMove.Slot, B.WarpDoorMove.Original);
+        M.S(B.WarpDoorReceiveMsg.Slot, B.WarpDoorReceiveMsg.Original);
+        M.S(B.ItemStockNrvWait.Slot, B.ItemStockNrvWait.Original);
+        const co::SlotHook build6[] = {
+            B.RopeReceiveMsg,      B.PoleReceiveMsg,       B.TreeAReceiveMsg,    B.TelescopeReceiveMsg,
+            B.TrampolineMove,      B.TrampolineReceiveMsg, B.TrampolineControl,  B.BlockNoteMove,
+            B.BlockNoteReceiveMsg, B.GoalPoleMove,         B.GoalPoleReceiveMsg, B.PlayerSeStartSe,
+        };
+        for (const co::SlotHook& h : build6) {
+            if (h.Slot != 0U) {
+                M.S(h.Slot, h.Original);
+            }
+        }
+        if (B.PlayerModelAppear.Slot != 0U) {
+            M.S(B.PlayerModelAppear.Slot, B.PlayerModelAppear.Original);
+        }
+        if (B.CourseSelectMove.Slot != 0U) {
+            M.S(B.CourseSelectMove.Slot, B.CourseSelectMove.Original);
+        }
+        if (B.CourseSelectDtor.Slot != 0U) {
+            M.S(B.CourseSelectDtor.Slot, B.CourseSelectDtor.Original);
+        }
         SceneVt = B.StageSceneDelete.Slot - co::kVtSceneDelete;
         for (const co::SlotHook& g : B.GrabFilter) {
             M.S(g.Slot, g.Original);
@@ -554,6 +603,16 @@ class Guest {
         Save = Alloc(0x60U);
         M.S(Save + co::kSaveLuigiFlag, 0x11223300U);  // flag byte 0, neighbours set
         M.S(Save + 0x3CU, 0x0005BEEFU);             // lives 5 in the upper half
+        SeSys = Alloc(0x40U);
+        SeSub4 = Alloc(0x30U);
+        SeSub20 = Alloc(0x30U);
+        SeSub40 = Alloc(0x30U);
+        M.S(SeSys + co::kSeSystemSub4, SeSub4);
+        M.S(SeSys + co::kSeSystemSub20, SeSub20);
+        M.S(SeSys + co::kSeSystemSub40, SeSub40);
+        M.S(SeSub4 + co::kSeSub4VoiceFn, B.MarioVoiceFn);
+        M.S(SeSub40 + co::kSeSub40VoiceTbl, B.MarioVoiceTbl);
+        M.S(SeSub20 + co::kSeSub20VoiceTbl, B.MarioVoiceTbl);
         SceneObj = Alloc(0x9CU);  // the sequence makes each course scene here
         Cpu[13] = kStackTop;
         for (int i = 4; i <= 11; ++i) {
@@ -616,11 +675,12 @@ class Guest {
             const uint32_t p = Cpu[0];
             M.S(p, PlayerVt);
             M.S(p + co::kPlayerCameraBasis, Cpu[1]);
-            M.S(p + co::kActorPoseKeeper, SceneAlloc(0x20U));
+            M.S(p + co::kActorPoseKeeper, SceneAlloc(0x40U));
+            M.S(p + co::kActorCollider, SceneAlloc(0x10U));
             const uint32_t holder = SceneAlloc(0x40U);
             M.S(p + co::kPlayerStateHolder, holder);
             M.S(holder + co::kStateHolderNoDamage, SceneAlloc(12U));
-            const uint32_t state = SceneAlloc(0x18U);
+            const uint32_t state = SceneAlloc(0x20U);
             M.S(state, kStateVt);
             const uint32_t counter = SceneAlloc(8U);  // {owner, count}: the miss count [offsets P5]
             M.S(counter, state);
@@ -651,6 +711,18 @@ class Guest {
         });
         Def(B.PlayerMovement.Original, [this] {
             const uint32_t p = Cpu[0];
+            // Model SM3DL's PlayerFigureDirector::update (runs on both live and dead paths).
+            if (const uint32_t holder = M.W(p + co::kPlayerStateHolder); holder != 0U) {
+                if (const uint32_t figDir = M.W(holder + co::kStateHolderFigureDirector); figDir != 0U) {
+                    const uint32_t curFig = M.W(figDir);
+                    const uint32_t nextFig = M.W(figDir + co::kFigureNextOffset);
+                    const uint32_t changeWord = M.W(figDir + co::kFigureChangeTypeOffset);
+                    if (curFig != nextFig && (changeWord & 0xFFU) == 1U) {
+                        M.S(figDir, nextFig);
+                        M.S(figDir + co::kFigureChangeTypeOffset, (changeWord & ~0xFFFFU) | 0x0100U);
+                    }
+                }
+            }
             const uint32_t pad = M.W(M.W(M.W(B.ControllerManagerPtr) + co::kMgrControllerArray));
             if (Dead(p)) {
                 // PlayerActor::movement runs its state update first; only the
@@ -697,7 +769,7 @@ class Guest {
         auto objReceive = [this] {
             const uint32_t o = Cpu[0];
             M.S(o + kObjMsgs, M.W(o + kObjMsgs) + 1U);
-            if (Cpu[1] != co::kGrabMessageId) {
+            if (Cpu[1] != co::kGrabMessageId && Cpu[1] != co::kGrabAskMessageId) {
                 return 0U;
             }
             M.S(o + kObjBound, M.W(M.W(B.AppPtr) + co::kAppPlayerActor));
@@ -707,7 +779,100 @@ class Guest {
         for (const co::SlotHook& g : B.GrabFilter) {
             Def(g.Original, objReceive);
         }
+        auto makeWarpReceive = [this](uint32_t binderOff) {
+            return [this, binderOff] {
+                const uint32_t o = Cpu[0];
+                M.S(o + kObjMsgs, M.W(o + kObjMsgs) + 1U);
+                if (Cpu[1] != co::kGrabMessageId && Cpu[1] != co::kGrabAskMessageId) {
+                    return 0U;
+                }
+                const uint32_t actor = M.W(M.W(B.AppPtr) + co::kAppPlayerActor);
+                M.S(o + kObjBound, actor);
+                M.S(o + kObjGrabs, M.W(o + kObjGrabs) + 1U);
+                if (Cpu[1] == co::kGrabMessageId && actor != 0U) {
+                    const uint32_t binder = M.W(actor + co::kPlayerBinder);
+                    if (binder != 0U) {
+                        M.S(o + binderOff, binder);
+                        M.S(actor + co::kPlayerBindRecvSensor, o);
+                    }
+                }
+                return 1U;
+            };
+        };
+        Def(B.DokanReceiveMsg.Original, makeWarpReceive(co::kDokanBinder));
+        Def(B.DokanWorldWarpReceiveMsg.Original, makeWarpReceive(co::kDokanWorldWarpBinder));
+        Def(B.WarpCubeReceiveMsg.Original, makeWarpReceive(co::kWarpCubeBinder));
+        Def(B.WarpDoorReceiveMsg.Original, makeWarpReceive(co::kWarpDoorBinder));
+        Def(B.ItemStockNrvWait.Original, [this] {
+            ++ItemStockWaitCalls;
+            LastItemStockPlayer = M.W(M.W(B.AppPtr) + co::kAppPlayerActor);
+            if (ItemStockConsumeNerve != 0U && Cpu[1] != 0U) {
+                M.S(Cpu[1] + co::kKeeperNextNerve, ItemStockConsumeNerve);
+                ItemStockConsumeNerve = 0U;
+            }
+            return 0U;
+        });
         Def(TrampolineOriginal, objReceive);
+        if (B.RopeReceiveMsg.Original != 0U) Def(B.RopeReceiveMsg.Original, objReceive);
+        if (B.PoleReceiveMsg.Original != 0U) Def(B.PoleReceiveMsg.Original, objReceive);
+        if (B.TreeAReceiveMsg.Original != 0U) Def(B.TreeAReceiveMsg.Original, objReceive);
+        if (B.TelescopeReceiveMsg.Original != 0U) Def(B.TelescopeReceiveMsg.Original, objReceive);
+        if (B.BlockNoteReceiveMsg.Original != 0U) Def(B.BlockNoteReceiveMsg.Original, objReceive);
+        if (B.GoalPoleReceiveMsg.Original != 0U) Def(B.GoalPoleReceiveMsg.Original, objReceive);
+        if (B.TrampolineControl.Original != 0U) {
+            Def(B.TrampolineControl.Original, [&] {
+                LastClimbPad = M.W(Arr);
+                LastClimbPlayer = M.W(App + co::kAppPlayerActor);
+                return 0U;
+            });
+        }
+        if (B.PlayerSeStartSe.Original != 0U) {
+            Def(B.PlayerSeStartSe.Original, [] { return 0U; });
+        }
+        auto climbMove = [this] {
+            ++ClimbMoveCalls;
+            LastClimbPad = M.W(M.W(M.W(B.ControllerManagerPtr) + co::kMgrControllerArray));
+            LastClimbPlayer = M.W(M.W(B.AppPtr) + co::kAppPlayerActor);
+            LastClimbVoiceFn = M.W(SeSub4 + co::kSeSub4VoiceFn);
+            return 0U;
+        };
+        Def(B.PoleMove.Original, climbMove);
+        Def(B.RopeMove.Original, climbMove);
+        Def(B.TreeAMove.Original, climbMove);
+        Def(B.TreeAChildUpdate.Original, climbMove);
+        Def(B.TreeACalcAnim.Original, climbMove);
+        Def(B.TelescopeCalcAnim.Original, climbMove);
+        Def(B.ColliderResetPc, [this] {
+            ++ColliderResetCalls;
+            LastColliderReset = Cpu[0];
+            return 0U;
+        });
+        Def(B.StateIsJump.Original, [this] {
+            const uint32_t st = Cpu[0];
+            if (st == 0U || (M.W(st + co::kStateIsJumpFlag1) & 0xFFU) == 0U) {
+                return 0U;
+            }
+            const uint32_t sub = M.W(st + co::kStateIsJumpSub);
+            return (sub != 0U && (M.W(sub + co::kStateIsJumpFlag2) & 0xFFU) != 0U) ? 1U : 0U;
+        });
+        Def(B.LuigiVoiceApply.Original, [this] {
+            ++LuigiVoiceApplyCalls;
+            LastLuigiVoiceTbl = Cpu[0];
+            LastLuigiVoiceParam = Cpu[1];
+            return 0U;
+        });
+        Def(B.MarioVoiceApply.Original, [this] {
+            ++MarioVoiceApplyCalls;
+            return 0U;
+        });
+        Def(B.GetSeSystemPc, [this] {
+            ++SeSystemCalls;
+            return SeSys;
+        });
+        Def(B.LoadSoundGroupPc, [this] {
+            LoadedSoundGroups.push_back(Cpu[0]);
+            return 0U;
+        });
         Def(B.LookAtCalcView.Original, [this] {
             M.SV(Cpu[0] + kCamViewEye, M.V(Cpu[0] + co::kLookAtPos));
             return 0U;
@@ -855,6 +1020,45 @@ void TestInstall(const co::CoopBuild& b) {
     for (const co::SlotHook& f : b.GrabFilter) {
         all.push_back(f.Slot);
     }
+    all.push_back(b.PoleMove.Slot);
+    all.push_back(b.RopeMove.Slot);
+    all.push_back(b.TreeAMove.Slot);
+    if (b.PlayerModelAppear.Slot != 0U) {
+        all.push_back(b.PlayerModelAppear.Slot);
+    }
+    if (b.CourseSelectMove.Slot != 0U) {
+        all.push_back(b.CourseSelectMove.Slot);
+    }
+    if (b.CourseSelectDtor.Slot != 0U) {
+        all.push_back(b.CourseSelectDtor.Slot);
+    }
+    all.push_back(b.TreeAChildUpdate.Slot);
+    all.push_back(b.TreeACalcAnim.Slot);
+    all.push_back(b.TelescopeMove.Slot);
+    all.push_back(b.TelescopeCalcAnim.Slot);
+    all.push_back(b.StateIsJump.Slot);
+    all.push_back(b.LuigiVoiceApply.Slot);
+    all.push_back(b.MarioVoiceApply.Slot);
+    all.push_back(b.KillerGeneratorMove.Slot);
+    all.push_back(b.DokanMove.Slot);
+    all.push_back(b.DokanReceiveMsg.Slot);
+    all.push_back(b.DokanWorldWarpMove.Slot);
+    all.push_back(b.DokanWorldWarpReceiveMsg.Slot);
+    all.push_back(b.WarpCubeMove.Slot);
+    all.push_back(b.WarpCubeReceiveMsg.Slot);
+    all.push_back(b.WarpDoorMove.Slot);
+    all.push_back(b.WarpDoorReceiveMsg.Slot);
+    all.push_back(b.ItemStockNrvWait.Slot);
+    const co::SlotHook build6[] = {
+        b.RopeReceiveMsg,      b.PoleReceiveMsg,       b.TreeAReceiveMsg,    b.TelescopeReceiveMsg,
+        b.TrampolineMove,      b.TrampolineReceiveMsg, b.TrampolineControl,  b.BlockNoteMove,
+        b.BlockNoteReceiveMsg, b.GoalPoleMove,         b.GoalPoleReceiveMsg, b.PlayerSeStartSe,
+    };
+    for (const co::SlotHook& h : build6) {
+        if (h.Slot != 0U) {
+            all.push_back(h.Slot);
+        }
+    }
     for (uint32_t s : all) {
         before.push_back(g.M.W(s));
     }
@@ -873,7 +1077,9 @@ void TestInstall(const co::CoopBuild& b) {
     g.M.S(b.GrabFilter[7].Slot, 0x12345678U);
     co::CoopHooks h2{ModelConfig()};
     CHECK(!h2.Install(g.M));
-    CHECK(all.size() == co::CoopHooks::kSlotCount);
+    const std::size_t expectedSlots =
+        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : co::CoopHooks::kSlotCount - 13U;
+    CHECK(all.size() == expectedSlots);
     for (std::size_t i = 0; i < 9; ++i) {
         CHECK(g.M.W(all[i]) == before[i]);
     }
@@ -1186,22 +1392,37 @@ void TestGrabObjects(const co::CoopBuild& b) {
     CHECK(r.H.Stats().GrabsFiltered == b.GrabFilter.size());
     CHECK(g.M.W(trampoline + kObjBound) == p2);  // allow objects work for P2
     CHECK(g.M.W(p2 + kRecHandled) == 1U);
-    // Player 1 still grabs every one of them, as itself.
+    // Message 55 (isMsgPlayerBindAsk) from P2 is ALSO filtered on Dokan/Telescope/etc.
+    // to prevent bind-wait paralysis!
+    g.AttackMsg = co::kGrabAskMessageId;
+    g.Frame();
+    for (uint32_t o : filtered) {
+        CHECK(g.M.W(o + kObjBound) == 0U && g.M.W(o + kObjGrabs) == 0U && g.M.W(o + kObjMsgs) == 0U);
+    }
+    CHECK(r.H.Stats().GrabsFiltered == 2U * b.GrabFilter.size());
+    CHECK(g.M.W(trampoline + kObjGrabs) == 2U);
+    // Player 1 still grabs every one of them (both 55 and 56), as itself.
     g.Touch.clear();
     for (uint32_t o : filtered) {
         g.Touch.emplace_back(g.P1, o);
     }
+    g.AttackMsg = co::kGrabAskMessageId;
     g.Frame();
     for (uint32_t o : filtered) {
         CHECK(g.M.W(o + kObjBound) == g.P1 && g.M.W(o + kObjGrabs) == 1U);
     }
+    g.AttackMsg = co::kGrabMessageId;
+    g.Frame();
+    for (uint32_t o : filtered) {
+        CHECK(g.M.W(o + kObjBound) == g.P1 && g.M.W(o + kObjGrabs) == 2U);
+    }
     CHECK(g.M.W(g.P1 + kRecHandled) == b.GrabFilter.size());
-    CHECK(r.H.Stats().GrabsFiltered == b.GrabFilter.size());
+    CHECK(r.H.Stats().GrabsFiltered == 2U * b.GrabFilter.size());
     // Other messages from P2 still reach the filtered objects.
     g.Touch = {{p2, filtered[0]}};
     g.AttackMsg = 12U;
     g.Frame();
-    CHECK(g.M.W(filtered[0] + kObjMsgs) == 2U && g.M.W(filtered[0] + kObjBound) == g.P1);
+    CHECK(g.M.W(filtered[0] + kObjMsgs) == 3U && g.M.W(filtered[0] + kObjBound) == g.P1);
     CHECK(Clean(g));
 }
 
@@ -1244,30 +1465,39 @@ void TestPitLookAhead(const co::CoopBuild& b) {
     g.CreateCourse();
     g.Frame();
     const uint32_t p2 = r.H.Player2();
+    // Authentic 3D World pit death: NO free look-ahead rescue while still above DeathY!
     g.M.SF(p2 + kRecFall, -3.0F);
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < 3; ++i) {
         g.Frame();
-        CHECK(g.Pos(p2).y >= g.DeathY);  // never reaches the death area
+        CHECK(!g.Dead(p2) && r.H.State() == co::P2State::Active);  // still at y = -3, -6, -9 >= DeathY (-10)
     }
+    // Crossing into DeathArea (y = -12 < -10): immediate pit death on actual pos!
+    g.Frame(); // moves to -12
+    g.Frame(); // tick checks actual pos (-12 < -10) -> pit death!
     CHECK(g.Dead(p2) && r.H.State() == co::P2State::Hidden);
     CHECK(r.H.Stats().DeathAreaAhead == 1U && r.H.Stats().Hidden == 1U);
     CHECK(g.LastAreaPoint >= kStackBase && g.LastAreaPoint < kStackBase + kStackSize);
-    CHECK(g.Lives() == 5);
-    // Out of the bubble: not before the delay, then on P2's own button.
+    CHECK(g.Lives() == 4 && r.H.Stats().LivesCharged == 1U);  // 1 life deducted immediately!
+    // During the 2.0s pit hide wait: NO mid-fall bubble shown and button cannot pop early.
     g.M.SF(p2 + kRecFall, 0.0F);
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 0U && !r.H.HudSnapshot().BubblePosValid);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frames(30);
+    CHECK(g.Dead(p2) && r.H.HudSnapshot().BubbledPlayer == 0U);
+    r.H.SetPort1({});
+    // After 2.0s (60 steps at 30 Hz), bubble spawns high above P1 and descends!
+    g.Frames(35);
+    CHECK(g.Dead(p2) && r.H.HudSnapshot().BubbledPlayer == 2U && r.H.HudSnapshot().BubblePosValid);
+    CHECK(r.H.BubblePos().y > g.Pos(g.P1).y + 250.0F);
+    // Out of the bubble: not before revive delay, then on P2's own button (no second life charge!).
+    g.Frames(35);
     r.H.SetPort1({0x1U, 0.0F, 0.0F});
     g.Frame();
     r.H.SetPort1({});
-    g.Frames(10);
-    CHECK(g.Dead(p2));
-    g.Frames(25);
-    CHECK(g.Dead(p2));
-    r.H.SetPort1({0x1U, 0.0F, 0.0F});
-    g.Frame();
     CHECK(!g.Dead(p2) && r.H.State() == co::P2State::Active && r.H.Stats().Revived == 1U);
     CHECK(Near(g.Pos(p2), g.Pos(g.P1) + sc::Vec3{-2.0F, 0.0F, 0.0F}));
-    CHECK(g.Lives() == 5 && r.H.Stats().LivesCharged == 0U);  // a pit is not a death
     g.Frame();
+    CHECK(g.Lives() == 4 && r.H.Stats().LivesCharged == 1U);  // no double charge!
     CHECK(g.M.W(p2 + kRecPad) == r.H.Shadow() && Clean(g));
 }
 
@@ -1631,7 +1861,7 @@ void TestFaults(const co::CoopBuild& b) {
         r.G.M.S(p2 + co::kPlayerStateObject, 0U);
         r.G.M.SF(p2 + kRecFall, -3.0F);
         r.G.Frames(12);
-        CHECK(r.G.Dead(p2) && r.G.Pos(p2).y >= r.G.DeathY && Clean(r.G));
+        CHECK(r.G.Dead(p2) && r.H.Stats().DeathAreaAhead >= 1U && Clean(r.G));
     }
 }
 
@@ -1716,7 +1946,7 @@ void TestP2TouchesP1(const co::CoopBuild& b) {
     g.CreateCourse();
     g.Frame();
     const uint32_t p2 = r.H.Player2();
-    const uint32_t pole = g.MakeObject(b.GrabFilter[9].Slot);  // the goal pole
+    const uint32_t pole = g.MakeObject(b.GrabFilter[7].Slot);  // the goal pole
     g.Touch = {{p2, g.P1}};
     g.AttackMsg = 3U;
     g.ForwardGrabTo = pole;
@@ -1766,9 +1996,10 @@ void TestBubbleCamera(const co::CoopBuild& b) {
 }
 
 // Out of normal play (a miss, the goal): the view eases back to the game's
-// own, P2 keeps playing, nothing asks for a rescue; back in play, the
-// framing and the leash come back.
+// own, P2 keeps playing, nothing asks for a rescue; brief in-play hit-stop
+// nerves (+4 / +8) keep P2 framed without camera oscillation.
 void TestOutOfPlay(const co::CoopBuild& b) {
+    const uint32_t outNerve = b.CourseNervePlay + 12U;
     Rig r(b);
     Guest& g = r.G;
     g.CreateCourse();
@@ -1778,8 +2009,17 @@ void TestOutOfPlay(const co::CoopBuild& b) {
     g.Frames(60);
     const sc::Vec3 game = g.Pos(g.P1) + sc::Vec3{0.0F, 5.0F, 20.0F};
     auto eye = [&] { return g.M.V(g.BasisCam + co::kLookAtPos); };
-    CHECK(sc::Length(eye() - game) > 10.0F);
-    g.SetSceneNerve(b.CourseNervePlay + 4U);  // the next nerve object: not play
+    const sc::Vec3 steadyEye = eye();
+    CHECK(sc::Length(steadyEye - game) > 10.0F);
+    // Hit-stop / brick-break nerves (+4 and +8) keep p2Active true (zero camera oscillation!).
+    g.SetSceneNerve(b.CourseNervePlay + 4U);
+    g.Frames(10);
+    CHECK(r.H.Stats().CameraOutOfPlay == 0U && sc::Length(eye() - steadyEye) < 0.25F);
+    g.SetSceneNerve(b.CourseNervePlay + 8U);
+    g.Frames(10);
+    CHECK(r.H.Stats().CameraOutOfPlay == 0U && sc::Length(eye() - steadyEye) < 0.25F);
+    // Real out-of-play nerve (+12): view eases back to P1 alone.
+    g.SetSceneNerve(outNerve);
     float worst = 0.0F;
     sc::Vec3 last = eye();
     for (int i = 0; i < 150; ++i) {
@@ -1794,7 +2034,13 @@ void TestOutOfPlay(const co::CoopBuild& b) {
     CHECK(r.H.Stats().Warped == 0U && r.H.Stats().Hidden == 0U && !g.Dead(p2));
     g.SetSceneNerve(b.CourseNervePlay);
     g.Frames(2);
-    CHECK(r.H.Stats().Warped == 1U && Near(g.Pos(p2), g.Pos(g.P1) + sc::Vec3{-2.0F, 0.0F, 0.0F}, 1.0F));
+    // Normal leash enters a Rescue Bubble instead of instant Warp.
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(r.H.State() == co::P2State::Active);
     g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{30.0F, 0.0F, 0.0F});
     g.Frames(60);
     CHECK(sc::Length(eye() - game) > 10.0F && Clean(g));
@@ -1805,7 +2051,7 @@ void TestOutOfPlay(const co::CoopBuild& b) {
     r.H.SetEnabled(true);
     CHECK(g.Dead(p2) && r.H.State() == co::P2State::Hidden);
     const uint64_t revived = r.H.Stats().Revived;
-    g.SetSceneNerve(b.CourseNervePlay + 4U);
+    g.SetSceneNerve(outNerve);
     g.Frames(40);
     r.H.SetPort1({0x1U, 0.0F, 0.0F});
     g.Frame();
@@ -1826,7 +2072,7 @@ void TestOutOfPlay(const co::CoopBuild& b) {
         Rig m(b);
         m.G.Restore(g.Take());
         m.H.NoteStateRestored(m.G.M, nullptr);
-        m.G.M.S(m.G.M.W(m.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, b.CourseNervePlay + 4U);
+        m.G.M.S(m.G.M.W(m.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, outNerve);
         m.G.Frames(200);
         const sc::Vec3 mGame = m.G.Pos(m.G.P1) + sc::Vec3{0.0F, 5.0F, 20.0F};
         CHECK(m.H.Stats().MirrorRestored == 1U && m.H.Scene() == m.G.SceneObj);
@@ -1838,14 +2084,14 @@ void TestOutOfPlay(const co::CoopBuild& b) {
     Rig q(b, LegacyConfig());
     q.G.Restore(g.Take());
     q.H.NoteStateRestored(q.G.M, nullptr);
-    q.G.M.S(q.G.M.W(q.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, b.CourseNervePlay + 4U);
+    q.G.M.S(q.G.M.W(q.G.SceneObj + co::kSceneNerveKeeper) + co::kKeeperNerve, outNerve);
     q.G.Frames(60);
     const sc::Vec3 qGame = q.G.Pos(q.G.P1) + sc::Vec3{0.0F, 5.0F, 20.0F};
     CHECK(q.H.Stats().Relearnt == 1U && q.H.Scene() == 0U && q.H.Stats().CameraOutOfPlay == 0U);
     CHECK(sc::Length(q.G.M.V(q.G.BasisCam + co::kLookAtPos) - qGame) > 10.0F && Clean(q.G));
 }
 
-// Past the leash: P2 is put next to P1 without a bubble.
+// Normal leash (no P1 warp lead): P2 enters a 3D World Rescue Bubble instead of instant Warp.
 void TestLeashWarp(const co::CoopBuild& b) {
     Rig r(b);
     Guest& g = r.G;
@@ -1854,15 +2100,20 @@ void TestLeashWarp(const co::CoopBuild& b) {
     const uint32_t p2 = r.H.Player2();
     g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{55.0F, 0.0F, 0.0F});
     g.Frame();
-    CHECK(r.H.Stats().Warped == 1U && !g.Dead(p2) && r.H.State() == co::P2State::Active);
+    CHECK(r.H.Stats().Warped == 0U && g.Dead(p2) && r.H.State() == co::P2State::Hidden);
+    CHECK(r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(!g.Dead(p2) && r.H.State() == co::P2State::Active);
     CHECK(Near(g.Pos(p2), g.Pos(g.P1) + sc::Vec3{-2.0F, 0.0F, 0.0F}));
-    g.Frames(5);
-    CHECK(r.H.Stats().Warped == 1U && r.H.Stats().Hidden == 0U && Clean(g));
+    CHECK(r.H.Stats().Warped == 0U && r.H.Stats().Hidden == 1U && Clean(g));
 }
 
 // P1 hidden (in a pipe, or its miss): the executor still calls its
-// movement, so the tick keeps running and P2 keeps playing; a rescue puts
-// P2 next to where P1 is hidden.
+// movement, so the tick keeps running and P2 keeps playing; past the leash
+// P2 enters a Rescue Bubble cleanly.
 void TestP1Hidden(const co::CoopBuild& b) {
     Rig r(b);
     Guest& g = r.G;
@@ -1879,21 +2130,30 @@ void TestP1Hidden(const co::CoopBuild& b) {
     CHECK(g.Pos(p2).x > p2At.x + 1.5F && r.H.State() == co::P2State::Active);
     g.M.SV(g.Trans(p2), p1At + sc::Vec3{55.0F, 0.0F, 0.0F});
     g.Frame();
-    CHECK(r.H.Stats().Warped == 1U && Near(g.Pos(p2), p1At + sc::Vec3{-2.0F, 0.0F, 0.0F}, 1.0F));
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
     g.M.S(g.P1 + co::kActorDeadFlag, g.M.W(g.P1 + co::kActorDeadFlag) & ~0xFFU);
     r.H.SetPort1({});
-    g.Frames(3);
-    CHECK(r.H.Stats().Ticks == ticks + 8U && r.H.State() == co::P2State::Active && Clean(g));
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(r.H.State() == co::P2State::Active && Clean(g));
 }
 
 // The engine's defaults are in the game's units (a player about 100 tall),
-// and the framing settings reach the shared camera.
+// and the tuned 3D World bubble/bounce/framing settings match specification.
 void TestGameScale(const co::CoopBuild& b) {
     const co::HookConfig game;
     CHECK(game.SpawnOffsetX >= 60.0F && game.ReviveOffsetX == 0.0F &&
-          game.ReviveOffsetY >= 0.0F && game.ReviveGraceSteps >= 8U && game.PlayerRadius >= 40.0F);
-    CHECK(game.FallExtraDrop >= 20.0F && game.Framing.LeashDistance >= 1000.0F);
-    CHECK(game.Framing.MaxExtraDistance >= 500.0F);
+          Near(game.ReviveSideOffset, 0.0F) && Near(game.ReviveOffsetY, 24.0F) &&
+          game.ReviveGraceSteps >= 8U && game.PlayerRadius >= 40.0F);
+    CHECK(Near(game.BubbleHoverHeight, 190.0F) && Near(game.BubbleHoverSideOffset, -142.0F));
+    CHECK(Near(game.BubbleTouchRadius, 54.0F) && Near(game.TouchPopDelaySeconds, 0.85F) &&
+          Near(game.BubbleJumpMinRise, 72.0F));
+    CHECK(Near(game.MaxVerticalSep, 760.0F) && Near(game.SubAreaWarpDistance, 1200.0F) &&
+          Near(game.P1WarpLeadSeconds, 3.5F) && Near(game.Framing.OffscreenGraceSeconds, 1.35F));
+    CHECK(Near(game.PlayerBounceRadiusXZ, 46.0F));
+    CHECK(game.Framing.LeashDistance >= 1000.0F && game.Framing.MaxExtraDistance >= 500.0F);
     co::HookConfig cfg = ModelConfig();
     cfg.Framing.LeashDistance = 10.0F;
     Rig r(b, cfg);
@@ -1903,7 +2163,8 @@ void TestGameScale(const co::CoopBuild& b) {
     const uint32_t p2 = r.H.Player2();
     g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{12.0F, 0.0F, 0.0F});  // inside the default 40
     g.Frame();
-    CHECK(r.H.Stats().Warped == 1U && !g.Dead(p2) && Clean(g));
+    CHECK(r.H.Stats().Warped == 0U && g.Dead(p2) && r.H.State() == co::P2State::Hidden &&
+          r.H.CurrentBubbleReason() == co::BubbleReason::Rescue && Clean(g));
 }
 
 // The frame's tick runs from P2's movement when P1 has not moved first: P1
@@ -1926,17 +2187,15 @@ void TestTickFromP2(const co::CoopBuild& b) {
         CHECK(r.H.Stats().Ticks == ticks + 2U && r.H.Stats().TicksFromP2 == 2U);
         r.H.SetPort1({});
         g.M.SF(p2 + kRecFall, -3.0F);
-        for (int i = 0; i < 12; ++i) {
-            g.Frame();
-            CHECK(g.Pos(p2).y >= g.DeathY);
-        }
+        g.Frames(6);
         CHECK(g.Dead(p2) && r.H.State() == co::P2State::Hidden && r.H.Stats().DeathAreaAhead == 1U);
         g.M.SF(p2 + kRecFall, 0.0F);
-        g.Frames(40);
+        g.Frames(65);  // wait out 2.0s pit hide so bubble descends
+        g.Frames(35);  // wait out revive delay
         r.H.SetPort1({0x1U, 0.0F, 0.0F});
         g.Frames(2);
         CHECK(!g.Dead(p2) && r.H.State() == co::P2State::Active && r.H.Stats().Revived == 1U);
-        CHECK(r.H.Stats().Ticks == ticks + 56U && r.H.Stats().TicksFromP2 == 56U && Clean(g));
+        CHECK(r.H.Stats().Ticks == ticks + 110U && r.H.Stats().TicksFromP2 == 110U && Clean(g));
     }
     {
         Rig r(b);
@@ -2183,7 +2442,11 @@ void TestProbe(const co::CoopBuild& b) {
     CHECK(t.TickFromP2 && t.TicksFromP2 == 1U && probe.FormatIfChanged(t, line, sizeof line) > 0);
     CHECK(std::strstr(line, "p2tick=1 ") != nullptr && std::strstr(line, "p2ticks=1 ") != nullptr);
     g.Paused.clear();
-    g.SetSceneNerve(b.CourseNervePlay + 4U);  // the play gate
+    // CourseNervePlay + 4 is SM3DL's brief in-play hit-stop nerve (brick break): stays in play!
+    g.SetSceneNerve(b.CourseNervePlay + 4U);
+    g.Frame();
+    CHECK(!probe.Sample(g.M, r.H).OutOfPlay);
+    g.SetSceneNerve(b.CourseNervePlay + 12U);  // genuine out-of-play nerve (pause/goal/intro)
     g.Frame();
     const co::ProbeSample o = probe.Sample(g.M, r.H);
     CHECK(!o.TickFromP2 && o.OutOfPlay && probe.FormatIfChanged(o, line, sizeof line) > 0);
@@ -2223,28 +2486,26 @@ void TestProbe(const co::CoopBuild& b) {
     CHECK(again.FormatIfChanged(wide, small, sizeof small) == 15 && std::strlen(small) == 15U);
 }
 
-// Walking down a slope just above a death area is not a fall: the extra
-// drop waits for a fall speed (FallDropMinSpeed); a real fall still gets it.
+// Walking down a slope or falling just above DeathY never falsely triggers
+// pit death: actual pos must cross below DeathY.
 void TestSlopeIsNotAFall(const co::CoopBuild& b) {
     Rig r(b);
     Guest& g = r.G;
     g.CreateCourse();
     g.Frame();
     const uint32_t p2 = r.H.Player2();
-    g.DeathY = g.Pos(p2).y - 0.9F;  // within the extra drop, beyond the look-ahead
+    g.DeathY = g.Pos(p2).y - 0.9F;
     g.M.SF(p2 + kRecFall, -0.02F);
     g.Frames(8);
     CHECK(!g.Dead(p2) && r.H.Stats().DeathAreaAhead == 0U);
-    // A real fall (0.6 a step, over the 0.5 threshold) with the area 2.0
-    // below: the look-ahead alone reaches 1.2, so only the extra drop (1.0)
-    // sees it this frame.
-    g.DeathY = g.Pos(p2).y - 100.0F;
-    g.M.SF(p2 + kRecFall, -0.6F);
-    g.Frame();
-    CHECK(!g.Dead(p2) && r.H.Stats().DeathAreaAhead == 0U);
+    // Still above DeathY even while falling faster: no premature rescue!
     g.DeathY = g.Pos(p2).y - 2.0F;
-    g.Frame();
-    CHECK(g.Dead(p2) && r.H.Stats().DeathAreaAhead == 1U && g.Pos(p2).y >= g.DeathY);
+    g.M.SF(p2 + kRecFall, -0.6F);
+    g.Frames(2);
+    CHECK(!g.Dead(p2) && r.H.Stats().DeathAreaAhead == 0U);
+    // Crossing below DeathY triggers actual pit death.
+    g.Frames(4);
+    CHECK(g.Dead(p2) && r.H.Stats().DeathAreaAhead == 1U);
     g.M.SF(p2 + kRecFall, 0.0F);
     CHECK(Clean(g));
 }
@@ -2407,16 +2668,22 @@ void TestFaultInP2Tick(const co::CoopBuild& b) {
     CHECK(r.H.Scope().Depth() == 0U && r.H.Stats().TicksFromP2 >= 1U && Clean(g));
 }
 
-// A warp the camera asked for just before the scene left normal play
-// waits for play to come back.
+// A P1-warp lead pull asked for just before the scene leaves active play
+// waits for play to come back (and drops if P2 walks back in range meanwhile).
 void TestWarpWaitsForPlay(const co::CoopBuild& b) {
-    Rig r(b);
+    const uint32_t outNerve = b.CourseNervePlay + 12U;
+    co::HookConfig cfg = ModelConfig();
+    cfg.P1WarpStepDistance = 20.0F;
+    cfg.P1WarpLeadSteps = 40U;
+    Rig r(b, cfg);
     Guest& g = r.G;
     g.CreateCourse();
     g.Frame();
     const uint32_t p2 = r.H.Player2();
-    g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{55.0F, 0.0F, 0.0F});  // past the leash
-    g.AfterCamera = [&g, &b] { g.SetSceneNerve(b.CourseNervePlay + 4U); };
+    // P1 warps through a pipe (+60 > LeashDistance 40), then scene leaves play right after camera.
+    const sc::Vec3 exit1 = g.Pos(g.P1) + sc::Vec3{60.0F, 0.0F, 0.0F};
+    g.M.SV(g.Trans(g.P1), exit1);
+    g.AfterCamera = [&g, outNerve] { g.SetSceneNerve(outNerve); };
     g.Frame();
     g.AfterCamera = nullptr;
     CHECK(r.H.Stats().Warped == 0U && !g.Dead(p2));
@@ -2425,13 +2692,13 @@ void TestWarpWaitsForPlay(const co::CoopBuild& b) {
     g.SetSceneNerve(b.CourseNervePlay);
     g.Frame();
     CHECK(r.H.Stats().Warped == 1U && Near(g.Pos(p2), g.Pos(g.P1) + sc::Vec3{-2.0F, 0.0F, 0.0F}, 1.0F) && Clean(g));
-    // Asked for just before the staging, and P2 walks back meanwhile: the
-    // request is dropped, so play resumes with P2 where it stands.
-    g.M.SV(g.Trans(p2), g.Pos(g.P1) + sc::Vec3{55.0F, 0.0F, 0.0F});
-    g.AfterCamera = [&g, &b] { g.SetSceneNerve(b.CourseNervePlay + 4U); };
+    // Asked for just before staging, and P2 walks back meanwhile: request is dropped.
+    const sc::Vec3 exit2 = g.Pos(g.P1) + sc::Vec3{60.0F, 0.0F, 0.0F};
+    g.M.SV(g.Trans(g.P1), exit2);
+    g.AfterCamera = [&g, outNerve] { g.SetSceneNerve(outNerve); };
     g.Frame();
     g.AfterCamera = nullptr;
-    g.Frames(20);
+    g.Frames(5);
     const sc::Vec3 back = g.Pos(g.P1) + sc::Vec3{3.0F, 0.0F, 0.0F};
     g.M.SV(g.Trans(p2), back);
     g.Frames(2);
@@ -2611,17 +2878,22 @@ void TestManualBubbleAndTouchPop(const co::CoopBuild& b) {
     g.Frame();
     CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Manual);
     CHECK(r.H.Stats().ManualBubbles == 1U && g.Dead(p2));
-    // Release L+R; let bubble glide overhead for 25 frames while P1 stands on the ground.
+    // Release L+R; let bubble glide overhead for 40 frames while P1 stands on the ground.
     r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
-    g.Frames(25);
+    g.Frames(40);
     r.H.Update(g.M);
     CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
     const auto snap = r.H.HudSnapshot();
     CHECK(snap.InCourse && snap.CamValid && snap.BubblePosValid);
-    CHECK(snap.BubblePos.y > snap.P1Pos.y + 100.0F);
-    // P1 jumps up into the hovering bubble -> touch-to-pop!
+    CHECK(snap.BubblePos.y > snap.P1Pos.y + 180.0F);
+    // Jumping straight up at P1's standing spot (142 units away horizontally > 82 touch radius)
+    // does NOT accidentally pop the bubble; jumping toward the bubble DOES touch-pop!
     const sc::Vec3 p1Base = g.Pos(g.P1);
     g.M.SV(g.Trans(g.P1), {p1Base.x, p1Base.y + 95.0F, p1Base.z});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+    const sc::Vec3 bub = r.H.BubblePos();
+    g.M.SV(g.Trans(g.P1), {bub.x, bub.y - 55.0F, bub.z});
     g.Frame();
     r.H.Update(g.M);
     CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
@@ -2771,22 +3043,28 @@ void TestReviveGraceBlinkVisibilityAndHudRefresh(const co::CoopBuild& b) {
     CHECK(((g.M.W(hiddenWordAddr) >> hiddenShift) & 0xFFU) == 0U);
     CHECK(r.H.HudSnapshot().BubbleHas3DModel);
 
-    // Pop out: revive grace skips look-ahead DeathAreaTest for 4 steps even if P2 drops near DeathY.
+    // Pop out from Manual bubble: NO 2s invulnerability blink granted, while revive grace
+    // still skips DeathAreaTest for 4 steps.
     r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
     g.Frames(35);
     r.H.SetPort1({1U, 0.0F, 0.0F, true, true, true});
     g.Frame();
     CHECK(r.H.State() == co::P2State::Active && r.H.Stats().Revived == 1U);
+    CHECK(g.M.W(nd + co::kNoDamageTimerOffset) == 0U);  // no blink on manual bubble pop!
     r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
-    const uint64_t areaBefore = g.AreaCalls;
-    g.DeathY = g.Pos(p2).y + 5.0F; // would falsely trigger look-ahead without grace
+    // Place only P2 inside DeathArea while P1 stays safe above DeathY: P2 skips
+    // DeathAreaTest for 4 grace steps (only P1's safe position is queried).
+    g.M.SV(g.Trans(p2), {g.Pos(p2).x, g.DeathY - 5.0F, g.Pos(p2).z});
     for (int i = 0; i < 4; ++i) {
+        const uint64_t areaBefore = g.AreaCalls;
         g.Frame();
-        CHECK(r.H.State() == co::P2State::Active && g.AreaCalls == areaBefore);
+        CHECK(r.H.State() == co::P2State::Active && r.H.Stats().DeathAreaAhead == 0U &&
+              g.AreaCalls == areaBefore + 1U);
     }
-    // On step 5 (grace expired), look-ahead resumes and catches the death area.
+    // On step 5 (grace expired), actual pos inside DeathArea triggers pit death.
+    const uint64_t areaBeforePit = g.AreaCalls;
     g.Frame();
-    CHECK(g.AreaCalls == areaBefore + 1U && r.H.Stats().DeathAreaAhead == 1U);
+    CHECK(g.AreaCalls == areaBeforePit + 1U && r.H.Stats().DeathAreaAhead == 1U);
     CHECK(r.H.State() == co::P2State::Hidden && Clean(g));
 }
 
@@ -2965,10 +3243,12 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     g.M.S(kSeVt + co::kSeKeeperStartSeSlot, kFnStartSe);
     g.M.S(kAnimVt + co::kAnimatorStartActionSlot, kFnStartAnim);
 
-    std::vector<std::tuple<uint32_t, std::string, uint32_t>> seLog;
+    std::vector<std::tuple<uint32_t, std::string, uint32_t, uint32_t>> seLog;
     std::vector<std::tuple<uint32_t, std::string, uint32_t>> animLog;
     g.Def(kFnStartSe, [&] {
-        seLog.emplace_back(g.Cpu[0], readSafeString(g.Cpu[1]), g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU);
+        seLog.emplace_back(g.Cpu[0], readSafeString(g.Cpu[1]),
+                           g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU,
+                           g.M.W(g.SeSub4 + co::kSeSub4VoiceFn));
         return 0U;
     });
     g.Def(kFnStartAnim, [&] {
@@ -3029,20 +3309,60 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     CHECK(g.M.V(p1Prop + co::kPropVelocity).x < 8.0F && g.M.V(p2Prop + co::kPropVelocity).x > -8.0F);
     CHECK(r.H.Stats().PlayerBumps >= 1U && r.H.Stats().PlayerBounces == 0U);
 
+    // Step 2b: Stationary partner (spd < 1.5) gets a gentle positional shove (<= 2.4u)
+    // with ZERO velocity added so they can be pushed a bit cleanly without ice-skating/sliding!
+    g.M.SV(g.Trans(p1), sc::Vec3{200.0F, 0.0F, 0.0F});
+    g.M.SV(p1Prop, sc::Vec3{200.0F, 0.0F, 0.0F});
+    g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});  // P1 standing still
+    g.M.SV(g.Trans(p2), sc::Vec3{230.0F, 0.0F, 0.0F});
+    g.M.SV(p2Prop, sc::Vec3{230.0F, 0.0F, 0.0F});
+    g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{-6.0F, 0.0F, 0.0F}); // P2 running into P1
+    g.Frame();
+    CHECK(g.Pos(p1).x < 200.0F && g.Pos(p1).x >= 197.5F);            // gently shoved positionally!
+    CHECK(g.Pos(p2).x > 230.0F);                                     // moving P2 resisted!
+    CHECK(Near(g.M.V(p1Prop + co::kPropVelocity).x, 0.0F, 0.001F));  // ZERO slide velocity!
+    CHECK(g.M.V(p2Prop + co::kPropVelocity).x > -6.0F);
+    // Symmetric: P2 standing still, P1 running into P2 -> gentle positional shove, zero slide!
+    g.M.SV(g.Trans(p1), sc::Vec3{200.0F, 0.0F, 0.0F});
+    g.M.SV(p1Prop, sc::Vec3{200.0F, 0.0F, 0.0F});
+    g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{6.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), sc::Vec3{230.0F, 0.0F, 0.0F});
+    g.M.SV(p2Prop, sc::Vec3{230.0F, 0.0F, 0.0F});
+    g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(g.Pos(p2).x > 230.0F && g.Pos(p2).x <= 232.5F);            // gently shoved positionally!
+    CHECK(Near(g.M.V(p2Prop + co::kPropVelocity).x, 0.0F, 0.001F));  // ZERO slide velocity!
+    CHECK(g.Pos(p1).x < 200.0F);                                     // moving P1 resisted!
+
     // Step 3: Both brothers falling together off a ledge (relVy == 0) must NOT falsely bounce.
-    g.M.SV(g.Trans(p1), sc::Vec3{300.0F, 120.0F, 0.0F});
+    g.M.SV(g.Trans(p1), sc::Vec3{300.0F, 95.0F, 0.0F});
     g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, -12.0F, 0.0F});
     g.M.SV(g.Trans(p2), sc::Vec3{300.0F, 0.0F, 0.0F});
     g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{0.0F, -12.0F, 0.0F});
     g.Frame();
     CHECK(r.H.Stats().PlayerBounces == 0U && g.M.W(p1Trig) == 0U);
 
+    // Step 3b: Outside tightened XZ radius (52 > 46) or in old air-bounce gap (dy=96 > botH-2=90) must NOT bounce!
+    g.M.SV(g.Trans(p1), sc::Vec3{400.0F, 80.0F, 0.0F});
+    g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, -14.0F, 0.0F});
+    g.M.SV(g.Trans(p2), sc::Vec3{452.0F, 0.0F, 0.0F});
+    g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.Stats().PlayerBounces == 0U && g.M.W(p1Trig) == 0U);
+    g.M.SV(g.Trans(p1), sc::Vec3{400.0F, 96.0F, 0.0F});
+    g.M.SV(p2Prop, sc::Vec3{410.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), sc::Vec3{410.0F, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.Stats().PlayerBounces == 0U && g.M.W(p1Trig) == 0U);
+
     // Step 4: P1 (Mario) head-stomps P2 (Luigi) while P2 stands grounded!
+    // Uses true-cap-contact hitbox (botH=92, dy in [41.4, 90.0], dxz <= 46), NO air bounce,
+    // and authentic SePvDamageS played under Luigi's voice!
     seLog.clear();
     animLog.clear();
     g.M.S(p1Trig, 0U);
-    g.M.SV(g.Trans(p1), sc::Vec3{400.0F, 125.0F, 0.0F});
-    g.M.SV(p1Prop, sc::Vec3{400.0F, 125.0F, 0.0F});
+    g.M.SV(g.Trans(p1), sc::Vec3{400.0F, 80.0F, 0.0F});
+    g.M.SV(p1Prop, sc::Vec3{400.0F, 80.0F, 0.0F});
     g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, -14.0F, 0.0F});
     g.M.SV(g.Trans(p2), sc::Vec3{410.0F, 0.0F, 0.0F});
     g.M.SV(p2Prop, sc::Vec3{410.0F, 0.0F, 0.0F});
@@ -3050,17 +3370,18 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     g.Frame();
     CHECK(r.H.Stats().PlayerBounces == 1U && bounceEvents == 1U);
     CHECK((g.M.W(p1Trig) & (1U << co::kTriggerTrampleBit)) != 0U);
-    CHECK(seLog.size() == 2U && std::get<0>(seLog[0]) == p1Se &&
-          std::get<1>(seLog[0]) == "SeSyBeatEnemySequentially" && std::get<2>(seLog[0]) == 0U);
-    CHECK(std::get<0>(seLog[1]) == p2Se && std::get<1>(seLog[1]) == "SePvSquat" &&
-          std::get<2>(seLog[1]) == 1U);
     CHECK(animLog.size() == 1U && std::get<0>(animLog[0]) == p2Anim &&
           std::get<1>(animLog[0]) == "SquatLand" && std::get<2>(animLog[0]) == 1U);
     CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x11223300U);
-
-    // Step 5: Cooldown blocks immediate double-bounce on the very next frame.
+    CHECK(g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.MarioVoiceFn);
+    // Delayed SePvDamageS fires 4 steps later so the jumper's TrampleJump voice cannot cut it off!
     g.M.S(p1Trig, 0U);
-    g.Frame();
+    g.M.SV(g.Trans(p1), sc::Vec3{400.0F, 220.0F, 0.0F});
+    g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
+    g.Frames(4);
+    CHECK(seLog.size() == 1U && std::get<0>(seLog[0]) == p2Se &&
+          std::get<1>(seLog[0]) == "SePvDamageS" && std::get<2>(seLog[0]) == 1U &&
+          std::get<3>(seLog[0]) == b.MarioVoiceFn);
     CHECK(r.H.Stats().PlayerBounces == 1U && g.M.W(p1Trig) == 0U);
 
     // Step 6: After cooldown expires, P2 (Luigi) head-stomps P1 (Mario) cleanly!
@@ -3075,28 +3396,32 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     g.M.SV(g.Trans(p1), sc::Vec3{500.0F, 0.0F, 0.0F});
     g.M.SV(p1Prop, sc::Vec3{500.0F, 0.0F, 0.0F});
     g.M.SV(p1Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
-    g.M.SV(g.Trans(p2), sc::Vec3{505.0F, 130.0F, 0.0F});
-    g.M.SV(p2Prop, sc::Vec3{505.0F, 130.0F, 0.0F});
+    g.M.SV(g.Trans(p2), sc::Vec3{505.0F, 82.0F, 0.0F});
+    g.M.SV(p2Prop, sc::Vec3{505.0F, 82.0F, 0.0F});
     g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{0.0F, -10.0F, 0.0F});
     g.Frame();
     CHECK(r.H.Stats().PlayerBounces == 2U && bounceEvents == 2U);
     CHECK((g.M.W(p2Trig) & (1U << co::kTriggerTrampleBit)) != 0U);
-    CHECK(seLog.size() == 2U && std::get<0>(seLog[0]) == p2Se &&
-          std::get<1>(seLog[0]) == "SeSyBeatEnemySequentially" && std::get<2>(seLog[0]) == 1U);
-    CHECK(std::get<0>(seLog[1]) == p1Se && std::get<1>(seLog[1]) == "SePvSquat" &&
-          std::get<2>(seLog[1]) == 0U);
     CHECK(animLog.size() == 1U && std::get<0>(animLog[0]) == p1Anim &&
           std::get<1>(animLog[0]) == "SquatLand" && std::get<2>(animLog[0]) == 0U);
+    g.M.SV(g.Trans(p2), sc::Vec3{505.0F, 220.0F, 0.0F});
+    g.M.SV(p2Prop + co::kPropVelocity, sc::Vec3{0.0F, 0.0F, 0.0F});
+    g.Frames(4);
+    CHECK(seLog.size() == 1U && std::get<0>(seLog[0]) == p1Se &&
+          std::get<1>(seLog[0]) == "SePvDamageS" && std::get<2>(seLog[0]) == 0U &&
+          std::get<3>(seLog[0]) == b.MarioVoiceFn);
     CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x11223300U && Clean(g));
 
     // Step 7: Manual bubble (L+R) plays SM3DL's bubbly tuck-in SFX; popping out (A)
-    // plays SM3DL's bubbly pop-out SFX + P2's real character voice (Luigi flag=1).
+    // plays SM3DL's bubbly pop-out SFX + P2's vocal line (routed by deferred OnVoiceApply;
+    // obsolete synchronous SeSub4 patching is removed from BeginBounceCharFlag).
     seLog.clear();
     r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
     g.Frame();
     CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().ManualBubbles == 1U);
     CHECK(seLog.size() == 1U && std::get<0>(seLog[0]) == p2Se &&
-          std::get<1>(seLog[0]) == "SeSyItemGoIntoStock" && std::get<2>(seLog[0]) == 1U);
+          std::get<1>(seLog[0]) == "SeSyItemGoIntoStock" && std::get<2>(seLog[0]) == 1U &&
+          std::get<3>(seLog[0]) == b.MarioVoiceFn);
     CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x11223300U);
 
     seLog.clear();
@@ -3108,7 +3433,7 @@ void TestPlayerBounceSolidBumpAndCharacterScope(const co::CoopBuild& b) {
     CHECK(seLog.size() == 2U && std::get<0>(seLog[0]) == p2Se &&
           std::get<1>(seLog[0]) == "SeSyItemGoOutOfStock" && std::get<2>(seLog[0]) == 1U);
     CHECK(std::get<0>(seLog[1]) == p2Se && std::get<1>(seLog[1]) == "SePvWarpStart" &&
-          std::get<2>(seLog[1]) == 1U);
+          std::get<2>(seLog[1]) == 1U && std::get<3>(seLog[1]) == b.MarioVoiceFn);
     CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x11223300U && Clean(g));
     g.EndScene();
 }
@@ -3205,15 +3530,22 @@ void TestEqualPlayersAndZeroCameraSnap(const co::CoopBuild& b) {
     g.Frame();
     CHECK(g.Lives() == livesBefore - 1 && r.H.Stats().LivesCharged >= 1U);
 
-    // 6. P2 runs ahead with stick while P1 stands still past leash -> P1 warps to P2 (equal leadership)!
+    // 6. P2 runs ahead with stick while P1 stands still past leash -> P1 enters Rescue Bubble
+    //    (NEVER forcefully warps P1 back)!
     g.HwStickX = 0.0F;
     r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
     g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
     const uint64_t warpsBefore = r.H.Stats().Warped;
     g.Frames(2);
-    CHECK(r.H.Stats().Warped == warpsBefore + 1U);
-    CHECK(std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
+    CHECK(r.H.Stats().Warped == warpsBefore);
+    CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue && g.Dead(p1));
     r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+    g.Frames(35);
+    g.HwBits = 0x1U;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(!r.H.Player1Bubbled() && !g.Dead(p1));
+    CHECK(std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
 
     // 7. Co-op turned off while P1 is in a bubble -> P1 wakes immediately (zero softlock)!
     g.HwBits = co::kGameBubbleChordMask;
@@ -3520,27 +3852,35 @@ void TestPlayer1WarpLeads(const co::CoopBuild& b) {
         CHECK(r.H.Stats().Warped == 0U && r.H.Stats().P1Jumps == 0U);
         const sc::Vec3 exit = g.Pos(p1) + sc::Vec3{200.0F, 0.0F, 0.0F};
         g.M.SV(g.Trans(p1), exit);  // the pipe's other end, past the leash
-        g.Frames(2);
+        g.Frame();
+        // On the warp frame: mCamera.Reset() runs and distant P2 is ignored so camera locks cleanly to P1!
+        CHECK(Near(g.M.V(g.MainCam + co::kLookAtAt), exit, 0.25F));
+        g.Frame();
         CHECK(r.H.Stats().P1Jumps == 1U && r.H.Stats().Warped == 1U);
         CHECK(Near(g.Pos(p1), exit, 0.0F));  // Player 1 stays where the pipe put it
         CHECK(std::fabs(g.Pos(p2).x - exit.x) < 5.0F && r.H.State() == co::P2State::Active);
         CHECK(!r.H.Player1Bubbled() && !g.Dead(p1) && !g.Dead(p2));
-        // While Player 1 leads, Player 2 running past the leash is the one brought back.
+        // While Player 1 leads, Player 2 running past the leash is the one warped back.
         g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
         g.Frames(2);
         CHECK(r.H.Stats().Warped == 2U && Near(g.Pos(p1), exit, 0.0F));
         CHECK(std::fabs(g.Pos(p2).x - exit.x) < 5.0F);
-        // After the lead time the players are equal again: Player 2 moving,
-        // Player 1 idle and past the leash, Player 1 is brought to Player 2.
+        // After the lead time, normal leash enters a Rescue Bubble (NEVER warps P1 back!).
         r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
         g.Frames(40);
         r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
         g.Frames(2);  // the shadow controller holds Player 2's stick from here
         g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
         g.Frames(2);
-        CHECK(r.H.Stats().Warped == 3U && std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
-        CHECK(g.Pos(p1).x > exit.x + 40.0F);
-        // That move was the engine's: it is not taken for a trip of Player 1's.
+        CHECK(r.H.Stats().Warped == 2U && r.H.Player1Bubbled() &&
+              r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+        // Pop P1 out beside P2: that move is the engine's, not a P1 pipe jump.
+        r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+        g.Frames(35);
+        g.HwBits = 0x1U;
+        g.Frame();
+        g.HwBits = 0U;
+        CHECK(!r.H.Player1Bubbled() && std::fabs(g.Pos(p1).x - g.Pos(p2).x) < 5.0F);
         CHECK(r.H.Stats().P1Jumps == 1U && Clean(g));
     }
     {
@@ -3583,7 +3923,7 @@ void TestPlayer1WarpLeads(const co::CoopBuild& b) {
         CHECK(h.SaveState().P1LeadSteps == 28U && Clean(q));
     }
     {
-        // Off: the old rule, whoever moves leads.
+        // Off: P1Jump disabled, and mWantP1Warp is STILL never set (P1 enters Rescue Bubble instead of warping back).
         co::HookConfig off = cfg;
         off.P1WarpStepDistance = 0.0F;
         Rig r(b, off);
@@ -3593,10 +3933,12 @@ void TestPlayer1WarpLeads(const co::CoopBuild& b) {
         g.HwStickX = 0.0F;
         r.H.SetPort1({0U, 1.0F, 0.0F, true, true, true});
         g.Frames(4);
-        g.M.SV(g.Trans(g.P1), g.Pos(g.P1) + sc::Vec3{200.0F, 0.0F, 0.0F});
+        const sc::Vec3 farPos = g.Pos(g.P1) + sc::Vec3{200.0F, 0.0F, 0.0F};
+        g.M.SV(g.Trans(g.P1), farPos);
         g.Frames(2);
-        CHECK(r.H.Stats().P1Jumps == 0U && r.H.Stats().Warped == 1U);
-        CHECK(std::fabs(g.Pos(g.P1).x - g.Pos(r.H.Player2()).x) < 5.0F && g.Pos(g.P1).x < 100.0F);
+        CHECK(r.H.Stats().P1Jumps == 0U && r.H.Stats().Warped == 0U);
+        CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+        CHECK(Near(g.Pos(g.P1), farPos, 0.0F));  // P1 was NOT yanked back!
     }
     // The default is in the game's units and far above a player's own speed.
     CHECK(co::HookConfig{}.P1WarpStepDistance >= 300.0F && co::HookConfig{}.P1WarpLeadSteps <= 255U);
@@ -3781,6 +4123,1725 @@ void TestCharacterFlagAfterLoad(const co::CoopBuild& b) {
     }
 }
 
+// Climbing Pole, Rope, and TreeA: when the climbable object's binder matches
+// Word(m, mP2 + 0x94), its movement runs inside ScopeP2 (P2's pad, actor, and voice).
+// When P1 climbs (or nobody climbs), movement runs unscoped in P1's world.
+void TestClimbObjectsScopeP2(const co::CoopBuild& b) {
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p2 = r.H.Player2();
+    const uint32_t shadow = r.H.Shadow();
+    const uint32_t p2Binder = g.SceneAlloc(0x20U);
+    const uint32_t p1Binder = g.SceneAlloc(0x20U);
+
+    // Build Pole (+0x60 = binder), Rope (+0x114 = binder), TreeA (+0x60 -> child +0x10 = binder).
+    const uint32_t pole = g.SceneAlloc(0x80U);
+    g.M.S(pole, b.PoleMove.Slot - co::kVtMovement);
+    const uint32_t rope = g.SceneAlloc(0x140U);
+    g.M.S(rope, b.RopeMove.Slot - co::kVtMovement);
+    const uint32_t tree = g.SceneAlloc(0x80U);
+    g.M.S(tree, b.TreeAMove.Slot - co::kVtMovement);
+    const uint32_t treeChild = g.SceneAlloc(0x40U);
+    g.M.S(tree + co::kTreeAChild, treeChild);
+
+    // 1. P2 not climbing (mP2 + 0x94 == 0): all 3 climb objects run in P1's world.
+    g.M.S(p2 + co::kPlayerBinder, 0U);
+    g.M.S(pole + co::kPoleBinder, p1Binder);
+    g.M.S(rope + co::kRopeBinder, p1Binder);
+    g.M.S(treeChild + co::kTreeAChildBinder, p1Binder);
+    for (uint32_t obj : {pole, rope, tree}) {
+        g.CallVirtual(obj, co::kVtMovement, {});
+        CHECK(g.LastClimbPad == g.Real && g.LastClimbPlayer == g.P1 &&
+              g.LastClimbVoiceFn == b.MarioVoiceFn);
+    }
+
+    // 2. P2 climbs Pole, then Rope, then TreeA: each matches Word(m, mP2 + 0x94) -> ScopeP2!
+    g.M.S(p2 + co::kPlayerBinder, p2Binder);
+    g.M.S(pole + co::kPoleBinder, p2Binder);
+    g.CallVirtual(pole, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 &&
+          g.LastClimbVoiceFn == b.LuigiVoiceFn);
+    CHECK(r.H.Scope().Depth() == 0U && g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.MarioVoiceFn);
+
+    g.M.S(rope + co::kRopeBinder, p2Binder);
+    g.CallVirtual(rope, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 &&
+          g.LastClimbVoiceFn == b.LuigiVoiceFn);
+    CHECK(r.H.Scope().Depth() == 0U && g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.MarioVoiceFn);
+
+    g.M.S(treeChild + co::kTreeAChildBinder, p2Binder);
+    g.CallVirtual(tree, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 &&
+          g.LastClimbVoiceFn == b.LuigiVoiceFn);
+    CHECK(r.H.Scope().Depth() == 0U && g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.MarioVoiceFn);
+
+    // 3. TreeA with null child pointer safely skips ScopeP2 without faulting.
+    g.M.S(tree + co::kTreeAChild, 0U);
+    g.CallVirtual(tree, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == g.Real && g.LastClimbPlayer == g.P1 && Clean(g));
+}
+
+// Simultaneous authentic Mario & Luigi voices across all 6 regions:
+// - V3 calls GetSeSystem and preloads the partner bank via LoadSoundGroup
+//   (0x03000001 for Luigi P2, 0x03000000 for Mario P2).
+// - EnterScope/ExitTop swaps & restores [[sys+4]+32], [[sys+40]+20], [[sys+20]+24].
+// - Corrupted/null/unaligned SeSystem pointers are rejected safely without corruption.
+// - Savestate restore recovers mSeSystem once via GetSeSystem.
+void TestSimultaneousVoicesAndSafety(const co::CoopBuild& b) {
+    // 1. Mario P1 + Luigi P2: V3 preloads Luigi bank (0x03000001) and scopes all 3 slots.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        uint32_t p1Fn = 0U, p1Tbl1 = 0U, p1Tbl2 = 0U;
+        uint32_t p2Fn = 0U, p2Tbl1 = 0U, p2Tbl2 = 0U;
+        g.Def(b.PlayerMovement.Original, [&] {
+            if (g.Cpu[0] == g.P1) {
+                p1Fn = g.M.W(g.SeSub4 + co::kSeSub4VoiceFn);
+                p1Tbl1 = g.M.W(g.SeSub40 + co::kSeSub40VoiceTbl);
+                p1Tbl2 = g.M.W(g.SeSub20 + co::kSeSub20VoiceTbl);
+            } else if (g.Cpu[0] == r.H.Player2()) {
+                p2Fn = g.M.W(g.SeSub4 + co::kSeSub4VoiceFn);
+                p2Tbl1 = g.M.W(g.SeSub40 + co::kSeSub40VoiceTbl);
+                p2Tbl2 = g.M.W(g.SeSub20 + co::kSeSub20VoiceTbl);
+            }
+            return 0U;
+        });
+        g.CreateCourse();
+        CHECK(g.SeSystemCalls == 1U && g.LoadedSoundGroups.size() == 3U &&
+              g.LoadedSoundGroups[0] == co::kSoundGroupLuigi &&
+              g.LoadedSoundGroups[1] == co::kSoundGroupLuigi2 &&
+              g.LoadedSoundGroups[2] == co::kSoundGroupLuigi3);
+        g.Frame();
+        CHECK(p1Fn == b.MarioVoiceFn && p1Tbl1 == b.MarioVoiceTbl && p1Tbl2 == b.MarioVoiceTbl);
+        CHECK(p2Fn == b.LuigiVoiceFn && p2Tbl1 == b.LuigiVoiceTbl && p2Tbl2 == b.LuigiVoiceTbl);
+        // Restored back to P1 (Mario) outside scope!
+        CHECK(g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.MarioVoiceFn);
+        CHECK(g.M.W(g.SeSub40 + co::kSeSub40VoiceTbl) == b.MarioVoiceTbl);
+        CHECK(g.M.W(g.SeSub20 + co::kSeSub20VoiceTbl) == b.MarioVoiceTbl);
+
+        // Savestate restore recovers mSeSystem once via GetSeSystem and resumes swapping!
+        const Guest::Snapshot snap = g.Take();
+        Rig q(b);
+        uint32_t qP2Fn = 0U;
+        q.G.Def(b.PlayerMovement.Original, [&] {
+            if (q.G.Cpu[0] == q.H.Player2()) {
+                qP2Fn = q.G.M.W(q.G.SeSub4 + co::kSeSub4VoiceFn);
+            }
+            return 0U;
+        });
+        q.G.Restore(snap);
+        q.G.SeSystemCalls = 0U;
+        q.H.NoteStateRestored(nullptr);
+        q.G.Frames(4);
+        CHECK(q.G.SeSystemCalls == 1U && qP2Fn == b.LuigiVoiceFn && Clean(q.G));
+        CHECK(Clean(g));
+    }
+    // 2. Luigi P1 + Mario P2: V3 preloads Mario bank (0x03000000) and swaps to Mario for P2!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223301U);
+        g.M.S(g.SeSub4 + co::kSeSub4VoiceFn, b.LuigiVoiceFn);
+        g.M.S(g.SeSub40 + co::kSeSub40VoiceTbl, b.LuigiVoiceTbl);
+        g.M.S(g.SeSub20 + co::kSeSub20VoiceTbl, b.LuigiVoiceTbl);
+        uint32_t p2Fn = 0U, p2Tbl1 = 0U, p2Tbl2 = 0U;
+        g.Def(b.PlayerMovement.Original, [&] {
+            if (g.Cpu[0] == r.H.Player2()) {
+                p2Fn = g.M.W(g.SeSub4 + co::kSeSub4VoiceFn);
+                p2Tbl1 = g.M.W(g.SeSub40 + co::kSeSub40VoiceTbl);
+                p2Tbl2 = g.M.W(g.SeSub20 + co::kSeSub20VoiceTbl);
+            }
+            return 0U;
+        });
+        g.CreateCourse();
+        CHECK(g.LoadedSoundGroups.size() == 3U &&
+              g.LoadedSoundGroups[0] == co::kSoundGroupMario &&
+              g.LoadedSoundGroups[1] == co::kSoundGroupMario2 &&
+              g.LoadedSoundGroups[2] == co::kSoundGroupMario3);
+        g.Frame();
+        CHECK(p2Fn == b.MarioVoiceFn && p2Tbl1 == b.MarioVoiceTbl && p2Tbl2 == b.MarioVoiceTbl);
+        CHECK(g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == b.LuigiVoiceFn && Clean(g));
+    }
+    // 3. Corrupted / unexpected SeSystem table values or null SeSystem never crash or overwrite memory!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.M.S(g.SeSub4 + co::kSeSub4VoiceFn, 0xCAFEBABEU);
+        g.CreateCourse();
+        g.Frames(3);
+        CHECK(g.M.W(g.SeSub4 + co::kSeSub4VoiceFn) == 0xCAFEBABEU);
+        CHECK(r.H.Stats().ScopeFaults == 0U && Clean(g));
+    }
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.SeSys = 0U; // GetSeSystem returns null
+        g.CreateCourse();
+        g.Frames(3);
+        CHECK(g.LoadedSoundGroups.empty() && r.H.Stats().ScopeFaults == 0U && Clean(g));
+    }
+}
+
+// Authentic 3D World pit death & invulnerability discipline:
+// - Falling into DeathArea plays SePvFallDown in the falling player's voice, immediately
+//   deducts 1 life, shrinks power-up to Small, hides for ~2.0s (no mid-fall bubble), and
+//   respawns in a descending bubble high above the partner ONLY if partner is alive and lives > 0.
+// - Manual L+R bubble is blocked while falling fast (vel.y < -10.0F).
+// - Post-pop invulnerability blink is granted ONLY on Death respawn (never join/manual/rescue).
+void TestPitDeathAndNoJoinRescueInvuln(const co::CoopBuild& b) {
+    co::HookConfig cfg = ModelConfig();
+    cfg.ReviveInvulnSteps = 60U;
+    cfg.PitRespawnDelaySeconds = 2.0F;
+    cfg.PitBubbleDropHeight = 280.0F;
+    Rig r(b, cfg);
+    Guest& g = r.G;
+
+    auto readSafeString = [&](uint32_t ssAddr) {
+        const uint32_t strPtr = g.M.W(ssAddr + 4U);
+        std::string out;
+        for (uint32_t i = 0U; i < 48U; ++i) {
+            const uint32_t w = g.M.W(strPtr + (i & ~3U));
+            const char ch = static_cast<char>((w >> (8U * (i & 3U))) & 0xFFU);
+            if (ch == '\0') break;
+            out.push_back(ch);
+        }
+        return out;
+    };
+    constexpr uint32_t kSeVt = 0x00100300U;
+    constexpr uint32_t kFnStartSe = 0x00100020U;
+    g.M.S(kSeVt + co::kSeKeeperStartSeSlot, kFnStartSe);
+    std::vector<std::tuple<uint32_t, std::string, uint32_t>> seLog;
+    g.Def(kFnStartSe, [&] {
+        seLog.emplace_back(g.Cpu[0], readSafeString(g.Cpu[1]),
+                           g.M.W(g.SeSub4 + co::kSeSub4VoiceFn));
+        return 0U;
+    });
+
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p1 = g.P1;
+    const uint32_t p2 = r.H.Player2();
+
+    auto wireActor = [&](uint32_t actor) {
+        const uint32_t holder = g.M.W(actor + co::kPlayerStateHolder);
+        const uint32_t prop = g.SceneAlloc(0x40U);
+        const uint32_t figDir = g.SceneAlloc(0x20U);
+        const uint32_t se = g.SceneAlloc(0x10U);
+        const uint32_t nd = g.M.W(holder + co::kStateHolderNoDamage);
+        g.M.S(holder + co::kStateHolderProp, prop);
+        g.M.S(holder + co::kStateHolderFigureDirector, figDir);
+        g.M.S(figDir, 2U); // Fire Mario / Fire Luigi (powered up!)
+        g.M.S(se, kSeVt);
+        g.M.S(actor + co::kPlayerSeKeeper, se);
+        return std::tuple{prop, figDir, se, nd};
+    };
+    const auto [p1Prop, p1Fig, p1Se, p1Nd] = wireActor(p1);
+    const auto [p2Prop, p2Fig, p2Se, p2Nd] = wireActor(p2);
+
+    // 1. Block manual L+R bubble while falling fast (vel.y < -10.0F).
+    g.M.SV(p2Prop + co::kPropVelocity, {0.0F, -12.0F, 0.0F});
+    r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Active && r.H.Stats().ManualBubbles == 0U);
+    r.H.SetPort1({});
+    g.Frame();
+
+    // 2. Manual bubble while NOT falling -> pop does NOT grant 2s invuln blink!
+    g.M.SV(p2Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+    r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Manual);
+    r.H.SetPort1({});
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(r.H.State() == co::P2State::Active && g.M.W(p2Nd + co::kNoDamageTimerOffset) == 0U);
+
+    // 3. Leash Rescue bubble -> pop does NOT grant 2s invuln blink!
+    g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{55.0F, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(r.H.State() == co::P2State::Active && g.M.W(p2Nd + co::kNoDamageTimerOffset) == 0U);
+
+    // 4. P2 falls into DeathArea (lives=5): plays SePvFallDown under Luigi voice, deducts 1 life
+    //    immediately (lives=4), shrinks Fire Luigi -> Small Luigi, hides for ~2.0s with no bubble,
+    //    then spawns descending bubble high above P1, and popping grants 2.0s Death invuln blink!
+    seLog.clear();
+    g.SetLives(5);
+    g.M.S(p2Fig, 2U); // Fire Luigi
+    g.M.SV(g.Trans(p2), {0.0F, g.DeathY - 5.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden && g.Dead(p2));
+    CHECK(g.Lives() == 4 && r.H.Stats().LivesCharged == 1U);
+    CHECK(!seLog.empty() && std::get<0>(seLog[0]) == p2Se &&
+          std::get<1>(seLog[0]) == "SePvFallDown");
+    CHECK(g.M.W(p2Fig) == co::kFigureMini); // PlayerFigureDirector::update shrunk Luigi to Small!
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 0U && !r.H.HudSnapshot().BubblePosValid);
+    g.Frames(61); // 2.0s elapsed -> bubble descends from high above P1!
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 2U && r.H.HudSnapshot().BubblePosValid);
+    CHECK(r.H.BubblePos().y > g.Pos(p1).y + cfg.BubbleHoverHeight + 200.0F);
+    g.Frames(35);
+    r.H.SetPort1({0x1U, 0.0F, 0.0F});
+    g.Frame();
+    r.H.SetPort1({});
+    CHECK(r.H.State() == co::P2State::Active && g.M.W(p2Nd + co::kNoDamageTimerOffset) == 60U);
+    g.Frame();
+    CHECK(g.Lives() == 4); // no double charge!
+
+    // 5. P1 falls into DeathArea while P2 is alive & lives=4: SePvFallDown under Mario voice,
+    //    immediate life deduct (lives=3), shrinks Fire Mario -> Small Mario, 2.0s hide, descending bubble!
+    seLog.clear();
+    g.M.S(p1Fig, 2U); // Fire Mario
+    g.M.SV(g.Trans(p1), {0.0F, g.DeathY - 5.0F, 0.0F});
+    g.Frame();
+    CHECK(r.H.Player1Bubbled() && g.Dead(p1) && g.Lives() == 3);
+    CHECK(!seLog.empty() && std::get<0>(seLog[0]) == p1Se &&
+          std::get<1>(seLog[0]) == "SePvFallDown" && std::get<2>(seLog[0]) == b.MarioVoiceFn);
+    CHECK(g.M.W(p1Fig) == co::kFigureMini);
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 0U);
+    g.Frames(61);
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 1U && r.H.HudSnapshot().BubblePosValid);
+    g.Frames(35);
+    g.HwBits = 0x1U;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(!r.H.Player1Bubbled() && g.M.W(p1Nd + co::kNoDamageTimerOffset) == 60U && g.Lives() == 3);
+
+    // 6. P1 falls into pit when lives == 1: NOT intercepted (lets SM3DL run native death, zero softlock).
+    g.SetLives(1);
+    g.M.SV(g.Trans(p1), {0.0F, g.DeathY - 5.0F, 0.0F});
+    g.Frame();
+    CHECK(!r.H.Player1Bubbled() && !g.Dead(p1) && g.Lives() == 1);
+    g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+
+    // 7. P2 falls into pit when lives == 1: deducts to 0, sits out, NO respawn bubble!
+    g.M.SV(g.Trans(p2), {0.0F, g.DeathY - 5.0F, 0.0F});
+    g.Frame();
+    CHECK(g.Lives() == 0 && r.H.State() == co::P2State::Hidden && r.H.HudSnapshot().SitsOut);
+    g.Frames(90);
+    CHECK(r.H.HudSnapshot().BubbledPlayer == 0U && r.H.State() == co::P2State::Hidden && Clean(g));
+}
+
+// World Map P2 Partner Follow (CourseSelectPlayer clone):
+// - Hook A spawns P2 on PlayerModel::appear from CourseSelectPlayer::init with opposite
+//   brother flag, registers partner category on CourseSelectHeapResource (+0x18), places
+//   P2 behind P1, and hides P2 if unjoined.
+// - Hook B drives dynamic join/leave show/hide, trail following (NrvWait -> NrvMove,
+//   direction tracking with deadband, >1200 teleport), cheer mirroring (DemoStageStart,
+//   DemoStageEnd, Surprise), and pipe/mystery-box/change-player hiding.
+// - Hook C removes the partner resource category and resets map state on dtor.
+// - Savestate persistence retains MapP1, MapP2, MapCategoryAdded, MapFlags.
+// - KOR/TW/CN builds with {0, 0} World Map slots install/sync/uninstall safely.
+void TestWorldMapPartnerFollow(const co::CoopBuild& b) {
+    if (b.PlayerModelAppear.Slot == 0U) {
+        // KOR/TW/CN: {0, 0} World Map hooks are skipped cleanly during install, restore, and uninstall.
+        Rig r(b);
+        CHECK(r.H.Installed() && r.G.M.Faults == 0U && r.H.MapPlayer2() == 0U);
+        const co::PersistBlock empty = r.H.SaveState();
+        r.H.NoteStateRestored(r.G.M, &empty);
+        CHECK(r.H.Installed() && r.G.M.Faults == 0U);
+        r.H.SetEnabled(false);
+        CHECK(r.H.Uninstall(r.G.M));
+        CHECK(!r.H.Installed() && r.G.M.Faults == 0U && Clean(r.G));
+        return;
+    }
+
+    constexpr uint32_t kMapPlayerVt = 0x00100380U;
+    constexpr uint32_t kFnMapModelAlive = 0x00100040U;
+    constexpr uint32_t kFnMapModelDead = 0x00100044U;
+    const uint32_t kPlayerModelVt = b.PlayerModelAppear.Slot - co::kPlayerModelAppearSlotOff;
+    const uint32_t kCourseSelectVt = b.CourseSelectDtor.Slot - 0x08U;
+    CHECK(kCourseSelectVt == b.CourseSelectMove.Slot - 0x18U);
+    const uint32_t kNrvWait = b.CourseSelectNrvWait;
+    const uint32_t kNrvMove = kNrvWait + 0x04U;
+    const uint32_t kNrvActionLoop = kNrvWait + 0x0CU;
+    const uint32_t kNrvActionOnce = kNrvWait + 0x10U;
+
+    auto writeGuestString = [](Guest& g, uint32_t addr, const char* s) {
+        const std::size_t len = std::strlen(s);
+        for (std::size_t off = 0U; off <= len; off += 4U) {
+            uint32_t word = 0U;
+            for (std::size_t i = 0U; i < 4U && (off + i) < len; ++i) {
+                word |= static_cast<uint32_t>(static_cast<uint8_t>(s[off + i])) << (8U * i);
+            }
+            g.M.S(addr + static_cast<uint32_t>(off), word);
+        }
+    };
+
+    struct MapEnv {
+        uint32_t SceneResHeap = 0x11110000U;
+        uint32_t CourseSelectResHeap = 0x22220000U;
+        uint32_t WaitActionDefault = 0U;
+        uint32_t StrDemoStageStart = 0U;
+        uint32_t StrDemoStageEnd = 0U;
+        uint32_t StrSurprise = 0U;
+        uint32_t StrDemoDokan = 0U;
+        uint32_t StrDemoDokanWorld = 0U;
+        uint32_t StrDemoMysteryBox = 0U;
+        uint32_t StrDemoChangePlayer = 0U;
+        uint32_t MapScene = 0U;
+        uint32_t InitInfo = 0U;
+        uint32_t AppearCalls = 0U;
+        uint32_t AliveCalls = 0U;
+        uint32_t DeadCalls = 0U;
+        uint32_t AddCatCalls = 0U;
+        uint32_t RemoveCatCalls = 0U;
+        uint32_t LastAddStr = 0U;
+        uint32_t LastAddMax = 0U;
+        uint32_t LastAddHeap = 0U;
+        uint32_t LastRemoveStr = 0U;
+        uint32_t MapUpdateCalls = 0U;
+        uint32_t LastUpdatedMapPlayer = 0U;
+        uint32_t SceneMoveCalls = 0U;
+        uint32_t SceneDtorCalls = 0U;
+        std::vector<std::pair<uint32_t, uint32_t>> InitLuigiSeen;
+        std::vector<std::pair<uint32_t, uint32_t>> SetNerveLog;
+    };
+
+    auto wireWorldMap = [&](Guest& g, MapEnv& env) {
+        g.NewSceneHeap();
+        g.CurrentHeap = g.SceneHeap;
+        const uint32_t hhPtr = g.Alloc(8U);
+        const uint32_t hh = g.Alloc(0x28U);
+        g.M.S(g.App + co::kAppHeapHolder, hhPtr);
+        g.M.S(hhPtr, hh);
+        g.M.S(hh + co::kHeapHolderSceneResource, env.SceneResHeap);
+        g.M.S(hh + co::kHeapHolderCourseSelectResource, env.CourseSelectResHeap);
+
+        g.M.S(kPlayerModelVt + co::kLiveActorMakeAliveOff, kFnMapModelAlive);
+        g.M.S(kPlayerModelVt + co::kLiveActorMakeDeadOff, kFnMapModelDead);
+
+        env.WaitActionDefault = g.Alloc(24U);
+        writeGuestString(g, env.WaitActionDefault, "WaitCourseSelect");
+        env.StrDemoStageStart = g.Alloc(24U);
+        writeGuestString(g, env.StrDemoStageStart, "DemoStageStart");
+        env.StrDemoStageEnd = g.Alloc(24U);
+        writeGuestString(g, env.StrDemoStageEnd, "DemoStageEnd");
+        env.StrSurprise = g.Alloc(16U);
+        writeGuestString(g, env.StrSurprise, "Surprise");
+        // Put DemoDokan at an unaligned (+1) offset to test byte-accurate C-string reading.
+        const uint32_t dokanBuf = g.Alloc(32U);
+        env.StrDemoDokan = dokanBuf + 1U;
+        g.M.S(dokanBuf, 0x6D654458U);       // 'X','D','e','m'
+        g.M.S(dokanBuf + 4U, 0x6B6F446FU);  // 'o','D','o','k'
+        g.M.S(dokanBuf + 8U, 0x00006E61U);  // 'a','n','\0'
+        env.StrDemoDokanWorld = g.Alloc(32U);
+        writeGuestString(g, env.StrDemoDokanWorld, "DemoDokanToWorldIn");
+        env.StrDemoMysteryBox = g.Alloc(32U);
+        writeGuestString(g, env.StrDemoMysteryBox, "DemoMysteryBoxIn");
+        env.StrDemoChangePlayer = g.Alloc(32U);
+        writeGuestString(g, env.StrDemoChangePlayer, "DemoChangePlayer");
+
+        env.MapScene = g.SceneAlloc(0x60U);
+        g.M.S(env.MapScene, kCourseSelectVt);
+        g.M.S(env.MapScene + co::kCourseSelectSceneLiveOffset, 1U);
+        env.InitInfo = g.SceneAlloc(0x40U);
+
+        g.Def(b.PlayerModelAppear.Original, [&] {
+            ++env.AppearCalls;
+            const uint32_t mdl = g.Cpu[0];
+            g.M.S(mdl + co::kActorDeadFlag, g.M.W(mdl + co::kActorDeadFlag) & ~0xFFU);
+            return 0U;
+        });
+        g.Def(kFnMapModelAlive, [&] {
+            ++env.AliveCalls;
+            const uint32_t mdl = g.Cpu[0];
+            g.M.S(mdl + co::kActorDeadFlag, g.M.W(mdl + co::kActorDeadFlag) & ~0xFFU);
+            return 0U;
+        });
+        g.Def(kFnMapModelDead, [&] {
+            ++env.DeadCalls;
+            const uint32_t mdl = g.Cpu[0];
+            g.M.S(mdl + co::kActorDeadFlag, (g.M.W(mdl + co::kActorDeadFlag) & ~0xFFU) | 1U);
+            return 0U;
+        });
+        g.Def(b.AddResourceCategoryPc, [&] {
+            ++env.AddCatCalls;
+            CHECK(g.M.W(g.Cpu[0]) == b.SafeStringVtable);
+            env.LastAddStr = g.M.W(g.Cpu[0] + 4U);
+            env.LastAddMax = g.Cpu[1];
+            env.LastAddHeap = g.Cpu[2];
+            return 0U;
+        });
+        g.Def(b.RemoveResourceCategoryPc, [&] {
+            ++env.RemoveCatCalls;
+            CHECK(g.M.W(g.Cpu[0]) == b.SafeStringVtable);
+            env.LastRemoveStr = g.M.W(g.Cpu[0] + 4U);
+            return 0U;
+        });
+        g.Def(b.CourseSelectPlayerCtorPc, [&] {
+            const uint32_t self = g.Cpu[0];
+            CHECK(g.Cpu[1] == b.MarioCategoryStr);
+            CHECK(g.Cpu[3] == 800U);
+            g.M.S(self, kMapPlayerVt);
+            const uint32_t nk = g.SceneAlloc(0x10U);
+            g.M.S(nk, self);
+            g.M.S(nk + co::kKeeperNerve, kNrvWait);
+            g.M.S(nk + co::kKeeperNextNerve, 0U);
+            g.M.S(self + 4U, nk);
+            g.M.S(self + co::kMapCurNode, g.Cpu[2]);
+            g.M.S(self + co::kMapMoveStep, 0U);
+            g.M.S(self + co::kMapWaitAction, env.WaitActionDefault);
+            g.M.S(self + co::kMapSpecAction, 0U);
+            g.M.S(self + co::kMapFastMove, 0U);
+            return self;
+        });
+        g.Def(b.CourseSelectPlayerInitPc, [&] {
+            const uint32_t self = g.Cpu[0];
+            const uint32_t info = g.Cpu[1];
+            const uint32_t luigi = g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU;
+            env.InitLuigiSeen.emplace_back(self, luigi);
+            const uint32_t mdl = g.SceneAlloc(0x60U);
+            g.M.S(mdl, kPlayerModelVt);
+            const uint32_t pose = g.SceneAlloc(0x20U);
+            g.M.S(mdl + co::kActorPoseKeeper, pose);
+            const float startX = static_cast<float>(static_cast<int32_t>(g.M.W(self + co::kMapCurNode))) * 800.0F;
+            g.M.SV(pose + co::kPoseTrans, {startX, 0.0F, 0.0F});
+            g.M.S(self + co::kMapPlayerModel, mdl);
+            const uint32_t prevR4 = g.Cpu[4];
+            const uint32_t prevR6 = g.Cpu[6];
+            g.Cpu[4] = self;
+            g.Cpu[6] = info;
+            g.CallVirtual(mdl, co::kPlayerModelAppearSlotOff, {}, b.CourseSelectAppearReturnPc);
+            g.Cpu[4] = prevR4;
+            g.Cpu[6] = prevR6;
+            const uint32_t nk = g.M.W(self + 4U);
+            g.M.S(nk + co::kKeeperNerve, kNrvWait);
+            g.M.S(nk + co::kKeeperNextNerve, 0U);
+            return 0U;
+        });
+        g.Def(b.SetNervePc, [&] {
+            const uint32_t self = g.Cpu[0];
+            const uint32_t nrv = g.Cpu[1];
+            env.SetNerveLog.emplace_back(self, nrv);
+            const uint32_t nk = g.M.W(self + 4U);
+            g.M.S(nk + co::kKeeperNextNerve, nrv);
+            return 0U;
+        });
+        g.Def(b.CourseSelectPlayerUpdatePc, [&] {
+            const uint32_t self = g.Cpu[0];
+            ++env.MapUpdateCalls;
+            env.LastUpdatedMapPlayer = self;
+            const uint32_t nk = g.M.W(self + 4U);
+            const uint32_t nextNrv = g.M.W(nk + co::kKeeperNextNerve);
+            if (nextNrv != 0U) {
+                g.M.S(nk + co::kKeeperNerve, nextNrv);
+                g.M.S(nk + co::kKeeperNextNerve, 0U);
+            }
+            if (g.M.W(nk + co::kKeeperNerve) == kNrvMove) {
+                const uint32_t mdl = g.M.W(self + co::kMapPlayerModel);
+                const sc::Vec3 target = g.M.V(self + co::kMapTargetPos);
+                g.M.SV(g.Trans(mdl), target);
+                g.M.S(nk + co::kKeeperNerve, kNrvWait);
+            }
+            return 0U;
+        });
+        g.Def(b.CourseSelectMove.Original, [&] {
+            CHECK(g.Cpu[0] == env.MapScene);
+            ++env.SceneMoveCalls;
+            return 0U;
+        });
+        g.Def(b.CourseSelectDtor.Original, [&] {
+            CHECK(g.Cpu[0] == env.MapScene);
+            ++env.SceneDtorCalls;
+            return 0U;
+        });
+    };
+
+    auto spawnMapP1 = [&](Guest& g, MapEnv& env, uint32_t nodeIdx) -> uint32_t {
+        const uint32_t p1 = g.CallGuest(b.OperatorNewHeapPc, {co::kCourseSelectPlayerSize});
+        g.CallGuest(b.CourseSelectPlayerCtorPc, {p1, b.MarioCategoryStr, nodeIdx, 800U});
+        g.M.S(env.MapScene + co::kCourseSelectScenePlayerOffset, p1);
+        g.CallGuest(b.CourseSelectPlayerInitPc, {p1, env.InitInfo});
+        return p1;
+    };
+
+    // 1. Spawn Mario P1 -> Luigi P2 (joined), trail follow, cheer mirror, demo hide, teardown.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        MapEnv env;
+        wireWorldMap(g, env);
+        g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223300U); // Mario P1
+        r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+
+        const uint32_t p1 = spawnMapP1(g, env, 2U);
+        const uint32_t p2 = r.H.MapPlayer2();
+        CHECK(p2 != 0U && p2 != p1 && r.H.MapPlayer1() == p1 && r.H.MapPlayer2Visible());
+        CHECK(env.AppearCalls == 2U); // P1 + P2, zero recursion
+        CHECK(env.InitLuigiSeen.size() == 2U && env.InitLuigiSeen[0] == std::make_pair(p1, 0U) &&
+              env.InitLuigiSeen[1] == std::make_pair(p2, 1U));
+        CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x11223300U); // restored intact
+        CHECK(env.AddCatCalls == 1U && env.LastAddStr == b.LuigiCategoryStr &&
+              env.LastAddMax == 24U && env.LastAddHeap == env.CourseSelectResHeap);
+        CHECK(r.H.MapCategoryAdded() == b.LuigiCategoryStr);
+        const uint32_t p1Model = g.M.W(p1 + co::kMapPlayerModel);
+        const uint32_t p2Model = g.M.W(p2 + co::kMapPlayerModel);
+        CHECK(!g.Dead(p2Model) && Near(g.Pos(p2Model), {1514.0F, 0.0F, 0.0F}));
+
+        // Stray PlayerModel::appear from a different caller passes straight through.
+        g.CallVirtual(p1Model, co::kPlayerModelAppearSlotOff, {}, 0x00109999U);
+        CHECK(env.AppearCalls == 3U && r.H.MapPlayer2() == p2 && env.AddCatCalls == 1U);
+
+        // Trail follow right on non-zero rail Z: copies exact p1Pos.z and 86u standing offset.
+        g.M.SV(g.Trans(p1Model), {1720.0F, 0.0F, 35.0F});
+        g.M.S(p1 + co::kMapFastMove, 1U);
+        const uint32_t customWait = g.Alloc(16U);
+        g.M.S(p1 + co::kMapWaitAction, customWait);
+        g.M.S(p2 + co::kMapMoveStep, 99U);
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(env.SceneMoveCalls == 1U && env.MapUpdateCalls == 1U && env.LastUpdatedMapPlayer == p2);
+        CHECK(Near(g.M.V(p2 + co::kMapTargetPos), {1634.0F, 0.0F, 35.0F}));
+        CHECK((g.M.W(p2 + co::kMapFastMove) & 0xFFU) == 1U &&
+              g.M.W(p2 + co::kMapWaitAction) == customWait);
+        CHECK(g.M.W(p2 + co::kMapMoveStep) == 0U);
+        CHECK(env.SetNerveLog.size() == 1U && env.SetNerveLog[0] == std::make_pair(p2, kNrvMove));
+        CHECK(Near(g.Pos(p2Model), {1634.0F, 0.0F, 35.0F}));
+
+        // Running follow offset tightens to 62u while P1 is in NrvMove!
+        const uint32_t p1NkMove = g.M.W(p1 + 4U);
+        g.M.S(p1NkMove + co::kKeeperNerve, kNrvMove);
+        g.M.SV(g.Trans(p1Model), {1740.0F, 0.0F, 35.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.M.V(p2 + co::kMapTargetPos), {1678.0F, 0.0F, 35.0F}));
+        g.M.S(p1NkMove + co::kKeeperNerve, kNrvWait);
+
+        // Trail follow left: move P1 by -170 (normal walk <= 200) -> mMapDirX flips to -1.0F (target = p1.x + 86).
+        g.M.SV(g.Trans(p1Model), {1570.0F, 0.0F, 35.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.M.V(p2 + co::kMapTargetPos), {1656.0F, 0.0F, 35.0F}));
+        // Move P1 further left (-180) -> triggers NrvMove to p1.x + 86.
+        g.M.SV(g.Trans(p1Model), {1390.0F, 0.0F, 35.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.M.V(p2 + co::kMapTargetPos), {1476.0F, 0.0F, 35.0F}));
+        CHECK(env.SetNerveLog.size() >= 2U && env.SetNerveLog.back() == std::make_pair(p2, kNrvMove));
+
+        // Deadband check (dx = +1.0F <= 2.0F): keeps mMapDirX = -1.0F.
+        g.M.SV(g.Trans(p1Model), {1391.0F, 0.0F, 35.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.M.V(p2 + co::kMapTargetPos), {1477.0F, 0.0F, 35.0F}));
+
+        // World transition jump (|dx| > 200, e.g. W2->W3 reset to x=4000 or x=0):
+        // snaps mMapDirX back to +1.0F and snaps P2 directly behind P1 on p1Pos.z (no backward walk!).
+        const std::size_t nrvCountBeforeWarp = env.SetNerveLog.size();
+        g.M.SV(g.Trans(p1Model), {4000.0F, 25.0F, 12.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.Pos(p2Model), {3914.0F, 25.0F, 12.0F}));
+        CHECK(env.SetNerveLog.size() == nrvCountBeforeWarp); // teleported directly, no NrvMove
+        // Negative world-switch jump (W2 x=4000 -> W3 x=0): resets mMapDirX = +1.0F (target = -86, NOT +86!).
+        g.M.SV(g.Trans(p1Model), {0.0F, 10.0F, 0.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(Near(g.Pos(p2Model), {-86.0F, 10.0F, 0.0F}));
+        CHECK(env.SetNerveLog.size() == nrvCountBeforeWarp);
+
+        // Course entry hide: NrvHide (nrvWait + 0x20) AND p1Model dead flag immediately hide P2!
+        const uint32_t p1Nk = g.M.W(p1 + 4U);
+        {
+            const uint32_t deadBefore = env.DeadCalls;
+            g.M.S(p1Nk + co::kKeeperNerve, kNrvWait + 0x20U);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(g.Dead(p2Model) && !r.H.MapPlayer2Visible() && env.DeadCalls == deadBefore + 1U);
+            g.M.S(p1Nk + co::kKeeperNerve, kNrvWait);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(!g.Dead(p2Model) && r.H.MapPlayer2Visible());
+            // Also p1Model dead flag alone hides P2 immediately.
+            g.M.S(p1Model + co::kActorDeadFlag, 1U);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(g.Dead(p2Model) && !r.H.MapPlayer2Visible());
+            g.M.S(p1Model + co::kActorDeadFlag, 0U);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(!g.Dead(p2Model) && r.H.MapPlayer2Visible());
+        }
+
+        // Cheer mirroring: DemoStageStart (NrvActionOnce), no redundant re-trigger on next frame.
+        g.M.S(p1Nk + co::kKeeperNerve, kNrvActionOnce);
+        g.M.S(p1 + co::kMapSpecAction, env.StrDemoStageStart);
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(g.M.W(p2 + co::kMapSpecAction) == env.StrDemoStageStart);
+        CHECK(env.SetNerveLog.size() == nrvCountBeforeWarp + 1U &&
+              env.SetNerveLog.back() == std::make_pair(p2, kNrvActionOnce));
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(env.SetNerveLog.size() == nrvCountBeforeWarp + 1U); // already in NrvActionOnce
+
+        // DemoStageEnd (NrvActionLoop) and Surprise (NrvActionOnce).
+        g.M.S(p1Nk + co::kKeeperNerve, kNrvActionLoop);
+        g.M.S(p1 + co::kMapSpecAction, env.StrDemoStageEnd);
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(g.M.W(p2 + co::kMapSpecAction) == env.StrDemoStageEnd &&
+              env.SetNerveLog.back() == std::make_pair(p2, kNrvActionLoop));
+
+        g.M.S(p1Nk + co::kKeeperNerve, kNrvActionOnce);
+        g.M.S(p1 + co::kMapSpecAction, env.StrSurprise);
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(g.M.W(p2 + co::kMapSpecAction) == env.StrSurprise &&
+              env.SetNerveLog.back() == std::make_pair(p2, kNrvActionOnce));
+
+        // Hide demos: DemoDokan (unaligned C-string!), DemoDokanToWorldIn, DemoMysteryBoxIn, DemoChangePlayer.
+        for (uint32_t hideStr : {env.StrDemoDokan, env.StrDemoDokanWorld,
+                                 env.StrDemoMysteryBox, env.StrDemoChangePlayer}) {
+            const uint32_t deadBefore = env.DeadCalls;
+            const uint32_t aliveBefore = env.AliveCalls;
+            g.M.S(p1Nk + co::kKeeperNerve, kNrvActionOnce);
+            g.M.S(p1 + co::kMapSpecAction, hideStr);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(g.Dead(p2Model) && !r.H.MapPlayer2Visible() && env.DeadCalls == deadBefore + 1U);
+            // Second frame in same hide demo stays hidden without flapping.
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(g.Dead(p2Model) && !r.H.MapPlayer2Visible() && env.AliveCalls == aliveBefore);
+            // Leaving demo nerve brings P2 back cleanly behind P1.
+            g.M.S(p1Nk + co::kKeeperNerve, kNrvWait);
+            g.M.S(p1 + co::kMapSpecAction, 0U);
+            g.CallVirtual(env.MapScene, 0x18U, {});
+            CHECK(!g.Dead(p2Model) && r.H.MapPlayer2Visible() && env.AliveCalls == aliveBefore + 1U);
+        }
+
+        // Teardown removes Luigi category, clears map state, and tail-calls original dtor.
+        g.CallVirtual(env.MapScene, 0x08U, {});
+        CHECK(env.RemoveCatCalls == 1U && env.LastRemoveStr == b.LuigiCategoryStr);
+        CHECK(env.SceneDtorCalls == 1U && r.H.MapPlayer1() == 0U && r.H.MapPlayer2() == 0U &&
+              r.H.MapCategoryAdded() == 0U && !r.H.MapPlayer2Visible() && Clean(g));
+    }
+
+    // 2. Luigi P1 -> Mario P2, spawn unjoined -> dynamic join/leave, savestate persistence, and disable-on-map.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        MapEnv env;
+        wireWorldMap(g, env);
+        g.M.S(g.Save + co::kSaveLuigiFlag, 0x44556601U); // Luigi P1
+        r.H.SetPort1({0U, 0.0F, 0.0F, false, false, false}); // P2 not joined yet
+
+        const uint32_t p1 = spawnMapP1(g, env, 3U);
+        const uint32_t p2 = r.H.MapPlayer2();
+        const uint32_t p1Model = g.M.W(p1 + co::kMapPlayerModel);
+        const uint32_t p2Model = g.M.W(p2 + co::kMapPlayerModel);
+        CHECK(p2 != 0U && !r.H.MapPlayer2Visible() && g.Dead(p2Model) && env.DeadCalls == 1U);
+        CHECK(env.InitLuigiSeen.size() == 2U && env.InitLuigiSeen[0] == std::make_pair(p1, 1U) &&
+              env.InitLuigiSeen[1] == std::make_pair(p2, 0U));
+        CHECK(g.M.W(g.Save + co::kSaveLuigiFlag) == 0x44556601U);
+        CHECK(env.AddCatCalls == 1U && env.LastAddStr == b.MarioCategoryStr &&
+              env.LastAddHeap == env.CourseSelectResHeap);
+
+        // Live flag == 0 skips Hook B completely.
+        g.M.S(env.MapScene + co::kCourseSelectSceneLiveOffset, 0U);
+        r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(!r.H.MapPlayer2Visible() && env.MapUpdateCalls == 0U && env.SceneMoveCalls == 1U);
+
+        // Live flag == 1 with P2 joined shows P2 snapped behind P1 on p1Pos.z!
+        g.M.S(env.MapScene + co::kCourseSelectSceneLiveOffset, 1U);
+        g.M.SV(g.Trans(p1Model), {2600.0F, 12.0F, 18.0F});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(r.H.MapPlayer2Visible() && !g.Dead(p2Model) && env.AliveCalls == 1U);
+        CHECK(Near(g.Pos(p2Model), {2514.0F, 12.0F, 18.0F}) && env.MapUpdateCalls == 1U);
+
+        // Savestate persistence on World Map: save and restore into a fresh engine!
+        const co::PersistBlock saved = r.H.SaveState();
+        CHECK(saved.MapP1 == p1 && saved.MapP2 == p2 &&
+              saved.MapCategoryAdded == b.MarioCategoryStr && (saved.MapFlags & 1U) == 1U);
+
+        // Invalid map blocks are rejected safely.
+        co::PersistBlock badCat = saved;
+        badCat.MapCategoryAdded = 0xDEADBEEFU;
+        r.H.NoteStateRestored(g.M, &badCat);
+        CHECK(r.H.Stats().RestoreRejected == 1U && r.H.MapPlayer2() == 0U);
+
+        co::PersistBlock badVtable = saved;
+        badVtable.MapP2 = env.InitInfo; // wrong vtable (0)
+        r.H.NoteStateRestored(g.M, &badVtable);
+        CHECK(r.H.Stats().RestoreRejected == 2U && r.H.MapPlayer2() == 0U);
+
+        // Valid restore preserves follower & teardown state!
+        r.H.NoteStateRestored(g.M, &saved);
+        CHECK(r.H.Stats().RestoreRejected == 2U && r.H.MapPlayer1() == p1 &&
+              r.H.MapPlayer2() == p2 && r.H.MapCategoryAdded() == b.MarioCategoryStr &&
+              r.H.MapPlayer2Visible());
+
+        // Dynamic leave hides P2; disabling co-op keeps hooks until dtor, then uninstalls cleanly.
+        r.H.SetPort1({0U, 0.0F, 0.0F, false, false, false});
+        g.CallVirtual(env.MapScene, 0x18U, {});
+        CHECK(!r.H.MapPlayer2Visible() && g.Dead(p2Model) && env.DeadCalls == 2U);
+        r.H.SetEnabled(false);
+        r.H.Update(g.M);
+        CHECK(r.H.Installed()); // kept until dtor removes Mario resource category
+        g.CallVirtual(env.MapScene, 0x08U, {});
+        CHECK(env.RemoveCatCalls == 1U && env.LastRemoveStr == b.MarioCategoryStr);
+        r.H.Update(g.M);
+        CHECK(!r.H.Installed() && r.H.MapPlayer2() == 0U && Clean(g));
+    }
+}
+
+// Polish pass: Vertical leash (MaxVerticalSep) + time-based P1 pipe bind leadership (3.5s at 60 Hz).
+void TestVerticalLeashAndPipeBindLead(const co::CoopBuild& b) {
+    // 1. Vertical separation > MaxVerticalSep (520u) bubbles the lower player immediately
+    //    instead of dragging the shared camera downward!
+    {
+        co::HookConfig cfg{};
+        cfg.GameStepSeconds = 1.0F / 30.0F;
+        cfg.MaxVerticalSep = 520.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.DeathY = -2000.0F;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        g.M.SV(g.Trans(p1), {0.0F, 600.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {60.0F, 20.0F, 0.0F}); // dy = 580 > 520, P2 is lower
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue);
+        CHECK(r.H.Stats().Warped == 0U && !r.H.Player1Bubbled());
+        // Pop P2 back out, then drop P1 580 units below P2 -> P1 bubbles!
+        g.Frames(35);
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        CHECK(r.H.State() == co::P2State::Active);
+        g.M.SV(g.Trans(p1), {0.0F, 20.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {60.0F, 600.0F, 0.0F});
+        g.Frame();
+        CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue && Clean(g));
+    }
+    // 2. Time-based P1 pipe bind leadership (3.5s at Enhanced 60 Hz):
+    //    While p1Bound != 0, P1 NEVER bubbles even when P2 runs far ahead;
+    //    and for 3.5s (~210 frames at 60 Hz) AFTER exiting the pipe, P1 keeps camera lead.
+    {
+        co::HookConfig cfg = ModelConfig();
+        cfg.GameStepSeconds = 1.0F / 60.0F;
+        cfg.P1WarpLeadSeconds = 3.5F;
+        cfg.P1WarpLeadSteps = 0U;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p1BindSensor = g.SceneAlloc(0x10U);
+        g.M.S(p1 + co::kPlayerBindRecvSensor, p1BindSensor); // P1 actively inside pipe (+0x8C)!
+        r.H.SetPort1({0U, 1.0F, 0.0F});
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{60.0F, 0.0F, 0.0F});
+        g.Frames(120); // 2.0s at 60 Hz while still bound: P1 never bounces back!
+        CHECK(!r.H.Player1Bubbled() && !g.Dead(p1));
+        // P1 exits pipe -> SM3DW bring-along snaps active P2 cleanly beside P1 (not trapped in bubble)!
+        g.M.S(p1 + co::kPlayerBindRecvSensor, 0U);
+        g.Frames(2);
+        CHECK(!r.H.Player1Bubbled() && r.H.State() == co::P2State::Active &&
+              r.H.Stats().Warped == 1U && std::fabs(g.Pos(p2).x - g.Pos(p1).x) < 5.0F);
+        // For > 180 frames at 60 Hz (3.0s < 3.5s) P1 STILL leads (cannot be bubbled!).
+        g.Frames(70);
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{60.0F, 0.0F, 0.0F});
+        g.Frame();
+        CHECK(!r.H.Player1Bubbled() && r.H.State() == co::P2State::Hidden && Clean(g));
+    }
+}
+
+// Polish pass: TreeAChild climbing, Dokan sensor-host/touch filtering, and P2 Telescope + camera bypass.
+void TestTreeAChildTelescopeAndPipeFilter(const co::CoopBuild& b) {
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p1 = g.P1;
+    const uint32_t p2 = r.H.Player2();
+    const uint32_t shadow = r.H.Shadow();
+    const uint32_t p2Binder = g.SceneAlloc(0x20U);
+    const uint32_t p1Binder = g.SceneAlloc(0x20U);
+
+    // 1. TreeAChild::update (+0x18) and TreeA::calcAnim (+0x20) scope to P2 when P2 climbs TreeA.
+    const uint32_t tree = g.SceneAlloc(0x80U);
+    g.M.S(tree, b.TreeAMove.Slot - co::kVtMovement);
+    const uint32_t treeChild = g.SceneAlloc(0x40U);
+    g.M.S(treeChild, b.TreeAChildUpdate.Slot - co::kVtTreeAChildUpdate);
+    g.M.S(tree + co::kTreeAChild, treeChild);
+    g.M.S(p2 + co::kPlayerBinder, p2Binder);
+    g.M.S(treeChild + co::kTreeAChildBinder, p2Binder);
+
+    g.CallVirtual(treeChild, co::kVtTreeAChildUpdate, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 &&
+          g.LastClimbVoiceFn == b.LuigiVoiceFn && r.H.Scope().Depth() == 0U);
+    g.CallVirtual(tree, co::kVtCalcAnim, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 && r.H.Scope().Depth() == 0U);
+
+    // When P1 climbs TreeA instead, TreeAChild & TreeA::calcAnim stay in P1's world.
+    g.M.S(treeChild + co::kTreeAChildBinder, p1Binder);
+    g.CallVirtual(treeChild, co::kVtTreeAChildUpdate, {});
+    CHECK(g.LastClimbPad == g.Real && g.LastClimbPlayer == p1);
+
+    // 2. GrabFilter sensor-host identification (r[2] + 0x28 == mP2) + floor/wall/dokan-ask msgs (27/29/54)
+    //    blocked even outside ScopeP2 on GyroLauncher, while P1's sensor passes through cleanly.
+    const uint32_t launcher = g.MakeObject(b.GrabFilter[3].Slot);
+    const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+    const uint32_t p1Sensor = g.SceneAlloc(0x40U);
+    g.M.S(p2Sensor + co::kSensorHostActor, p2);
+    g.M.S(p1Sensor + co::kSensorHostActor, p1);
+    const uint64_t filteredBefore = r.H.Stats().GrabsFiltered;
+    for (uint32_t msg : {co::kMsgPlayerFloorTouch, co::kMsgPlayerWallTouch, co::kMsgPlayerDokanAsk,
+                         co::kGrabAskMessageId, co::kGrabMessageId}) {
+        CHECK(g.CallVirtual(launcher, co::kVtReceiveMsg, {msg, p2Sensor, launcher}) == 0U);
+    }
+    CHECK(r.H.Stats().GrabsFiltered == filteredBefore + 5U && g.M.W(launcher + kObjMsgs) == 0U);
+    CHECK(g.CallVirtual(launcher, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, launcher}) == 1U);
+    CHECK(g.M.W(launcher + kObjBound) == p1 && g.M.W(launcher + kObjMsgs) == 1U);
+
+    // 3. Telescope: NOT in GrabFilter, movement + calcAnim scoped to P2 when P2 binds it,
+    //    and OnV6 bypasses SharedCamera for EITHER player while Telescope is active!
+    const uint32_t telescope = g.SceneAlloc(0x80U);
+    g.M.S(telescope, b.TelescopeMove.Slot - co::kVtMovement);
+    g.M.S(telescope + co::kTelescopeBinder, p2Binder);
+    g.CallVirtual(telescope, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 && r.H.Scope().Depth() == 0U);
+    g.CallVirtual(telescope, co::kVtCalcAnim, {});
+    CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 && r.H.Scope().Depth() == 0U);
+
+    // With Telescope active, SharedCamera is bypassed even when P1 & P2 are far apart.
+    g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), {24.0F, 0.0F, 0.0F});
+    g.Frame();
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtAt), {0.0F, 0.0F, 0.0F}, 0.01F));
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtPos), {0.0F, 5.0F, 20.0F}, 0.01F));
+
+    // P1 using binoculars also bypasses SharedCamera cleanly; exiting resumes framing.
+    g.M.S(telescope + co::kTelescopeBinder, p1Binder);
+    g.CallVirtual(telescope, co::kVtMovement, {});
+    CHECK(g.LastClimbPad == g.Real && g.LastClimbPlayer == p1);
+    g.Frame();
+    CHECK(Near(g.M.V(g.MainCam + co::kLookAtAt), {0.0F, 0.0F, 0.0F}, 0.01F));
+    g.M.S(telescope + co::kTelescopeBinder, 0U);
+    g.CallVirtual(telescope, co::kVtMovement, {});
+    g.Frames(30);
+    CHECK(g.M.V(g.MainCam + co::kLookAtAt).x > 5.0F && Clean(g));
+}
+
+// Polish pass: Flip-Swap Panel isJump hook, P2-only stage triggers when P1 is bubbled,
+// and KillerGenerator (3-Airship Cannons) nearest active player targeting.
+void TestFlipSwapStageTriggersAndCannons(const co::CoopBuild& b) {
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p1 = g.P1;
+    const uint32_t p2 = r.H.Player2();
+
+    // Wire PlayerStateObject real vtable (with StateIsJump slot) + jump sub-objects.
+    const uint32_t stateVt = b.StateIsJump.Slot - co::kStateIsJumpSlot;
+    g.M.S(stateVt + co::kStateIsDeadSlot, kFnIsDead);
+    const uint32_t p1State = g.M.W(p1 + co::kPlayerStateObject);
+    const uint32_t p2State = g.M.W(p2 + co::kPlayerStateObject);
+    const uint32_t p1Sub = g.SceneAlloc(0x80U);
+    const uint32_t p2Sub = g.SceneAlloc(0x80U);
+    g.M.S(p1State, stateVt);
+    g.M.S(p2State, stateVt);
+    g.M.S(p1State + co::kStateIsJumpSub, p1Sub);
+    g.M.S(p2State + co::kStateIsJumpSub, p2Sub);
+
+    // 1. Neither jumping -> isJump(p1State) == 0; P2 jumps -> isJump(p1State) == 1!
+    CHECK(g.CallVirtual(p1State, co::kStateIsJumpSlot, {}) == 0U);
+    g.M.S(p2State + co::kStateIsJumpFlag1, 1U);
+    g.M.S(p2Sub + co::kStateIsJumpFlag2, 1U);
+    CHECK(g.CallVirtual(p1State, co::kStateIsJumpSlot, {}) == 1U);
+    g.M.S(p2Sub + co::kStateIsJumpFlag2, 0U);
+    CHECK(g.CallVirtual(p1State, co::kStateIsJumpSlot, {}) == 0U);
+
+    // 2. KillerGeneratorMove (3-Airship Cannons): targets closer active player!
+    const uint32_t cannon = g.SceneAlloc(0x80U);
+    g.M.S(cannon, b.KillerGeneratorMove.Slot - co::kVtMovement);
+    const uint32_t cannonPose = g.SceneAlloc(0x40U);
+    g.M.S(cannon + co::kActorPoseKeeper, cannonPose);
+    g.M.SV(cannonPose + co::kPoseTrans, {500.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), {480.0F, 0.0F, 0.0F}); // P2 much closer to cannon
+    g.CallVirtual(cannon, co::kVtMovement, {});
+    CHECK(g.LastClimbPlayer == p2 && g.M.W(g.App + co::kAppPlayerActor) == p1);
+    g.M.SV(g.Trans(p1), {490.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), {0.0F, 0.0F, 0.0F});   // P1 closer to cannon
+    g.CallVirtual(cannon, co::kVtMovement, {});
+    CHECK(g.LastClimbPlayer == p1 && g.M.W(g.App + co::kAppPlayerActor) == p1);
+
+    // 3. While P1 is bubbled: [App + kAppPlayerActor] == mP2 so ALL stage triggers & cannons see P2,
+    //    isJump(p1State) ignores stale P1 jump flag and returns P2's jump flag,
+    //    savestate Relearn still succeeds, and unbubbling restores [App + kAppPlayerActor] == mP1!
+    g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+    g.M.SV(g.Trans(p2), {4.0F, 0.0F, 0.0F});
+    g.Frame();
+    g.M.S(p1State + co::kStateIsJumpFlag1, 1U);
+    g.M.S(p1Sub + co::kStateIsJumpFlag2, 1U); // stale P1 jump bit
+    g.M.S(p2State + co::kStateIsJumpFlag1, 1U);
+    g.M.S(p2Sub + co::kStateIsJumpFlag2, 0U);
+    g.HwBits = co::kGameBubbleChordMask;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(r.H.Player1Bubbled() && g.M.W(g.App + co::kAppPlayerActor) == p2);
+    CHECK(g.CallVirtual(p1State, co::kStateIsJumpSlot, {}) == 0U);
+    g.M.S(p2Sub + co::kStateIsJumpFlag2, 1U);
+    CHECK(g.CallVirtual(p1State, co::kStateIsJumpSlot, {}) == 1U);
+
+    // Savestate restore while P1 is bubbled (AppPlayerActor == mP2) still relearns cleanly!
+    {
+        const Guest::Snapshot snap = g.Take();
+        Rig q(b);
+        q.G.Restore(snap);
+        q.H.NoteStateRestored(nullptr);
+        q.G.Frames(3);
+        CHECK(q.H.Player1Bubbled() && q.H.Player1() == p1 && q.H.Player2() == p2 &&
+              q.G.M.W(q.G.App + co::kAppPlayerActor) == p2 && Clean(q.G));
+    }
+
+    // Pop P1 out -> [App + kAppPlayerActor] restored to mP1!
+    g.Frames(35);
+    g.HwBits = 0x1U;
+    g.Frame();
+    g.HwBits = 0U;
+    CHECK(!r.H.Player1Bubbled() && g.M.W(g.App + co::kAppPlayerActor) == p1 && Clean(g));
+}
+
+// Polish pass: Deferred SeRequest Mario/Luigi voice routing via OnVoiceApply (both vtables).
+void TestDeferredVoiceRouting(const co::CoopBuild& b) {
+    auto wireModelEmitter = [](Guest& g, uint32_t actor, uint32_t emitterObj) {
+        const uint32_t mh = g.SceneAlloc(0x40U);
+        const uint32_t mdl = g.SceneAlloc(0x60U);
+        const uint32_t seKeeper = g.SceneAlloc(0x20U);
+        const uint32_t eh = g.SceneAlloc(0x10U);
+        const uint32_t arr = g.SceneAlloc(0x10U);
+        const uint32_t wrapper = g.SceneAlloc(0x10U);
+        g.M.S(wrapper, emitterObj); // [entry] -> SeEmitter* (as in 0x250000: ldr r1, [r0])
+        g.M.S(arr, wrapper);
+        g.M.S(eh, 1U);
+        g.M.S(eh + 0x08U, arr);
+        g.M.S(seKeeper + co::kSeKeeperEmitterHolder, eh);
+        g.M.S(mdl + co::kActorSeKeeper, seKeeper);
+        g.M.S(mh + co::kModelHolderArray, mdl);
+        g.M.S(actor + co::kPlayerModelHolder, mh);
+    };
+
+    // 1. Mario P1 + Luigi P2:
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1Emitter = g.SceneAlloc(0x10U);
+        const uint32_t p2Emitter = g.SceneAlloc(0x10U);
+        wireModelEmitter(g, g.P1, p1Emitter);
+        wireModelEmitter(g, r.H.Player2(), p2Emitter);
+
+        const uint32_t marioTblObj = g.SceneAlloc(0x10U);
+        const uint32_t luigiTblObj = g.SceneAlloc(0x10U);
+        g.M.S(marioTblObj, b.MarioVoiceApply.Slot - 0x08U);
+        g.M.S(luigiTblObj, b.LuigiVoiceApply.Slot - 0x08U);
+
+        const uint32_t req = g.SceneAlloc(0x40U);
+        g.M.S(req, b.SeRequestVt);
+        // Deferred Luigi request processed while SeSystem holds MarioVoiceTbl -> routed to LuigiVoiceApply!
+        g.M.S(req + co::kSeRequestEmitterOff, p2Emitter);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.MarioVoiceApplyCalls = 0U;
+        g.CallVirtual(marioTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 1U && g.MarioVoiceApplyCalls == 0U &&
+              g.LastLuigiVoiceTbl == b.LuigiVoiceTbl &&
+              g.LastLuigiVoiceParam == req + co::kSeRequestPlayParamOff);
+
+        // Deferred Mario request processed while SeSystem holds LuigiVoiceTbl -> skipped (pure Mario voice)!
+        g.M.S(req + co::kSeRequestEmitterOff, p1Emitter);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(luigiTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 0U && g.MarioVoiceApplyCalls == 0U && Clean(g));
+    }
+
+    // 2. Reverse pairing (Luigi P1 + Mario P2): P1 routes to Luigi, P2 skips remap (Mario)!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223301U);
+        g.M.S(g.SeSub4 + co::kSeSub4VoiceFn, b.LuigiVoiceFn);
+        g.M.S(g.SeSub40 + co::kSeSub40VoiceTbl, b.LuigiVoiceTbl);
+        g.M.S(g.SeSub20 + co::kSeSub20VoiceTbl, b.LuigiVoiceTbl);
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1Emitter = g.SceneAlloc(0x10U);
+        const uint32_t p2Emitter = g.SceneAlloc(0x10U);
+        wireModelEmitter(g, g.P1, p1Emitter);
+        wireModelEmitter(g, r.H.Player2(), p2Emitter);
+
+        const uint32_t marioTblObj = g.SceneAlloc(0x10U);
+        const uint32_t luigiTblObj = g.SceneAlloc(0x10U);
+        g.M.S(marioTblObj, b.MarioVoiceApply.Slot - 0x08U);
+        g.M.S(luigiTblObj, b.LuigiVoiceApply.Slot - 0x08U);
+
+        const uint32_t req = g.SceneAlloc(0x40U);
+        g.M.S(req, b.SeRequestVt);
+        g.M.S(req + co::kSeRequestEmitterOff, p1Emitter);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(marioTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 1U && g.LastLuigiVoiceTbl == b.LuigiVoiceTbl);
+
+        g.M.S(req + co::kSeRequestEmitterOff, p2Emitter);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(luigiTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 0U && Clean(g));
+    }
+}
+
+// Polish pass + 234413 Addendum:
+// - Uphill walk never accidentally touch-pops bubble; true jump does touch-pop.
+// - Bubble respawn places directly over safe grounded partner (zero lateral throw),
+//   zeroes BOTH PoseKeeper+0x28 and PlayerProperty+0x24 velocity, clears actor+0x56
+//   no-collide byte and dead counter, and calls Collider::reset after makeActorAlive.
+// - Double-death deducts both lives (-2 total, zero double charge).
+// - CameraBasisReturnPc never overwrites mLastCam* / mCamValid (exclusively CameraMainReturnPc).
+void TestSafeRespawnColliderDoubleDeathAndCamMainOnly(const co::CoopBuild& b) {
+    // 1. Uphill walk vs jump touch-pop + safe-ground fallback + PoseKeeper/Collider::reset tunneling fix.
+    {
+        co::HookConfig cfg{};
+        cfg.ReviveOffsetX = 0.0F;
+        cfg.ReviveSideOffset = 0.0F;
+        cfg.ReviveOffsetY = 24.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+
+        const uint32_t p1Prop = g.SceneAlloc(0x40U);
+        const uint32_t p2Prop = g.SceneAlloc(0x40U);
+        g.M.S(g.M.W(p1 + co::kPlayerStateHolder) + co::kStateHolderProp, p1Prop);
+        g.M.S(g.M.W(p2 + co::kPlayerStateHolder) + co::kStateHolderProp, p2Prop);
+        const uint32_t p1Sub = g.SceneAlloc(0x80U);
+        const uint32_t p1State = g.M.W(p1 + co::kPlayerStateObject);
+        g.M.S(p1State + co::kStateIsJumpSub, p1Sub);
+
+        // Establish grounded safe ground for P1 at (100, 0, 0).
+        g.M.SV(g.Trans(p1), {100.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop, {100.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.Frame();
+
+        // Put P2 in a Death/Rescue bubble and inject leftover -35 pit-fall velocity + no-collide byte!
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        CHECK(r.H.State() == co::P2State::Hidden);
+        const uint32_t p2Pose = g.M.W(p2 + co::kActorPoseKeeper);
+        g.M.SV(p2Pose + co::kPoseVelocity, {0.0F, -35.0F, 0.0F});
+        g.M.SV(p2Prop + co::kPropVelocity, {0.0F, -35.0F, 0.0F});
+        g.M.S(p2 + (co::kActorNoCollideFlag & ~3U), 0x00010000U); // +0x56 = 1
+        g.M.S(g.M.W(g.M.W(p2 + co::kPlayerStateObject) + 0x10U) + 0x04U, 1U);
+
+        g.Frames(35);
+        // Walking uphill while grounded (vel.y = 0, !IsStateJump) right through bubble position
+        // MUST NOT accidentally touch-pop!
+        const sc::Vec3 bub = r.H.BubblePos();
+        g.M.SV(g.Trans(p1), {bub.x, bub.y - 55.0F, bub.z});
+        g.M.SV(p1Prop, {bub.x, bub.y - 55.0F, bub.z});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+
+        // Move P1 back to safe ground (100, 0, 0), then jump mid-air over void (300, 120, 0):
+        // P2 button-pop falls back to P1's safe ground (100, 24, 0), zeroes BOTH velocities,
+        // clears +0x56 & dead counter, and calls Collider::reset after makeActorAlive!
+        g.M.SV(g.Trans(p1), {100.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop, {100.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.Frame();
+        g.M.SV(g.Trans(p1), {300.0F, 120.0F, 0.0F});
+        g.M.SV(p1Prop, {300.0F, 120.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 12.0F, 0.0F}); // mid-air!
+        g.M.S(p1State + co::kStateIsJumpFlag1, 1U);
+        g.M.S(p1Sub + co::kStateIsJumpFlag2, 1U);
+        const uint64_t resetsBefore = g.ColliderResetCalls;
+        r.H.SetPort1({0x1U, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        CHECK(r.H.State() == co::P2State::Active);
+        CHECK(Near(g.Pos(p2), {100.0F, 24.0F, 0.0F}, 0.5F));
+        CHECK(Near(g.M.V(p2Pose + co::kPoseVelocity), {0.0F, 0.0F, 0.0F}, 0.001F));
+        CHECK(Near(g.M.V(p2Prop + co::kPropVelocity), {0.0F, 0.0F, 0.0F}, 0.001F));
+        CHECK(((g.M.W(p2 + (co::kActorNoCollideFlag & ~3U)) >> 16U) & 0xFFU) == 0U);
+        CHECK(g.M.W(g.M.W(g.M.W(p2 + co::kPlayerStateObject) + 0x10U) + 0x04U) == 0U);
+        CHECK(g.ColliderResetCalls == resetsBefore + 1U &&
+              g.LastColliderReset == g.M.W(p2 + co::kActorCollider) && Clean(g));
+    }
+
+    // 2. Double-death (-2 total):
+    //    (a) P2 dies from enemy hit (deferred charge, in Death Bubble), then P1 dies -> P2's life deducted!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        g.SetLives(5);
+        g.M.S(g.M.W(p2 + co::kPlayerStateObject) + 8U, 1U); // P2 dies from enemy hit
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && g.Lives() == 5);
+        // Now P1 dies too (before P2 pops): P2's uncharged death deducts 1 life immediately (5->4);
+        // SM3DL's native P1 miss deducts the 2nd life (4->3) -> -2 total, zero double charge!
+        g.M.S(g.M.W(g.M.W(p1 + co::kPlayerStateObject) + 0x10U) + 0x04U, 1U);
+        g.Frames(3);
+        CHECK(g.Lives() == 4 && r.H.Stats().LivesCharged == 1U && Clean(g));
+    }
+    //    (b) P1 dies from enemy hit (deferred charge, in Death Bubble), then P2 dies -> P1's life deducted!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        g.SetLives(5);
+        const uint32_t p1Holder = g.M.W(p1 + co::kPlayerStateHolder);
+        const uint32_t figDir = g.Alloc(8U);
+        const uint32_t recvSensor = g.Alloc(16U);
+        g.M.S(figDir, co::kFigureMini);
+        g.M.S(p1Holder + co::kStateHolderFigureDirector, figDir);
+        g.M.S(recvSensor + 4U, 1U);
+        uint32_t regs[16]{};
+        regs[0] = p1;
+        regs[1] = co::kMsgEnemyAttack;
+        regs[3] = recvSensor;
+        regs[14] = 0x00100600U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV5Receive), regs, g.M, &next));
+        g.Frame();
+        CHECK(r.H.Player1Bubbled() && g.Lives() == 5);
+        // P2 dies while P1 is dead-bubbled -> P1's uncharged death is deducted once (5->4)!
+        g.M.S(g.M.W(g.M.W(p2 + co::kPlayerStateObject) + 0x10U) + 0x04U, 1U);
+        g.Frame();
+        CHECK(!r.H.Player1Bubbled() && g.Lives() == 4 && r.H.Stats().LivesCharged == 1U && Clean(g));
+    }
+
+    // 3. Addendum #3: CameraBasisReturnPc NEVER populates or overwrites mLastCam* / mCamValid!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        r.H.Update(g.M);
+        CHECK(!r.H.HudSnapshot().CamValid);
+        g.M.SV(g.BasisCam + co::kLookAtPos, {999.0F, 888.0F, 777.0F});
+        g.M.SV(g.BasisCam + co::kLookAtAt, {111.0F, 222.0F, 333.0F});
+        g.M.SV(g.BasisCam + co::kLookAtUp, {0.0F, 1.0F, 0.0F});
+        g.CallVirtual(g.BasisCam, co::kVtCalcView, {}, b.CameraBasisReturnPc);
+        r.H.Update(g.M);
+        CHECK(!r.H.HudSnapshot().CamValid);
+        // MainCam populates mLastCam* / mCamValid; a subsequent BasisCam call does NOT overwrite them!
+        g.M.SV(g.MainCam + co::kLookAtPos, {10.0F, 20.0F, 30.0F});
+        g.M.SV(g.MainCam + co::kLookAtAt, {1.0F, 2.0F, 3.0F});
+        g.M.SV(g.MainCam + co::kLookAtUp, {0.0F, 1.0F, 0.0F});
+        g.CallVirtual(g.MainCam, co::kVtCalcView, {}, b.CameraMainReturnPc);
+        r.H.Update(g.M);
+        const sc::Vec3 mainEye = r.H.HudSnapshot().CamEye;
+        const sc::Vec3 mainTarget = r.H.HudSnapshot().CamTarget;
+        CHECK(r.H.HudSnapshot().CamValid && mainEye.x < 200.0F && mainTarget.x < 100.0F);
+        g.M.SV(g.BasisCam + co::kLookAtPos, {5000.0F, 4000.0F, 3000.0F});
+        g.M.SV(g.BasisCam + co::kLookAtAt, {2000.0F, 1000.0F, 500.0F});
+        g.CallVirtual(g.BasisCam, co::kVtCalcView, {}, b.CameraBasisReturnPc);
+        r.H.Update(g.M);
+        CHECK(Near(r.H.HudSnapshot().CamEye, mainEye, 0.001F) &&
+              Near(r.H.HudSnapshot().CamTarget, mainTarget, 0.001F) && Clean(g));
+    }
+}
+
+// Build 5: Active bind (+0x8C) vs permanent PlayerBind* (+0x94), and HandlePlayerInteraction gating.
+void TestBuild5ActiveBindAndInteractionGate(const co::CoopBuild& b) {
+    // 1. Permanent non-null [actor + 0x94] (kPlayerBinder) MUST NOT falsely mark P1 as bound
+    //    or pin P1 camera lead forever!
+    {
+        co::HookConfig cfg = ModelConfig();
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t permBindP1 = g.SceneAlloc(0x20U);
+        const uint32_t permBindP2 = g.SceneAlloc(0x20U);
+        g.M.S(p1 + co::kPlayerBinder, permBindP1); // permanent non-null pointer allocated in init
+        g.M.S(p2 + co::kPlayerBinder, permBindP2);
+        g.M.S(p1 + co::kPlayerBindRecvSensor, 0U); // NOT actively bound (+0x8C == 0)
+        g.M.S(p2 + co::kPlayerBindRecvSensor, 0U);
+        // P2 moves far ahead while P1 stands still -> P1 MUST rescue-bubble (not falsely pinned as leader!).
+        r.H.SetPort1({0U, 1.0F, 0.0F});
+        g.M.SV(g.Trans(p2), g.Pos(p1) + sc::Vec3{60.0F, 0.0F, 0.0F});
+        g.Frames(3);
+        CHECK(r.H.Player1Bubbled() && r.H.CurrentBubbleReason() == co::BubbleReason::Rescue && Clean(g));
+    }
+
+    // 2. HandlePlayerInteraction (solid bump AND head-bounce) is strictly gated off whenever
+    //    EITHER player has active bind [actor + 0x8C] != 0U!
+    {
+        co::HookConfig cfg{};
+        cfg.EnablePlayerInteraction = true;
+        cfg.ReviveGraceSteps = 0U;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p1Prop = g.SceneAlloc(0x40U);
+        const uint32_t p2Prop = g.SceneAlloc(0x40U);
+        const uint32_t p1Trig = g.SceneAlloc(0x10U);
+        g.M.S(g.M.W(p1 + co::kPlayerStateHolder) + co::kStateHolderProp, p1Prop);
+        g.M.S(g.M.W(p2 + co::kPlayerStateHolder) + co::kStateHolderProp, p2Prop);
+        g.M.S(g.M.W(p1 + co::kPlayerStateHolder) + co::kStateHolderTrigger, p1Trig);
+
+        // Stand overlapping at pipe mouth while P1 is actively bound (+0x8C != 0): ZERO push-out!
+        const uint32_t recvSensor = g.SceneAlloc(0x10U);
+        g.M.S(p1 + co::kPlayerBindRecvSensor, recvSensor);
+        g.M.SV(g.Trans(p1), {100.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop, {100.0F, 0.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {110.0F, 0.0F, 0.0F});
+        g.M.SV(p2Prop, {110.0F, 0.0F, 0.0F});
+        g.Frame();
+        CHECK(r.H.Stats().PlayerBumps == 0U && Near(g.Pos(p1), {100.0F, 0.0F, 0.0F}, 0.01F));
+
+        // While P2 is actively bound (+0x8C != 0), P1 falling onto P2's head MUST NOT bounce!
+        g.M.S(p1 + co::kPlayerBindRecvSensor, 0U);
+        g.M.S(p2 + co::kPlayerBindRecvSensor, recvSensor);
+        g.M.SV(g.Trans(p1), {110.0F, 80.0F, 0.0F});
+        g.M.SV(p1Prop, {110.0F, 80.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, -14.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {110.0F, 0.0F, 0.0F});
+        g.M.SV(p2Prop, {110.0F, 0.0F, 0.0F});
+        g.M.SV(p2Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.Frame();
+        CHECK(r.H.Stats().PlayerBounces == 0U && g.M.W(p1Trig) == 0U);
+
+        // Unbind P2 -> now interaction resumes cleanly!
+        g.M.S(p2 + co::kPlayerBindRecvSensor, 0U);
+        g.Frame();
+        CHECK(r.H.Stats().PlayerBounces == 1U && (g.M.W(p1Trig) & (1U << co::kTriggerTrampleBit)) != 0U && Clean(g));
+    }
+}
+
+// Build 5: Equal P1 & P2 Dokan / DokanWorldWarp / WarpCube / WarpDoor + mutex + CameraArea + bring-along.
+void TestBuild5EqualWarpPipesDoorsAndBoxes(const co::CoopBuild& b) {
+    // 1. All 4 warp actors accept BOTH P1 and P2, enforce mutex, scope P2 receiveMsg & movement,
+    //    keep [App+0x5C] = mP2 during CameraDirector while P2 warps, snap P1 with zeroVelocity +
+    //    safe side offset, clear Dokan mTouchTimer (+0xB4), set cooldown, and restore [App+0x5C] = mP1.
+    {
+        co::HookConfig cfg{};
+        cfg.EnablePlayerInteraction = true;
+        cfg.ReviveOffsetX = 0.0F;
+        cfg.WarpSideOffset = 88.0F;
+        cfg.WarpCooldownSteps = 20U;
+        cfg.P1WarpStepDistance = 400.0F;
+        cfg.WarpBringAlongDistance = 350.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t shadow = r.H.Shadow();
+        const uint32_t p1Binder = g.SceneAlloc(0x20U);
+        const uint32_t p2Binder = g.SceneAlloc(0x20U);
+        const uint32_t p1Sensor = g.SceneAlloc(0x40U);
+        const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+        const uint32_t p1Prop = g.SceneAlloc(0x40U);
+        g.M.S(p1 + co::kPlayerBinder, p1Binder);
+        g.M.S(p2 + co::kPlayerBinder, p2Binder);
+        g.M.S(p1Sensor + co::kSensorHostActor, p1);
+        g.M.S(p2Sensor + co::kSensorHostActor, p2);
+        g.M.S(g.M.W(p1 + co::kPlayerStateHolder) + co::kStateHolderProp, p1Prop);
+
+        const uint32_t dokan = g.MakeObject(b.DokanReceiveMsg.Slot);
+        const uint32_t worldPipe = g.MakeObject(b.DokanWorldWarpReceiveMsg.Slot);
+        const uint32_t warpCube = g.MakeObject(b.WarpCubeReceiveMsg.Slot);
+        const uint32_t warpDoor = g.MakeObject(b.WarpDoorReceiveMsg.Slot);
+
+        // P2 enters Dokan: receiveMsg scopes to P2, binds P2 (+0x60 & +0x8C), and leaves [App+0x5C] = mP2!
+        g.M.S(dokan + co::kDokanTouchTimer, 3U);
+        CHECK(g.CallVirtual(dokan, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, dokan}) == 1U);
+        CHECK(g.M.W(dokan + kObjBound) == p2);
+        CHECK(g.M.W(dokan + co::kDokanBinder) == p2Binder &&
+              g.M.W(p2 + co::kPlayerBindRecvSensor) == dokan);
+        CHECK(g.M.W(g.App + co::kAppPlayerActor) == p2);
+
+        // Mutex blocks P1 from entering Dokan (or WarpCube) while P2 is bound!
+        for (uint32_t msg : {co::kMsgPlayerFloorTouch, co::kMsgPlayerWallTouch, co::kMsgPlayerDokanAsk,
+                             co::kGrabAskMessageId, co::kGrabMessageId}) {
+            CHECK(g.CallVirtual(dokan, co::kVtReceiveMsg, {msg, p1Sensor, dokan}) == 0U);
+            CHECK(g.CallVirtual(warpCube, co::kVtReceiveMsg, {msg, p1Sensor, warpCube}) == 0U);
+        }
+
+        // Dokan::movement runs scoped to P2 (Pad = mShadow, Player = mP2)!
+        g.CallVirtual(dokan, co::kVtMovement, {});
+        CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2 && r.H.Scope().Depth() == 0U);
+        CHECK(g.M.W(g.App + co::kAppPlayerActor) == p2); // stays mP2 for CameraDirector!
+
+        // Also verify DokanWorldWarp uses +0x64 (NOT +0x60!), WarpCube +0x60, WarpDoor +0x60.
+        g.M.S(worldPipe + co::kDokanWorldWarpBinder, p2Binder);
+        g.LastClimbPad = 0U;
+        g.LastClimbPlayer = 0U;
+        g.CallVirtual(worldPipe, co::kVtMovement, {});
+        CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2);
+        g.M.S(worldPipe + co::kDokanWorldWarpBinder, 0U);
+
+        g.M.S(warpCube + co::kWarpCubeBinder, p2Binder);
+        g.LastClimbPad = 0U;
+        g.CallVirtual(warpCube, co::kVtMovement, {});
+        CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2);
+        g.M.S(warpCube + co::kWarpCubeBinder, 0U);
+
+        g.M.S(warpDoor + co::kWarpDoorBinder, p2Binder);
+        g.LastClimbPad = 0U;
+        g.CallVirtual(warpDoor, co::kVtMovement, {});
+        CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2);
+        g.M.S(warpDoor + co::kWarpDoorBinder, 0U);
+
+        // Re-anchor active warp object on dokan and teleport P2 > 400u into destination room!
+        g.CallVirtual(dokan, co::kVtMovement, {});
+        g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop, {0.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {12.0F, -20.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {10.0F, 0.0F, 0.0F});
+        g.Frame(); // establish track pos
+        const sc::Vec3 dest{1000.0F, 0.0F, 0.0F};
+        g.M.SV(g.Trans(p2), dest);
+        g.M.S(dokan + co::kDokanBinder, 0U);
+        g.M.S(p2 + co::kPlayerBindRecvSensor, 0U);
+        g.Frames(2);
+        // P1 snapped to safe side-offset beside P2 with zero velocity, Dokan +0xB4 cleared,
+        // [App+0x5C] restored to mP1, and cooldown blocks immediate re-entry & bump!
+        CHECK(r.H.Stats().Warped == 1U);
+        CHECK(std::fabs(g.Pos(p1).x - dest.x) >= 60.0F && std::fabs(g.Pos(p1).x - dest.x) <= 100.0F);
+        CHECK(Near(g.M.V(p1Prop + co::kPropVelocity), {0.0F, 0.0F, 0.0F}, 0.001F));
+        CHECK(g.M.W(dokan + co::kDokanTouchTimer) == 0U);
+        CHECK(g.M.W(g.App + co::kAppPlayerActor) == p1);
+        CHECK(g.CallVirtual(dokan, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, dokan}) == 0U);
+        // After 20-step cooldown expires, P1 can enter Dokan normally.
+        g.Frames(21);
+        CHECK(g.CallVirtual(dokan, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, dokan}) == 1U);
+        CHECK(g.M.W(dokan + kObjBound) == p1 && Clean(g));
+    }
+
+    // 2. Bubbled partner bring-along: P1 bubbled -> P2 enters Dokan & warps > 400u ->
+    //    P1 STAYS bubbled, bubble relocates immediately to P2 destination + torsoOff (66.0F),
+    //    and [App+0x5C] stays mP2!
+    {
+        co::HookConfig cfg{};
+        cfg.WarpLeaderJumpDistance = 400.0F;
+        cfg.WarpBringAlongDistance = 350.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p2Binder = g.SceneAlloc(0x20U);
+        const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+        g.M.S(p2 + co::kPlayerBinder, p2Binder);
+        g.M.S(p2Sensor + co::kSensorHostActor, p2);
+        const uint32_t dokan = g.MakeObject(b.DokanReceiveMsg.Slot);
+        g.HwBits = co::kGameBubbleChordMask;
+        g.Frame();
+        g.HwBits = 0U;
+        CHECK(r.H.Player1Bubbled() && g.M.W(g.App + co::kAppPlayerActor) == p2);
+        g.M.SV(g.Trans(p2), {0.0F, 0.0F, 0.0F});
+        CHECK(g.CallVirtual(dokan, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, dokan}) == 1U);
+        g.Frame();
+        sc::Vec3 afterReloc{};
+        g.AfterCamera = [&] { afterReloc = r.H.BubblePos(); };
+        g.M.SV(g.Trans(p2), {1200.0F, 100.0F, 0.0F});
+        g.M.S(dokan + co::kDokanBinder, 0U);
+        g.M.S(p2 + co::kPlayerBindRecvSensor, 0U);
+        g.Frame();
+        g.AfterCamera = nullptr;
+        CHECK(r.H.Player1Bubbled() && g.M.W(g.App + co::kAppPlayerActor) == p2);
+        CHECK(std::fabs(afterReloc.x - 1200.0F) < 0.01F &&
+              std::fabs(afterReloc.y - 184.0F) < 0.01F);
+        CHECK(sc::Length(r.H.BubblePos() - sc::Vec3{1200.0F, 184.0F, 0.0F}) < 65.0F && Clean(g));
+    }
+}
+
+// Build 5: Reserve item requester routing + SeRequestVt fix + O(1) cached Mario/Luigi voice routing.
+void TestBuild5ReserveItemAndCachedVoices(const co::CoopBuild& b) {
+    // 1. Verify exact SeRequestVt across all 3 builds.
+    if (b.AppPtr == co::kCoopBuilds[2].AppPtr) {
+        CHECK(b.SeRequestVt == 0x003D5410U);
+    } else {
+        CHECK(b.SeRequestVt == 0x003D61D8U);
+    }
+
+    // 2. OnItemStockWait scopes [App+0x5C] = mP2 when CoopReserveItemRequester() == 2,
+    //    restores [App+0x5C] = mP1 on return, and clears requester when stock is consumed.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t nrvObj = g.SceneAlloc(0x10U);
+        const uint32_t keeper = g.SceneAlloc(0x10U);
+        g.M.S(nrvObj, b.ItemStockNrvWait.Slot); // vtable + 0 is execute!
+
+        // Requester == 1 (P1): [App+0x5C] remains P1.
+        StarboardCtr::SetCoopReserveItemRequester(1U);
+        g.LastItemStockPlayer = 0U;
+        g.CallVirtual(nrvObj, 0x00U, {keeper});
+        CHECK(g.LastItemStockPlayer == p1 && g.M.W(g.App + co::kAppPlayerActor) == p1);
+
+        // Requester == 2 (P2) + stock consumed (keeper+8 != 0): scoped to P2 and cleared to 0!
+        StarboardCtr::SetCoopReserveItemRequester(2U);
+        g.M.S(keeper + co::kKeeperNextNerve, 0U);
+        g.ItemStockConsumeNerve = 0x003F10D8U;
+        g.LastItemStockPlayer = 0U;
+        g.CallVirtual(nrvObj, 0x00U, {keeper});
+        CHECK(g.LastItemStockPlayer == p2 && g.M.W(g.App + co::kAppPlayerActor) == p1);
+        CHECK(StarboardCtr::CoopReserveItemRequester() == 0U && r.H.Scope().Depth() == 0U);
+
+        // When P2 is hidden/bubbled, requester == 2 does NOT scope to dead P2!
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({});
+        CHECK(r.H.State() == co::P2State::Hidden);
+        StarboardCtr::SetCoopReserveItemRequester(2U);
+        g.LastItemStockPlayer = 0U;
+        g.CallVirtual(nrvObj, 0x00U, {keeper});
+        CHECK(g.LastItemStockPlayer == p1);
+        StarboardCtr::SetCoopReserveItemRequester(0U);
+        CHECK(Clean(g));
+    }
+
+    // 3. Cached O(1) emitter lookup (i < 7U, invalidates on mActiveIndex change) + Mario
+    //    defensive zero write to [r[1] + 0x14U] (= [SeRequest + 0x28]).
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+
+        auto makeSeKeeper = [&](uint32_t emitter) {
+            const uint32_t seKeeper = g.SceneAlloc(0x20U);
+            const uint32_t eh = g.SceneAlloc(0x10U);
+            const uint32_t arr = g.SceneAlloc(0x10U);
+            const uint32_t wrapper = g.SceneAlloc(0x10U);
+            g.M.S(wrapper, emitter);
+            g.M.S(arr, wrapper);
+            g.M.S(eh, 1U);
+            g.M.S(eh + 0x08U, arr);
+            g.M.S(seKeeper + co::kSeKeeperEmitterHolder, eh);
+            return seKeeper;
+        };
+        const uint32_t mh1 = g.SceneAlloc(0x40U);
+        const uint32_t mh2 = g.SceneAlloc(0x40U);
+        const uint32_t mdl1 = g.SceneAlloc(0x60U);
+        const uint32_t mdl2a = g.SceneAlloc(0x60U);
+        const uint32_t mdl2b = g.SceneAlloc(0x60U);
+        const uint32_t eP1 = g.SceneAlloc(0x10U);
+        const uint32_t eP2a = g.SceneAlloc(0x10U);
+        const uint32_t eP2b = g.SceneAlloc(0x10U);
+        g.M.S(mdl1 + co::kActorSeKeeper, makeSeKeeper(eP1));
+        g.M.S(mdl2a + co::kActorSeKeeper, makeSeKeeper(eP2a));
+        g.M.S(mdl2b + co::kActorSeKeeper, makeSeKeeper(eP2b));
+        g.M.S(mh1 + co::kModelHolderArray, mdl1);
+        g.M.S(mh2 + co::kModelHolderArray, mdl2a);
+        g.M.S(p1 + co::kPlayerModelHolder, mh1);
+        g.M.S(p2 + co::kPlayerModelHolder, mh2);
+
+        const uint32_t marioTblObj = g.SceneAlloc(0x10U);
+        const uint32_t luigiTblObj = g.SceneAlloc(0x10U);
+        g.M.S(marioTblObj, b.MarioVoiceApply.Slot - 0x08U);
+        g.M.S(luigiTblObj, b.LuigiVoiceApply.Slot - 0x08U);
+
+        const uint32_t req = g.SceneAlloc(0x40U);
+        g.M.S(req, b.SeRequestVt);
+
+        // Mario path defensively zeroes [SeRequest + 0x28] (= [r1 + 0x14])!
+        g.M.S(req + co::kSeRequestEmitterOff, eP1);
+        g.M.S(req + co::kSeRequestPlayParamOff + 0x14U, 0xDEADBEEFU);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(luigiTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 0U &&
+              g.M.W(req + co::kSeRequestPlayParamOff + 0x14U) == 0U);
+
+        // Luigi path routes via cached emitter; power-up model index change (+0x2C) refreshes cache!
+        g.M.S(req + co::kSeRequestEmitterOff, eP2a);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(marioTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 1U);
+
+        // Add model slot 1 and bump mActiveIndex (+0x2C = 1) -> cache rebuilds and finds eP2b!
+        g.M.S(mh2 + co::kModelHolderArray + 4U, mdl2b);
+        g.M.S(mh2 + co::kModelHolderActiveIndex, 1U);
+        g.M.S(req + co::kSeRequestEmitterOff, eP2b);
+        g.LuigiVoiceApplyCalls = 0U;
+        g.CallVirtual(marioTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        CHECK(g.LuigiVoiceApplyCalls == 1U && Clean(g));
+    }
+}
+
+// Build 6: Trampoline/BlockNote mutex & non-warp bind, Rope/Pole/Tree receiveMsg scoping,
+// native P2 Pause Controller0 joystick merge, 3D World dual-player GoalPole grace window,
+// Telescope SixAxis motion owner port, P2 CrouchJumpBuffer, and persistent P2-only DSP haptics.
+void TestBuild6CoopFixes(const co::CoopBuild& b) {
+    // 1. Native P2 Pause Controller0 merge (stick + D-pad + buttons routed into Controller0::sample).
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        g.SetSceneNerve(b.CourseNervePlay + 0x10U); // Pause nerve
+        g.HwBits = 0U;
+        r.H.SetPort1({0x1U, 0.0F, -0.85F}); // P2 holds stick Down + A
+        g.Frame();
+        const uint32_t c0Hold = g.M.W(g.Real + co::kCtrlHold);
+        CHECK((c0Hold & 0x200001U) == 0x200001U); // Circle Pad Down (0x200000) + A (0x1)
+        CHECK(Near(g.M.F(g.Real + co::kCtrlStickY), -0.85F, 0.01F));
+        // Resume play: P2 no longer merges into Controller0.
+        g.SetSceneNerve(b.CourseNervePlay);
+        r.H.SetPort1({0x1U, 0.0F, -0.85F});
+        g.Frame();
+        CHECK(g.M.W(g.Real + co::kCtrlHold) == 0U && Clean(g));
+    }
+
+    // 2. P2 running Long Jump 1-step CrouchJumpBuffer (ZL/L + A together while running & grounded).
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t sh = r.H.Shadow();
+        r.H.SetPort1({0x2001U, 0.9F, 0.0F}); // L + A rising together while running
+        g.Frame();
+        CHECK(g.M.W(sh + co::kCtrlHold) == 0x2000U); // step 0: crouch enters first
+        r.H.SetPort1({0x2000U, 0.9F, 0.0F});
+        g.Frame();
+        CHECK((g.M.W(sh + co::kCtrlHold) & 0x2001U) == 0x2001U); // step 1: buffered A fires Long Jump!
+        // Single L tap is NEVER delayed!
+        r.H.SetPort1({0U, 0.0F, 0.0F});
+        g.Frame();
+        r.H.SetPort1({0x2000U, 0.9F, 0.0F});
+        g.Frame();
+        CHECK(g.M.W(sh + co::kCtrlHold) == 0x2000U && Clean(g));
+    }
+
+    // 3. GoalPole (ALL builds including KR!): P2 grab + 2.5s grace window + best-height merge.
+    {
+        co::HookConfig cfg = ModelConfig();
+        cfg.Framing.LeashDistance = 2300.0F;
+        cfg.MaxVerticalSep = 760.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p1Binder = g.SceneAlloc(0x20U);
+        const uint32_t p2Binder = g.SceneAlloc(0x20U);
+        const uint32_t p1Sensor = g.SceneAlloc(0x40U);
+        const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+        g.M.S(p1 + co::kPlayerBinder, p1Binder);
+        g.M.S(p2 + co::kPlayerBinder, p2Binder);
+        g.M.S(p1Sensor + co::kSensorHostActor, p1);
+        g.M.S(p2Sensor + co::kSensorHostActor, p2);
+        const uint32_t pole = g.MakeObject(b.GoalPoleReceiveMsg.Slot);
+        const uint32_t polePose = g.SceneAlloc(0x40U);
+        g.M.S(pole + co::kActorPoseKeeper, polePose);
+        g.M.SV(polePose + co::kPoseTrans, {500.0F, 0.0F, 0.0F});
+        g.M.SV(g.Trans(p1), {400.0F, 0.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {500.0F, 320.0F, 0.0F}); // P2 hits the TOP of GoalPole!
+
+        // P2 hits GoalPole while P1 is nearby -> enters 2.5s grace window (returns 0 so P1 can jump too).
+        CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, pole}) == 0U);
+        g.Frames(10);
+        // P1 jumps onto pole at lower Y=120 -> takes max(320, 120) = 320 and commits immediately!
+        g.M.SV(g.Trans(p1), {500.0F, 120.0F, 0.0F});
+        CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, pole}) == 1U);
+        CHECK(Near(g.Pos(p1).y, 320.0F, 0.1F) && Clean(g));
+    }
+
+    // 4. EU/NA-specific Build 6 hooks: Trampoline mutex + non-warp bind, Rope/TreeA receiveMsg scoping,
+    //    Telescope SetCoopMotionOwnerPort, and PlayerSeStartSe persistent P2-only DSP haptic routing.
+    if (b.TrampolineReceiveMsg.Slot != 0U) {
+        Rig r(b);
+        Guest& g = r.G;
+        uint8_t lastMask = 0U;
+        r.H.SetHapticMaskCallback(
+            [](uint8_t mask, void* ctx) noexcept { *static_cast<uint8_t*>(ctx) = mask; }, &lastMask);
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t shadow = r.H.Shadow();
+        const uint32_t p1Binder = g.SceneAlloc(0x20U);
+        const uint32_t p2Binder = g.SceneAlloc(0x20U);
+        const uint32_t p1Sensor = g.SceneAlloc(0x40U);
+        const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+        g.M.S(p1 + co::kPlayerBinder, p1Binder);
+        g.M.S(p2 + co::kPlayerBinder, p2Binder);
+        g.M.S(p1Sensor + co::kSensorHostActor, p1);
+        g.M.S(p2Sensor + co::kSensorHostActor, p2);
+
+        // Trampoline mutex + control scoping + non-warp bind (NEVER teleports partner on jump off!).
+        const uint32_t tramp = g.MakeObject(b.TrampolineReceiveMsg.Slot);
+        g.M.S(tramp + co::kTrampolineTouchTimer, 3U);
+        (void)g.CallVirtual(tramp, co::kVtReceiveMsg, {co::kMsgPlayerFloorTouch, p2Sensor, tramp});
+        CHECK(g.M.W(tramp + kObjMsgs) == 1U);
+        (void)g.CallVirtual(tramp, co::kVtReceiveMsg, {co::kMsgPlayerFloorTouch, p1Sensor, tramp});
+        CHECK(g.M.W(tramp + kObjMsgs) == 1U); // P1 FloorTouch blocked while P2 owns trampoline!
+        CHECK(g.CallVirtual(tramp, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, tramp}) == 1U);
+        g.M.S(tramp + co::kTrampolineBinder, p2Binder);
+        // P1 attempting to bind the occupied Trampoline is strictly rejected (zero softlock!).
+        CHECK(g.CallVirtual(tramp, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, tramp}) == 0U);
+        // Trampoline::control (+0x4C) reads P2's pad (shadow), NOT P1's pad!
+        g.LastClimbPad = 0U;
+        g.CallVirtual(tramp, 0x4CU, {});
+        CHECK(g.LastClimbPad == shadow && g.LastClimbPlayer == p2);
+        // P2 bound on Trampoline does NOT trigger WarpBringAlong when exiting bind!
+        g.M.S(p2 + co::kPlayerBindRecvSensor, p2Sensor);
+        g.M.SV(g.Trans(p2), {600.0F, 200.0F, 0.0F});
+        g.Frame();
+        g.M.S(p2 + co::kPlayerBindRecvSensor, 0U);
+        g.M.S(tramp + co::kTrampolineBinder, 0U);
+        g.Frames(2);
+        CHECK(r.H.Stats().Warped == 0U);
+
+        // Rope & TreeA receiveMsg scope to P2 so getPlayerVelocity()/isOnGround() read P2, not P1!
+        const uint32_t rope = g.MakeObject(b.RopeReceiveMsg.Slot);
+        CHECK(g.CallVirtual(rope, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, rope}) == 1U);
+        CHECK(g.M.W(rope + kObjBound) == p2);
+        g.M.S(rope + co::kRopeBinder, p2Binder);
+        CHECK(g.CallVirtual(rope, co::kVtReceiveMsg, {co::kGrabAskMessageId, p1Sensor, rope}) == 0U);
+
+        const uint32_t tree = g.MakeObject(b.TreeAReceiveMsg.Slot);
+        CHECK(g.CallVirtual(tree, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, tree}) == 1U);
+        CHECK(g.M.W(tree + kObjBound) == p2);
+
+        // Telescope receiveMsg sets SixAxis motion owner port to 1 for P2 and resets to 0 on exit!
+        const uint32_t scope = g.MakeObject(b.TelescopeReceiveMsg.Slot);
+        CHECK(g.CallVirtual(scope, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, scope}) == 1U);
+        CHECK(StarboardCtr::CoopMotionOwnerPort() == 1U);
+        g.M.S(scope + co::kTelescopeBinder, 0U);
+        g.CallVirtual(scope, co::kVtMovement, {});
+        CHECK(StarboardCtr::CoopMotionOwnerPort() == 0U);
+
+        // PlayerSeStartSe: P2-only SE keeps persistent DSP haptic mask = 2U AFTER ScopeP2 exits!
+        const uint32_t p1Se = g.SceneAlloc(0x20U);
+        const uint32_t p2Se = g.SceneAlloc(0x20U);
+        g.M.S(p1Se, b.PlayerSeStartSe.Slot - co::kSeKeeperStartSeSlot);
+        g.M.S(p2Se, b.PlayerSeStartSe.Slot - co::kSeKeeperStartSeSlot);
+        g.M.S(p1 + co::kPlayerSeKeeper, p1Se);
+        g.M.S(p2 + co::kPlayerSeKeeper, p2Se);
+        g.CallVirtual(p2Se, co::kSeKeeperStartSeSlot, {0U});
+        CHECK(r.H.Scope().Depth() == 0U && lastMask == 2U);
+        g.CallVirtual(p1Se, co::kSeKeeperStartSeSlot, {0U});
+        CHECK(lastMask == 3U && Clean(g));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -3844,6 +5905,24 @@ int main() {
         {"no Player 1 bubble once the course left play", TestNoPlayer1BubbleOutOfPlay},
         {"requests that meet in one frame", TestRequestsInOneFrame},
         {"character flag after a load", TestCharacterFlagAfterLoad},
+        {"climb objects scope P2", TestClimbObjectsScopeP2},
+        {"simultaneous Mario & Luigi voices and safety", TestSimultaneousVoicesAndSafety},
+        {"pit death and no join/rescue invuln", TestPitDeathAndNoJoinRescueInvuln},
+        {"world map P2 partner follow", TestWorldMapPartnerFollow},
+        {"vertical leash and pipe bind lead", TestVerticalLeashAndPipeBindLead},
+        {"TreeAChild, Telescope, and pipe filter", TestTreeAChildTelescopeAndPipeFilter},
+        {"Flip-Swap, stage triggers, and cannons", TestFlipSwapStageTriggersAndCannons},
+        {"deferred Mario and Luigi voice routing", TestDeferredVoiceRouting},
+        {"safe respawn, Collider::reset, double death, and CamMain-only",
+         TestSafeRespawnColliderDoubleDeathAndCamMainOnly},
+        {"Build 5: active bind (+0x8C) and interaction gating",
+         TestBuild5ActiveBindAndInteractionGate},
+        {"Build 5: equal warp pipes/doors/boxes, mutex, CameraArea, and bring-along",
+         TestBuild5EqualWarpPipesDoorsAndBoxes},
+        {"Build 5: reserve item requester routing and cached O(1) Mario/Luigi voices",
+         TestBuild5ReserveItemAndCachedVoices},
+        {"Build 6: Trampoline/Rope/Tree/GoalPole/Pause/LongJump/Telescope/Haptics",
+         TestBuild6CoopFixes},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {

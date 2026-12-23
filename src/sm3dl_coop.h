@@ -35,6 +35,11 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kSm3dlCoopRows{{
 [[nodiscard]] sm3dl::coop::CoopHudSnapshot Sm3dlCoopReadHudSnapshot(
     float visualAlpha = 1.0F) noexcept;
 
+// Called on the game thread each time PresentVisualFrame commits a completed
+// guest visual frame into the presentation pipeline so delayed-pipeline 60 Hz
+// bubble/camera overlay interpolation stays locked 1:1 with the presented 3D scene.
+void Sm3dlCoopOnVisualFrameCommitted(bool delayedPipeline) noexcept;
+
 [[nodiscard]] bool Sm3dlCoopHandlesPc(uint32_t pc) noexcept;
 
 bool Sm3dlCoopExecuteHook(uint32_t pc, StarboardCtr::TitleCheatGuestState& state,

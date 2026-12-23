@@ -66,6 +66,45 @@ inline std::vector<co::SlotHook> AllSlots(const co::CoopBuild& b) {
                                 b.PlayerMovement,     b.PlayerAttackSensor, b.PlayerReceiveMsg,
                                 b.LookAtCalcView,     b.LookAtCalcViewSub, b.StageSceneDelete};
     s.insert(s.end(), b.GrabFilter.begin(), b.GrabFilter.end());
+    s.push_back(b.PoleMove);
+    s.push_back(b.RopeMove);
+    s.push_back(b.TreeAMove);
+    if (b.PlayerModelAppear.Slot != 0U) {
+        s.push_back(b.PlayerModelAppear);
+    }
+    if (b.CourseSelectMove.Slot != 0U) {
+        s.push_back(b.CourseSelectMove);
+    }
+    if (b.CourseSelectDtor.Slot != 0U) {
+        s.push_back(b.CourseSelectDtor);
+    }
+    s.push_back(b.TreeAChildUpdate);
+    s.push_back(b.TreeACalcAnim);
+    s.push_back(b.TelescopeMove);
+    s.push_back(b.TelescopeCalcAnim);
+    s.push_back(b.StateIsJump);
+    s.push_back(b.LuigiVoiceApply);
+    s.push_back(b.MarioVoiceApply);
+    s.push_back(b.KillerGeneratorMove);
+    s.push_back(b.DokanMove);
+    s.push_back(b.DokanReceiveMsg);
+    s.push_back(b.DokanWorldWarpMove);
+    s.push_back(b.DokanWorldWarpReceiveMsg);
+    s.push_back(b.WarpCubeMove);
+    s.push_back(b.WarpCubeReceiveMsg);
+    s.push_back(b.WarpDoorMove);
+    s.push_back(b.WarpDoorReceiveMsg);
+    s.push_back(b.ItemStockNrvWait);
+    const co::SlotHook build6[] = {
+        b.RopeReceiveMsg,      b.PoleReceiveMsg,     b.TreeAReceiveMsg,  b.TelescopeReceiveMsg,
+        b.TrampolineMove,      b.TrampolineReceiveMsg, b.TrampolineControl, b.BlockNoteMove,
+        b.BlockNoteReceiveMsg, b.GoalPoleMove,       b.GoalPoleReceiveMsg, b.PlayerSeStartSe,
+    };
+    for (const co::SlotHook& h : build6) {
+        if (h.Slot != 0U) {
+            s.push_back(h);
+        }
+    }
     return s;
 }
 
