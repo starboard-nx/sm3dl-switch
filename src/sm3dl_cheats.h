@@ -94,11 +94,15 @@ struct Sm3dlCheatConfig {
     // Optional Display setting (off by default): keeps the course coin counter
     // visible during gameplay instead of fading out between coin pickups.
     bool AlwaysShowCoins = false;
+    // Optional Controls setting: bypasses 3D Land's built-in 8-way directional
+    // stick snapping by promoting PlayerInput's pre-snap 360-degree world move
+    // vector (+0x1C) into the active move vector (+0x10) right after input update.
+    bool AnalogMovement = false;
     bool Invincible = false;
 
     [[nodiscard]] constexpr bool AnyEnabled() const noexcept {
         return InfiniteLives || FreezeTimer || HideTimer || ReserveItem != 0U ||
-               AlwaysShowCoins || Invincible;
+               AlwaysShowCoins || AnalogMovement || Invincible;
     }
 };
 
@@ -175,6 +179,8 @@ class Sm3dlCheats {
     static constexpr uint32_t kStageResultCountDownPc = 0xFFFF0294U;
     static constexpr uint32_t kStageResultEndPc = 0xFFFF0298U;
     static constexpr uint32_t kCoinCollectKillPc = 0xFFFF029CU;
+    static constexpr uint32_t kHookAnalogPlayerControlPc = 0xFFFF02A0U;
+    static constexpr uint32_t kHookAnalogPostInputPc = 0xFFFF02A4U;
 
     static constexpr uint32_t kStagePollIntervalTicks = 15U;
     static constexpr uint32_t kStageNameRingSlots = 8U;
@@ -219,6 +225,7 @@ class Sm3dlCheats {
 
     struct BuildInfo {
         std::array<std::array<uint32_t, 2>, 8> Words{};
+        uint32_t AppGlobalPtr = kAppGlobalPtr;
         uint32_t PartsMakeActorDeadSlot = 0U;
         uint32_t PartsMakeActorAlivePc = 0U;
         uint32_t PartsMakeActorDeadPc = 0U;
@@ -300,9 +307,15 @@ class Sm3dlCheats {
         uint32_t CoinCollectKillSlot = 0U;
         uint32_t CoinCollectKillOrigPc = 0U;
         uint32_t CoinCollectReceiveMsgKillRetPc = 0U;
+        // PlayerActor::control vtable slot + PlayerActor+0x98 vtable[7] (first
+        // virtual call after PlayerInput::update inside PlayerActor::control).
+        uint32_t PlayerControlSlot = 0U;
+        uint32_t PlayerControlOrigPc = 0U;
+        uint32_t AnalogPostInputSlot = 0U;
+        uint32_t AnalogPostInputOrigPc = 0U;
     };
 
-    static constexpr std::array<BuildInfo, 2> kKnownBuilds{{
+    static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
         // Europe v0 (CTR-P-AREP) and Japan v0 (CTR-P-AREJ).
         {
             {{
@@ -315,6 +328,7 @@ class Sm3dlCheats {
                 {0x0025B5E4U, 0xE3A02063U}, // mov r2, #99          (coin clamp)
                 {0x00138C54U, 0xE1D013FEU}, // ldrsh r1, [r0, #0x3E] (lives)
             }},
+            0x003E23C4U, // getApplication global pointer
             0x003D7994U, // PartsModel::vtable[6] (makeActorDead)
             0x0027EA40U, // LiveActor::makeActorAlive (PartsModel::vtable[4])
             0x0027D250U, // LiveActor::makeActorDead
@@ -392,6 +406,10 @@ class Sm3dlCheats {
             0x003C5B18U, // CoinCollect::kill vtable slot
             0x0027EBF0U, // CoinCollect::kill
             0x0012AB18U, // CoinCollect::receiveMsg return PC after kill()
+            0x003C6874U, // PlayerActor::control vtable slot
+            0x00132704U, // PlayerActor::control
+            0x003CF160U, // PlayerActor+0x98 vtable[7] (post-PlayerInput::update)
+            0x0032CE0CU, // PlayerActor+0x98 vtable[7] original
         },
         // North America v0.3.0 (CTR-P-AREE): code 8 bytes lower, identical globals/vtables.
         {
@@ -405,6 +423,7 @@ class Sm3dlCheats {
                 {0x0025B5DCU, 0xE3A02063U},
                 {0x00138C4CU, 0xE1D013FEU},
             }},
+            0x003E23C4U,
             0x003D7994U,
             0x0027EA38U,
             0x0027D248U,
@@ -482,6 +501,105 @@ class Sm3dlCheats {
             0x003C5B18U,
             0x0027EBE8U,
             0x0012AB10U,
+            0x003C6874U,
+            0x001326FCU,
+            0x003CF160U,
+            0x0032CE04U,
+        },
+        // Korea v0 (CTR-P-AREK), Taiwan v0 (CTR-P-AREW), and China v0 (CTR-N-JREC).
+        {
+            {{
+                {0x0028D6C8U, 0x003E8D30U},
+                {0x00290718U, 0xE59001B0U},
+                {0x0029071CU, 0xE5900020U},
+                {0x0025AFD8U, 0xE5900024U},
+                {0x0025AFB8U, 0xE1C000D4U},
+                {0x0025ACC0U, 0xE5900018U},
+                {0x0025AA4CU, 0xE3A02063U},
+                {0x001391CCU, 0xE1D013FEU},
+            }},
+            0x003E8D30U,
+            0x003D6BD0U,
+            0x0027DE54U,
+            0x0027C888U,
+            0x001590ECU,
+            0x003C54F0U,
+            0x00375280U,
+            0x0018B4B4U,
+            0x00276BECU,
+            0x0011C2F4U,
+            0x00225B60U,
+            0x003761C4U,
+            0x002926F8U,
+            0x00153AD8U,
+            0x0027E278U,
+            0x0027E7A8U,
+            0x00271EC0U,
+            0x0027A540U,
+            0x00272368U,
+            0x001530BCU,
+            0x003F980CU,
+            0x003F9810U,
+            0x003C8594U,
+            0x003C85C4U,
+            0x00152F6CU,
+            0x003C85C8U,
+            0x00152E14U,
+            0x003BE184U,
+            0x00189974U,
+            0x001A0064U,
+            0x003D8EDCU,
+            0x0018B1C0U,
+            0x00153064U,
+            0x003DF84CU,
+            0x003DA8ACU,
+            0x003CBD54U,
+            0x003CBD48U,
+            0x003C8F84U,
+            0x001BE778U,
+            0x00158F64U,
+            0x003F7D44U,
+            0x003F7D4CU,
+            0x003F7D50U,
+            0x003F7D60U,
+            0x002421D0U,
+            0x0028F8D8U,
+            0x0028F888U,
+            0x0027F2B0U,
+            0x00270084U,
+            0x001E8848U,
+            0x0024F308U,
+            0x00261D4CU,
+            0x003B6960U,
+            0x00368210U,
+            0x003B6970U,
+            0x003681B0U,
+            0x003B6980U,
+            0x00368124U,
+            0x003CD898U,
+            0x003F84ACU,
+            0x003F84B0U,
+            0x003F84A4U,
+            0x0012BEA8U,
+            0x003CFB94U,
+            0x0032CB84U,
+            0x00182684U,
+            0x003F7DD8U,
+            0x003CD8ACU,
+            0x003B14A0U,
+            0x0018D278U,
+            0x003B14B0U,
+            0x0036835CU,
+            0x003F7D9CU,
+            0x003B14D0U,
+            0x0036828CU,
+            0x003C4D48U,
+            0x0027E004U,
+            0x0012B0A4U,
+            0x003C5AA4U,
+            0x00132C7CU,
+            0x003CE398U,
+            0x0032B5E0U,
         },
     }};
 
@@ -507,6 +625,7 @@ class Sm3dlCheats {
         bool CoinCounterHookPatched = false;
         bool PropellerEquipHookPatched = false;
         bool InvincibleHookPatched = false;
+        bool AnalogMovementHookPatched = false;
         uint64_t LivesWrites = 0;
         uint64_t TimerWrites = 0;
         uint64_t TimerHideToggles = 0;
@@ -553,7 +672,7 @@ class Sm3dlCheats {
                mStats.TimerLayoutHookPatched || mStats.StageResultHookPatched ||
                mStats.ItemStockLayoutHookPatched ||
                mStats.CoinCounterHookPatched || mStats.PropellerEquipHookPatched ||
-               mStats.InvincibleHookPatched ||
+               mStats.InvincibleHookPatched || mStats.AnalogMovementHookPatched ||
                mTimerHiddenActive || mStageResultHiddenActive ||
                mTimerRestorePending || mStageResultRestorePending ||
                mStagePropellerBladesAlive ||
@@ -585,12 +704,15 @@ class Sm3dlCheats {
         mStats.CoinCounterHookPatched = false;
         mStats.PropellerEquipHookPatched = false;
         mStats.InvincibleHookPatched = false;
+        mStats.AnalogMovementHookPatched = false;
         mBuild = nullptr;
         mLatchedTimerTicks = 0;
         mActiveReserveItem = 0U;
         mLatchedCustomReserveItem = 0U;
         mActiveHideTimer = false;
         mActiveInvincible = false;
+        mActiveAnalogMovement = false;
+        mPendingAnalogPlayer = 0U;
         mTimerHiddenActive = false;
         mStageResultHiddenActive = false;
         mTimerRestorePending = wasLive;
@@ -623,7 +745,7 @@ class Sm3dlCheats {
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kCoinCollectKillPc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kHookAnalogPostInputPc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -663,6 +785,7 @@ class Sm3dlCheats {
         mActiveReserveItem = clampedReserve;
         mActiveHideTimer = config.HideTimer;
         mActiveInvincible = config.Invincible;
+        mActiveAnalogMovement = config.AnalogMovement;
 
         // Arm the lightweight StageInit hook once so mid-course Super Star /
         // Propeller Box toggles work instantly without reloading a course, then
@@ -709,7 +832,7 @@ class Sm3dlCheats {
         // Sync vtable hooks for custom reserve items, persistent HUD sync, timer hiding,
         // always-visible coins, and invincibility.
         SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins,
-                         config.Invincible);
+                         config.Invincible, config.AnalogMovement);
 
         if (!config.AnyEnabled() && mLatchedCustomReserveItem == 0U &&
             !mTimerRestorePending && !mSeenInCourse && !HasActiveGameplayHooks()) {
@@ -765,7 +888,7 @@ class Sm3dlCheats {
                 mTimerRestorePending = false;
                 mStageResultRestorePending = false;
                 SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins,
-                                 config.Invincible);
+                                 config.Invincible, config.AnalogMovement);
             }
             if (mSeenInCourse) {
             // Only clear stage-scoped actors when actually exiting a course
@@ -799,7 +922,7 @@ class Sm3dlCheats {
             mStagePropellerVelPtr = {};
             if (hadLatch) {
                 SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins,
-                                 config.Invincible);
+                                 config.Invincible, config.AnalogMovement);
             }
             }
         }
@@ -911,6 +1034,46 @@ class Sm3dlCheats {
                 }
             }
             return branchTo(mBuild->CoinCollectKillOrigPc);
+        }
+
+        // --- PlayerActor::control + post-PlayerInput::update (360 analog movement) ---
+        // PlayerInput::update computes both the unsnapped 360-degree camera-relative
+        // world move vector (+0x1C..+0x24) and the 8-way snapped vector (+0x10..+0x18).
+        // Recording the active PlayerActor in control() and promoting +0x1C -> +0x10
+        // at the first virtual call immediately after PlayerInput::update gives exact
+        // StickSnapOffArea behaviour everywhere for both P1 and P2 in co-op.
+        if (pc == kHookAnalogPlayerControlPc) {
+            mPendingAnalogPlayer = mActiveAnalogMovement ? state.r[0] : 0U;
+            return branchTo(mBuild->PlayerControlOrigPc);
+        }
+        if (pc == kHookAnalogPostInputPc) {
+            const uint32_t player = mPendingAnalogPlayer;
+            if (mActiveAnalogMovement && IsValidHeapPtr(player)) {
+                uint32_t ownerObj = 0U;
+                if (ReadU32(memory, player + 0x98U, ownerObj) && ownerObj == state.r[0]) {
+                    mPendingAnalogPlayer = 0U;
+                    uint32_t playerInput = 0U;
+                    if (ReadU32(memory, player + 0x78U, playerInput) &&
+                        IsValidHeapPtr(playerInput)) {
+                        uint32_t rx = 0U, ry = 0U, rz = 0U;
+                        if (ReadU32(memory, playerInput + 0x1CU, rx) &&
+                            ReadU32(memory, playerInput + 0x20U, ry) &&
+                            ReadU32(memory, playerInput + 0x24U, rz)) {
+                            (void)WriteHostU32(memory, playerInput + 0x10U, rx);
+                            (void)WriteHostU32(memory, playerInput + 0x14U, ry);
+                            (void)WriteHostU32(memory, playerInput + 0x18U, rz);
+                            float fx = 0.0F, fy = 0.0F, fz = 0.0F;
+                            std::memcpy(&fx, &rx, sizeof(fx));
+                            std::memcpy(&fy, &ry, sizeof(fy));
+                            std::memcpy(&fz, &rz, sizeof(fz));
+                            const float lenSq = fx * fx + fy * fy + fz * fz;
+                            const uint8_t isMove = (lenSq > 0.01F) ? uint8_t{1U} : uint8_t{0U};
+                            (void)WriteU8(memory, playerInput + 0x0CU, isMove);
+                        }
+                    }
+                }
+            }
+            return branchTo(mBuild->AnalogPostInputOrigPc);
         }
 
         // --- PlayerNoDamage::vtable[7] (isNoDamage) ---
@@ -1403,7 +1566,7 @@ class Sm3dlCheats {
             static constexpr std::array<uint8_t, 26> kObjProp{
                 'O','b','j','e','c','t','D','a','t','a','/',
                 'B','l','o','c','k','P','r','o','p','e','l','l','e','r','\0'};
-            // Shift-JIS "アイテムストックモデル" (ItemStock HUD model executor category).
+            // Shift-JIS ItemStock HUD model executor category.
             static constexpr std::array<uint8_t, 23> kExecCat{
                 0x83U, 0x41U, 0x83U, 0x43U, 0x83U, 0x65U, 0x83U, 0x80U,
                 0x83U, 0x58U, 0x83U, 0x67U, 0x83U, 0x62U, 0x83U, 0x4EU,
@@ -1942,13 +2105,37 @@ class Sm3dlCheats {
     }
 
     template <typename Memory>
-    static bool ResolveGameSystem(Memory& memory, uint32_t& outGameSys) noexcept {
+    static const BuildInfo* FindMatchingBuild(Memory& memory) noexcept {
+        for (const auto& build : kKnownBuilds) {
+            bool matched = true;
+            for (const auto& [addr, expected] : build.Words) {
+                uint32_t actual = 0U;
+                if (!ReadU32(memory, addr, actual) || actual != expected) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                return &build;
+            }
+        }
+        return nullptr;
+    }
+
+    template <typename Memory>
+    bool ResolveGameSystem(Memory& memory, uint32_t& outGameSys) const noexcept {
+        uint32_t appGlobalPtr = kAppGlobalPtr;
+        if (mBuild != nullptr) {
+            appGlobalPtr = mBuild->AppGlobalPtr;
+        } else if (const BuildInfo* detected = FindMatchingBuild(memory); detected != nullptr) {
+            appGlobalPtr = detected->AppGlobalPtr;
+        }
         uint32_t app = 0U;
         uint32_t a1 = 0U;
         uint32_t a2 = 0U;
         uint32_t a3 = 0U;
         uint32_t gameSys = 0U;
-        if (!ReadU32(memory, kAppGlobalPtr, app) || !IsValidHeapPtr(app) ||
+        if (!ReadU32(memory, appGlobalPtr, app) || !IsValidHeapPtr(app) ||
             !ReadU32(memory, app + 0x14U, a1) || !IsValidHeapPtr(a1) ||
             !ReadU32(memory, a1 + 0x1CU, a2) || !IsValidHeapPtr(a2) ||
             !ReadU32(memory, a2 + 0x90U, a3) || !IsValidHeapPtr(a3) ||
@@ -2320,7 +2507,7 @@ class Sm3dlCheats {
 
     template <typename Memory>
     void SyncRuntimeHooks(Memory& memory, uint8_t reserveItem, bool hideTimer,
-                          bool alwaysShowCoins, bool invincible) noexcept {
+                          bool alwaysShowCoins, bool invincible, bool analogMovement) noexcept {
         // Keep the StageInit hook armed so entering a course with Reserve item
         // off still pre-builds the dead Super Star / BlockPropeller actors and
         // 3D HUD icons inside StageScene::init (where SceneHeap and executors
@@ -2392,6 +2579,20 @@ class Sm3dlCheats {
                            mBuild->PlayerNoDamageIsNoDamageOrigPc,
                            kHookPlayerNoDamageIsNoDamagePc, invincible,
                            mStats.InvincibleHookPatched);
+        bool analogCtrlPatched = mStats.AnalogMovementHookPatched;
+        bool analogPostPatched = mStats.AnalogMovementHookPatched;
+        PatchSlotIfMatched(memory, mBuild->PlayerControlSlot,
+                           mBuild->PlayerControlOrigPc,
+                           kHookAnalogPlayerControlPc, analogMovement,
+                           analogCtrlPatched);
+        PatchSlotIfMatched(memory, mBuild->AnalogPostInputSlot,
+                           mBuild->AnalogPostInputOrigPc,
+                           kHookAnalogPostInputPc, analogMovement,
+                           analogPostPatched);
+        mStats.AnalogMovementHookPatched = analogCtrlPatched || analogPostPatched;
+        if (!analogMovement) {
+            mPendingAnalogPlayer = 0U;
+        }
     }
 
     template <typename Memory>
@@ -2478,24 +2679,9 @@ class Sm3dlCheats {
             return mStats.SignatureMatches;
         }
         mStats.SignatureChecked = true;
-        for (const auto& build : kKnownBuilds) {
-            bool matched = true;
-            for (const auto& [addr, expected] : build.Words) {
-                uint32_t actual = 0U;
-                if (!ReadU32(memory, addr, actual) || actual != expected) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) {
-                mBuild = &build;
-                mStats.SignatureMatches = true;
-                return true;
-            }
-        }
-        mBuild = nullptr;
-        mStats.SignatureMatches = false;
-        return false;
+        mBuild = FindMatchingBuild(memory);
+        mStats.SignatureMatches = (mBuild != nullptr);
+        return mStats.SignatureMatches;
     }
 
     void PublishStageName(const std::array<char, 64>& name) noexcept {
@@ -2518,6 +2704,8 @@ class Sm3dlCheats {
     uint8_t mLatchedCustomReserveItem = 0U;
     bool mActiveHideTimer = false;
     bool mActiveInvincible = false;
+    bool mActiveAnalogMovement = false;
+    uint32_t mPendingAnalogPlayer = 0U;
     bool mTimerHiddenActive = false;
     bool mStageResultHiddenActive = false;
     bool mTimerRestorePending = false;
@@ -2568,9 +2756,17 @@ inline constexpr std::array<StarboardCtr::TitleCheatOption, 9> kSm3dlReserveItem
     {"P-Wing", std::string_view("8")},
 }};
 
-inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 5> kSm3dlCheatRows{{
+inline constexpr std::array<StarboardCtr::TitleCheatOption, 2> kSm3dlAnalogMovementOptions{{
+    {"8-way (Original)", std::nullopt},
+    {"Full 360", std::string_view("1")},
+}};
+
+inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 6> kSm3dlCheatRows{{
     {"always_show_coins", "always_show_coins", "SM3DL_ALWAYS_SHOW_COINS", "Always show coins",
      "Keep the coin counter visible in courses", {}, "Display"},
+    {"analog_movement", "analog_movement", "SM3DL_ANALOG_MOVEMENT", "Analog movement",
+     "Full 360-degree analog stick movement instead of 8-way snapping", kSm3dlAnalogMovementOptions,
+     "Controls"},
     {"cheat_inf_lives", "cheat_inf_lives", "SM3DL_CHEAT_INF_LIVES", "Infinite lives",
      "Keep your lives at 99", {}},
     {"cheat_freeze_timer", "cheat_freeze_timer", "SM3DL_CHEAT_FREEZE_TIMER", "Freeze timer",
@@ -2588,72 +2784,10 @@ struct Sm3dlCheatsRuntimeState {
     Sm3dlCheats Engine{};
 };
 
-inline Sm3dlCheatsRuntimeState& CheatsState() noexcept {
-    static Sm3dlCheatsRuntimeState state{};
-    return state;
-}
+Sm3dlCheatsRuntimeState& CheatsState() noexcept;
 
 } // namespace detail
 
-[[nodiscard]] inline bool IsSm3dlGameplayHapticsSuppressed() noexcept {
-    return detail::CheatsState().Engine.IsGameplayHapticsSuppressed();
-}
-
-[[nodiscard]] inline StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept {
-    StarboardCtr::TitleCheatsProvider provider{};
-    provider.Rows = kSm3dlCheatRows;
-    provider.OnSettingChanged = [](std::string_view key, int valueIndex) noexcept {
-        auto& cfg = detail::CheatsState().Config;
-        if (key == "always_show_coins") {
-            cfg.AlwaysShowCoins = (valueIndex == 1);
-        } else if (key == "cheat_inf_lives") {
-            cfg.InfiniteLives = (valueIndex == 1);
-        } else if (key == "cheat_freeze_timer") {
-            cfg.FreezeTimer = (valueIndex >= 1);
-            cfg.HideTimer = (valueIndex == 2);
-        } else if (key == "cheat_reserve_item") {
-            cfg.ReserveItem = static_cast<uint8_t>(
-                std::clamp(valueIndex, 0, static_cast<int>(Sm3dlCheats::kMaxReserveItem)));
-        } else if (key == "cheat_invincible") {
-            cfg.Invincible = (valueIndex == 1);
-        }
-    };
-    provider.ShouldUpdate = []() noexcept -> bool {
-        const auto& st = detail::CheatsState();
-        return !st.Engine.GetStats().SignatureChecked ||
-               st.Config.AnyEnabled() || st.Engine.HasActiveGameplayHooks() ||
-               st.Engine.HasPendingStagePoll();
-    };
-    provider.ResetIdleState = []() noexcept {
-        detail::CheatsState().Engine.NoteIdleTick();
-    };
-    provider.NoteStateRestored = []() noexcept {
-        detail::CheatsState().Engine.NoteStateRestored();
-    };
-    provider.Update = [](const StarboardCtr::TitleCheatMemory& memory) noexcept {
-        auto& st = detail::CheatsState();
-        auto mem = memory;
-        st.Engine.Update(mem, st.Config);
-    };
-    provider.HandlesPc = [](uint32_t pc) noexcept -> bool {
-        return detail::CheatsState().Engine.HandlesPc(pc);
-    };
-    provider.ExecuteHook = [](uint32_t pc, StarboardCtr::TitleCheatGuestState& state,
-                              const StarboardCtr::TitleCheatMemory& memory,
-                              uint32_t* nextPc) noexcept -> bool {
-        auto mem = memory;
-        return detail::CheatsState().Engine.ExecuteHook(pc, state, mem, nextPc);
-    };
-    provider.IsCourseTimerHidden = []() noexcept -> bool {
-        return detail::CheatsState().Config.HideTimer;
-    };
-    provider.RepeatStarMedalEvent = []() noexcept -> uint64_t {
-        return detail::CheatsState().Engine.RepeatStarMedalEvent();
-    };
-    provider.CurrentStageName = []() noexcept -> const char* {
-        return detail::CheatsState().Engine.CurrentStageName();
-    };
-    return provider;
-}
-
 } // namespace Sm3dlSwitch
+
+#include "sm3dl_cheats_entry.h"

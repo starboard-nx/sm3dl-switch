@@ -3,7 +3,9 @@
 // Super Mario 3D Land title hook registration for starboard-ctr.
 
 #include "ctr_title_profile.h"
-#include "sm3dl_cheats.h"
+#include "sm3dl_cheats_entry.h"
+#include "sm3dl_coop_entry.h"
+#include "sm3dl_coop_overlay.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
@@ -213,6 +215,23 @@ static_assert([]() constexpr {
     return IsSm3dlGameplayHapticsSuppressed();
 }
 
+[[nodiscard]] inline Sm3dlNativeGame::CtrTitleProfile SelectSm3dlProfile(
+    std::optional<uint64_t> titleId) noexcept {
+    auto profile = Sm3dlNativeGame::GenericTitleProfile(titleId);
+    profile.Name = "sm3dl";
+    profile.SingleScreen = true;
+    profile.BottomScreenPictureInPicture = true;
+    profile.ReserveItemShortcut = {1U << 6U, 160U, 131U, 3U, false};
+    profile.MapCharacterShortcut = {1U << 2U, 292U, 192U, 3U, true};
+    profile.MapWorldTabShortcut = true;
+    profile.ZlZrAsShoulders = true;
+    profile.RightStickTurnsCamera = true;
+    profile.ForegroundSpinSlices = 0U;
+    profile.AsyncBackgroundFileReads = true;
+    profile.CrouchJumpBuffer = true;
+    return profile;
+}
+
 [[nodiscard]] inline StarboardCtr::TitleHooks MakeSm3dlTitleHooks() noexcept {
     StarboardCtr::TitleHooks hooks{};
     hooks.Identity.Slug = "sm3dl";
@@ -224,6 +243,7 @@ static_assert([]() constexpr {
     hooks.Identity.SwitchRootDir = "sdmc:/switch/sm3dl";
     hooks.Identity.NroFilename = "sm3dl.nro";
     hooks.Identity.MinCompatibleShaderRecipeVersion = 2U;
+    hooks.Identity.CanonicalizeVertexNormalQuaternion = true;
     hooks.Identity.PluginFilename = "sm3dl_title_aot.so";
     hooks.Identity.WindowsPluginFilename = "sm3dl_title_aot.dll";
     hooks.Identity.ProcessManifestFilename = "sm3dl_native_process_manifest.json";
@@ -231,10 +251,15 @@ static_assert([]() constexpr {
         "https://github.com/starboard-nx/sm3dl-switch/releases/latest/download/sm3dl-switch-release.json";
     hooks.Identity.PcSetupToolName = "sm3dl-switch-setup";
     hooks.Identity.GameFontArchive = "LocalizedData/EuEnglish/LayoutData/Font.szs";
-    // North America (UsEnglish/UsFrench/UsSpanish) and Japan (JpJapanese) have
-    // the same font files under their own folders.
-    hooks.Identity.GameFontArchiveFallbacks = {"LocalizedData/UsEnglish/LayoutData/Font.szs",
-                                               "LocalizedData/JpJapanese/LayoutData/Font.szs", {}};
+    // North America, Japan, Korea, Taiwan, and China store the same font files
+    // under their own LocalizedData folders.
+    hooks.Identity.GameFontArchiveFallbacks = {
+        "LocalizedData/UsEnglish/LayoutData/Font.szs",
+        "LocalizedData/JpJapanese/LayoutData/Font.szs",
+        "LocalizedData/KrKorean/LayoutData/Font.szs",
+        "LocalizedData/TwTradChinese/LayoutData/Font.szs",
+        "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
+        {}};
     hooks.Identity.TitleFontName = "MarioFont32.bcfnt";
     hooks.Identity.TextFontName = "MessageFont18.bcfnt";
     hooks.Identity.SmallFontName = "MessageFont14.bcfnt";
@@ -270,13 +295,17 @@ static_assert([]() constexpr {
     hooks.MenuTheme.ThumbFill = StarboardCtr::PackRgba32(255, 255, 255, 255);
     hooks.MenuTheme.UseMarioFontIcons = true;
     hooks.MenuTheme.UseGameTitleFont = true;
+    hooks.MenuTheme.UseGameOverlayTitleFont = true;
     hooks.MenuTheme.BoldGameBodyFont = true;
     hooks.MenuTheme.TitleDropShadow = false;
-    hooks.SelectProfile = &Sm3dlNativeGame::SelectCtrTitleProfile;
+    hooks.SelectProfile = &SelectSm3dlProfile;
+    hooks.MiiSaveSlots = {0x2B90U, 0x0983U, 3U};
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;
     hooks.UseNw4cViewMatrixUniforms = true;
-    hooks.Cheats = MakeSm3dlCheatsProvider();
+    hooks.Settings.TranslateText = &TranslateSm3dlUiText;
+    hooks.Cheats = WithSm3dlCoop(MakeSm3dlCheatsProvider());
+    hooks.NativeOverlay = MakeSm3dlCoopOverlayProvider();
     hooks.DspHaptics = kSm3dlDspHaptics;
     hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;

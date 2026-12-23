@@ -175,7 +175,7 @@ struct SyntheticSm3dl {
         const uint32_t gameSys = GameSys;
         const uint32_t holder = 0x08600000U;
         const uint32_t fileArray = 0x09001000U;
-        Mem.PutU32(Sm3dlCheats::kAppGlobalPtr, app);
+        Mem.PutU32(build.AppGlobalPtr, app);
         Mem.PutU32(app + 0x14U, a1);
         Mem.PutU32(a1 + 0x1CU, a2);
         Mem.PutU32(a2 + 0x90U, a3);
@@ -777,40 +777,48 @@ int main() {
         Require(unknown.Writes == 0U, "unknown build must never be written");
     }
 
-    // 6. TitleCheatsProvider bridge exposes 5 rows (Always show coins under Display + 4 cheats).
+    // 6. TitleCheatsProvider bridge exposes 6 rows (Always show coins under Display,
+    //    Analog movement under Controls, + 4 cheats).
     {
         const auto provider = MakeSm3dlCheatsProvider();
-        Require(provider.Rows.size() == 5U && provider.OnSettingChanged != nullptr &&
+        Require(provider.Rows.size() == 6U && provider.OnSettingChanged != nullptr &&
                 provider.ShouldUpdate != nullptr && provider.Update != nullptr &&
                 provider.HandlesPc != nullptr && provider.ExecuteHook != nullptr &&
                 provider.RepeatStarMedalEvent != nullptr &&
                 provider.CurrentStageName != nullptr,
-                "SM3DL cheats provider must expose 5 rows and hooks");
+                "SM3DL cheats provider must expose 6 rows and hooks");
         Require(provider.Rows[0].Key == "always_show_coins" &&
                 provider.Rows[0].Category == "Display",
                 "Always show coins must be registered under Display");
-        Require(provider.Rows[2].Key == "cheat_freeze_timer" &&
-                provider.Rows[2].Options.size() == 3U &&
-                provider.Rows[2].Options[2].Name == "Freeze + hide",
+        Require(provider.Rows[1].Key == "analog_movement" &&
+                provider.Rows[1].Category == "Controls" &&
+                provider.Rows[1].Options.size() == 2U &&
+                provider.Rows[1].Options[0].Name == "8-way (Original)" &&
+                provider.Rows[1].Options[1].Name == "Full 360",
+                "Analog movement must be registered under Controls");
+        Require(provider.Rows[3].Key == "cheat_freeze_timer" &&
+                provider.Rows[3].Options.size() == 3U &&
+                provider.Rows[3].Options[2].Name == "Freeze + hide",
                 "Freeze timer row must expose off / Freeze / Freeze + hide");
-        Require(provider.Rows[3].Key == "cheat_reserve_item" &&
-                provider.Rows[3].Options.size() == 9U &&
-                provider.Rows[3].Options[6].Name == "Super Star" &&
-                provider.Rows[3].Options[6].FileValue == std::string_view("6") &&
-                provider.Rows[3].Options[7].Name == "Propeller Box" &&
-                provider.Rows[3].Options[7].FileValue == std::string_view("7") &&
-                provider.Rows[3].Options[8].Name == "P-Wing" &&
-                provider.Rows[3].Options[8].FileValue == std::string_view("8"),
+        Require(provider.Rows[4].Key == "cheat_reserve_item" &&
+                provider.Rows[4].Options.size() == 9U &&
+                provider.Rows[4].Options[6].Name == "Super Star" &&
+                provider.Rows[4].Options[6].FileValue == std::string_view("6") &&
+                provider.Rows[4].Options[7].Name == "Propeller Box" &&
+                provider.Rows[4].Options[7].FileValue == std::string_view("7") &&
+                provider.Rows[4].Options[8].Name == "P-Wing" &&
+                provider.Rows[4].Options[8].FileValue == std::string_view("8"),
                 "Reserve item row must preserve 6=Super Star, 7=Propeller Box and append 8=P-Wing");
-        Require(provider.Rows[4].Key == "cheat_invincible" &&
-                provider.Rows[4].File == "cheat_invincible" &&
-                provider.Rows[4].EnvVar == "SM3DL_CHEAT_INVINCIBLE" &&
-                provider.Rows[4].Label == "Invincible" &&
-                provider.Rows[4].Options.empty() &&
-                provider.Rows[4].Category.empty(),
+        Require(provider.Rows[5].Key == "cheat_invincible" &&
+                provider.Rows[5].File == "cheat_invincible" &&
+                provider.Rows[5].EnvVar == "SM3DL_CHEAT_INVINCIBLE" &&
+                provider.Rows[5].Label == "Invincible" &&
+                provider.Rows[5].Options.empty() &&
+                provider.Rows[5].Category.empty(),
                 "Invincible row must be registered under Cheats with expected metadata");
         provider.NoteStateRestored();
         provider.OnSettingChanged("always_show_coins", 0);
+        provider.OnSettingChanged("analog_movement", 0);
         provider.OnSettingChanged("cheat_inf_lives", 0);
         provider.OnSettingChanged("cheat_freeze_timer", 0);
         provider.OnSettingChanged("cheat_reserve_item", 0);
@@ -1891,7 +1899,9 @@ int main() {
                 cheats.HasPatchedHooks() &&
                 !cheats.HasActiveGameplayHooks() &&
                 cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc) &&
-                !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 4U) &&
+                cheats.HandlesPc(Sm3dlCheats::kHookAnalogPlayerControlPc) &&
+                cheats.HandlesPc(Sm3dlCheats::kHookAnalogPostInputPc) &&
+                !cheats.HandlesPc(Sm3dlCheats::kHookAnalogPostInputPc + 4U) &&
                 !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 1U) &&
                 sim.Mem.GetU32(info.CoinCollectKillSlot) == Sm3dlCheats::kCoinCollectKillPc,
                 "all-off boot must patch CoinCollectKillSlot without enabling active gameplay hooks");
@@ -2024,6 +2034,141 @@ int main() {
         cheats.NoteStateRestored();
         Require(std::string_view(cheats.CurrentStageName()).empty(),
                 "NoteStateRestored must clear CurrentStageName to empty string");
+    }
+
+    // 11. Korea / Taiwan / China build (build index 2): signature matching,
+    //     per-build AppGlobalPtr (0x003E8D30), negative word-0 mismatch check,
+    //     non-zero field verification, live cheats + Invincible + stage info.
+    {
+        const auto& kr = Sm3dlCheats::kKnownBuilds[2U];
+        Require(kr.AppGlobalPtr == 0x003E8D30U &&
+                kr.Words[0][0] == 0x0028D6C8U && kr.Words[0][1] == 0x003E8D30U &&
+                kr.DeclareSuperStarPc == 0x0011C2F4U && kr.TryGetSuperStarPc == 0x00225B60U &&
+                kr.PlayerNoDamageIsNoDamageSlot == 0x003CFB94U &&
+                kr.PlayerNoDamageIsNoDamageOrigPc == 0x0032CB84U &&
+                kr.CoinCollectKillSlot == 0x003C4D48U,
+                "Korea/Taiwan/China build entry must carry verified addresses");
+
+        // Negative signature check: Korea words 1..7 with EU value in word 0 must not match.
+        {
+            SyntheticSm3dl mismatch(2U);
+            mismatch.Mem.PutU32(kr.Words[0][0], Sm3dlCheats::kAppGlobalPtr);
+            Sm3dlCheats badCheats;
+            Sm3dlCheatConfig cfg{};
+            cfg.InfiniteLives = true;
+            badCheats.Update(mismatch.Mem, cfg);
+            Require(badCheats.GetStats().SignatureChecked && !badCheats.GetStats().SignatureMatches,
+                    "Korea words 1..7 with EU word 0 must fail signature match");
+        }
+
+        // Full positive check on Korea/Taiwan/China synthetic memory (using 0x003E8D30, NOT 0x003E23C4).
+        SyntheticSm3dl krSim(2U);
+        Sm3dlCheats krCheats;
+        Sm3dlCheatConfig krCfg{};
+        krCfg.InfiniteLives = true;
+        krCfg.FreezeTimer = true;
+        krCfg.Invincible = true;
+        krCheats.Update(krSim.Mem, krCfg);
+        Require(krCheats.GetStats().SignatureMatches &&
+                krSim.Mem.GetS16(krSim.FileSlot1 + 0x3EU) == Sm3dlCheats::kMinInfiniteLives &&
+                krCheats.GetStats().InvincibleHookPatched &&
+                krSim.Mem.GetU32(kr.PlayerNoDamageIsNoDamageSlot) == Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "Korea/Taiwan/China build must apply cheats and Invincible via 0x003E8D30");
+
+        // Stage observation works on Korea/Taiwan/China even before Update() runs.
+        constexpr uint32_t kKrStageName = 0x097A0000U;
+        krSim.Mem.PutCString(kKrStageName, "FirstStage");
+        krSim.Mem.PutU32(krSim.SceneState + 0x20U, kKrStageName);
+        krSim.Mem.PutS32(krSim.SceneState + 0x24U, 1);
+        Sm3dlCheats freshKr;
+        Require(freshKr.ObserveStageTransition(krSim.Mem) &&
+                std::string_view(freshKr.CurrentStageName()) == "FirstStage",
+                "ObserveStageTransition must auto-detect Korea/Taiwan/China AppGlobalPtr");
+    }
+
+    // 12. Full 360-degree analog movement across EUR/JPN (0), USA (1), and KOR/TWN/CHN (2).
+    for (size_t build = 0U; build < 3U; ++build) {
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        // Pre-populate original vtable words so PatchSlot accepts them.
+        sim.Mem.PutU32(info.PlayerControlSlot, info.PlayerControlOrigPc);
+        sim.Mem.PutU32(info.AnalogPostInputSlot, info.AnalogPostInputOrigPc);
+
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig onCfg{};
+        onCfg.AnalogMovement = true;
+        cheats.Update(sim.Mem, onCfg);
+        Require(cheats.GetStats().AnalogMovementHookPatched &&
+                cheats.HasActiveGameplayHooks() &&
+                sim.Mem.GetU32(info.PlayerControlSlot) == Sm3dlCheats::kHookAnalogPlayerControlPc &&
+                sim.Mem.GetU32(info.AnalogPostInputSlot) == Sm3dlCheats::kHookAnalogPostInputPc,
+                "AnalogMovement must patch both PlayerControlSlot and AnalogPostInputSlot");
+
+        // Build synthetic PlayerActor (+0x70 -> PlayerInput, +0x98 -> PostInputTarget).
+        constexpr uint32_t kPlayer = 0x09800000U;
+        constexpr uint32_t kInput = 0x09800200U;
+        constexpr uint32_t kTarget = 0x09800400U;
+        constexpr uint32_t kOtherObj = 0x09800600U;
+        sim.Mem.MapRange(kPlayer, 0x800U);
+        sim.Mem.PutU32(kPlayer + 0x78U, kInput);
+        sim.Mem.PutU32(kPlayer + 0x98U, kTarget);
+        // Snapped 8-way move vector at +0x10..+0x18 (pure +X).
+        const auto putF32 = [&](uint32_t addr, float v) {
+            uint32_t bits = 0U;
+            std::memcpy(&bits, &v, sizeof(bits));
+            sim.Mem.PutU32(addr, bits);
+        };
+        const auto getF32 = [&](uint32_t addr) {
+            const uint32_t bits = sim.Mem.GetU32(addr);
+            float v = 0.0F;
+            std::memcpy(&v, &bits, sizeof(v));
+            return v;
+        };
+        putF32(kInput + 0x10U, 1.0F);
+        putF32(kInput + 0x14U, 0.0F);
+        putF32(kInput + 0x18U, 0.0F);
+        // Unsnapped 360-degree move vector at +0x1C..+0x24 (~22.5 deg).
+        putF32(kInput + 0x1CU, 0.92388F);
+        putF32(kInput + 0x20U, 0.0F);
+        putF32(kInput + 0x24U, 0.38268F);
+        sim.Mem.PutU8(kInput + 0x0CU, 0U);
+
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        FakeState st{};
+        uint32_t next = 0U;
+        st.r[0] = kPlayer;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPlayerControlPc, st, sim.Mem, &next) &&
+                next == info.PlayerControlOrigPc,
+                "PlayerControl hook must record pending player and chain to original");
+
+        // Unrelated caller r0 must NOT touch PlayerInput or consume pending player.
+        st.r[0] = kOtherObj;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPostInputPc, st, sim.Mem, &next) &&
+                next == info.AnalogPostInputOrigPc &&
+                getF32(kInput + 0x10U) == 1.0F && getF32(kInput + 0x18U) == 0.0F,
+                "PostInput hook must ignore unrelated object calls");
+
+        // Matching [player+0x98] promotes unsnapped 360-degree vector and sets isMove=1.
+        st.r[0] = kTarget;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPostInputPc, st, sim.Mem, &next) &&
+                next == info.AnalogPostInputOrigPc &&
+                std::fabs(getF32(kInput + 0x10U) - 0.92388F) < 1e-4F &&
+                std::fabs(getF32(kInput + 0x18U) - 0.38268F) < 1e-4F &&
+                sim.Mem.GetU8(kInput + 0x0CU) == 1U,
+                "PostInput hook must promote +0x1C..+0x24 into +0x10..+0x18 and update isMove");
+
+        // Live toggle off must leave snapped vector untouched.
+        Sm3dlCheatConfig offCfg{};
+        cheats.Update(sim.Mem, offCfg);
+        putF32(kInput + 0x10U, 1.0F);
+        putF32(kInput + 0x18U, 0.0F);
+        st.r[0] = kPlayer;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPlayerControlPc, st, sim.Mem, &next),
+                "PlayerControl hook must still chain when AnalogMovement disabled");
+        st.r[0] = kTarget;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPostInputPc, st, sim.Mem, &next) &&
+                getF32(kInput + 0x10U) == 1.0F && getF32(kInput + 0x18U) == 0.0F,
+                "Disabling AnalogMovement live must restore native 8-way snapping");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

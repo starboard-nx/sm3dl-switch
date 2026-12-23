@@ -7,7 +7,7 @@
 
 cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
 
-project(Sm3dlSwitch VERSION 0.2.0 LANGUAGES C CXX)
+project(Sm3dlSwitch VERSION 0.4.0 LANGUAGES C CXX)
 
 # Pin title identity & Switch metadata before loading Starboard CTR.
 set(STARBOARD_TITLE_NAME "Super Mario 3D Land" CACHE STRING "" FORCE)
@@ -34,19 +34,45 @@ endif()
 
 add_subdirectory(deps/starboard-ctr "${CMAKE_BINARY_DIR}/starboard-ctr")
 
-# Attach SM3DL-specific title hooks header (overrides starboard-ctr's default).
+# Attach SM3DL-specific title hooks header & out-of-line cheats/co-op TUs.
 starboard_ctr_add_title_sources(
     INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_cheats_runtime.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_overlay.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_runtime.cpp"
     HOOKS_HEADER "sm3dl_switch_hooks.h"
     HOOKS_REGISTER "Sm3dlSwitch::RegisterTitleHooks"
 )
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
-    add_executable(sm3dl_cheats_tests EXCLUDE_FROM_ALL
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/sm3dl_cheats_tests.cpp")
-    target_include_directories(sm3dl_cheats_tests PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src"
-        "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime")
-    target_compile_features(sm3dl_cheats_tests PRIVATE cxx_std_20)
-    add_test(NAME sm3dl_cheats_tests COMMAND sm3dl_cheats_tests)
+    foreach(_sm3dl_test IN ITEMS
+            sm3dl_cheats_tests
+            sm3dl_coop_hooks_tests
+            sm3dl_coop_overlay_tests
+            sm3dl_coop_provider_tests
+            sm3dl_coop_route_a_tests)
+        set(_test_srcs "${CMAKE_CURRENT_SOURCE_DIR}/tests/${_sm3dl_test}.cpp")
+        if(_sm3dl_test STREQUAL "sm3dl_cheats_tests")
+            list(APPEND _test_srcs "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_cheats_runtime.cpp")
+        elseif(_sm3dl_test STREQUAL "sm3dl_coop_overlay_tests")
+            list(APPEND _test_srcs
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_cheats_runtime.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_overlay.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_runtime.cpp")
+        elseif(_sm3dl_test STREQUAL "sm3dl_coop_provider_tests")
+            list(APPEND _test_srcs "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_runtime.cpp")
+        elseif(_sm3dl_test STREQUAL "sm3dl_coop_route_a_tests")
+            list(APPEND _test_srcs
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_cheats_runtime.cpp"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/sm3dl_coop_runtime.cpp")
+        endif()
+        add_executable(${_sm3dl_test} EXCLUDE_FROM_ALL ${_test_srcs})
+        target_include_directories(${_sm3dl_test} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/tools/sm3dl/native_game_runtime"
+            "${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/runtime/three_ds_recomp/include")
+        target_compile_features(${_sm3dl_test} PRIVATE cxx_std_20)
+        add_test(NAME ${_sm3dl_test} COMMAND ${_sm3dl_test})
+    endforeach()
 endif()
