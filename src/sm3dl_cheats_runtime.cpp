@@ -26,6 +26,8 @@ StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept {
         auto& cfg = detail::CheatsState().Config;
         if (key == "always_show_coins") {
             cfg.AlwaysShowCoins = (valueIndex == 1);
+        } else if (key == "analog_movement") {
+            cfg.AnalogMovement = (valueIndex == 1);
         } else if (key == "cheat_inf_lives") {
             cfg.InfiniteLives = (valueIndex == 1);
         } else if (key == "cheat_freeze_timer") {
