@@ -206,24 +206,55 @@ int main() {
     }
 
     // 4. Active 2P on-screen: distinct Mario & Luigi carry ZERO permanent overhead P1/P2 badges
-    //    (Super Mario 3D World style); same-character co-op draws matching P1 + P2 pins.
+    //    or bottom-right Join Pill, while rendering the top-left Dual Lives partner face badge
+    //    neatly next to P1's Lives face ONLY when LivesIconValid is true (never jumping on exit!).
+    const auto overlayProv = Sm3dlSwitch::MakeSm3dlCoopOverlayProvider();
+    auto setLiveLivesIcon = [&](bool valid, float rightFrac = 0.068F, float centerYFrac = 0.072F,
+                                float heightFrac = 0.068F) {
+        StarboardCtr::TitleOverlayInput in{};
+        in.LivesIconValid = valid;
+        in.LivesIconRightFrac = rightFrac;
+        in.LivesIconCenterYFrac = centerYFrac;
+        in.LivesIconHeightFrac = heightFrac;
+        (void)overlayProv.HandleInput(in);
+    };
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Active;
+        // Course exit / fade (LivesIconValid == false): Luigi MUST hide 1:1 with Mario (zero fallback jump!).
+        setLiveLivesIcon(false);
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
-        Check(canvas.Texts.empty() && canvas.Images.empty() && canvas.Circles.empty(),
-              "active Mario+Luigi draws zero permanent overhead P1/P2 badges or Join Pill");
+        Check(canvas.Texts.empty() && canvas.Circles.empty(),
+              "when P1 lives icon disappears on course exit, P2 lives icon hides with zero hardcoded jump");
+
+        setLiveLivesIcon(true);
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        const float sc = canvas.H / 720.0F;
+        Check(canvas.Texts.empty(),
+              "active Mario+Luigi draws zero permanent overhead P1/P2 text pins or Join Pill");
+        Check(canvas.HasGreenCircle(),
+              "active Mario+Luigi draws top-left Luigi dual-lives partner badge");
+        const bool allTopLeftRightOfMario = std::all_of(
+            canvas.Circles.begin(), canvas.Circles.end(),
+            [sc](const RecordedCanvas::CircleDraw& c) {
+                return c.Cx > 85.0F * sc && c.Cx < 145.0F * sc &&
+                       c.Cy > 25.0F * sc && (c.Cy + c.R) < 90.0F * sc;
+            });
+        Check(!canvas.Circles.empty() && allTopLeftRightOfMario,
+              "dual-lives partner badge sits right beside Mario at equal size without overlapping Coins");
     }
     {
         auto s = MakeBaseSnapshot();
         s.P1Luigi = true;
         s.P2Luigi = false;
         s.State = sm3dl::coop::P2State::Active;
+        setLiveLivesIcon(true);
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
-        Check(canvas.Texts.empty() && canvas.Images.empty() && canvas.Circles.empty(),
-              "active Luigi+Mario draws zero permanent overhead P1/P2 badges");
+        Check(canvas.Texts.empty() && canvas.HasRedCircle(),
+              "active Luigi+Mario draws Mario red dual-lives partner badge and zero overhead P1/P2 pins");
     }
     {
         auto s = MakeBaseSnapshot();
@@ -236,24 +267,122 @@ int main() {
               "same-character Mario+Mario draws both P1 and P2 overhead pins");
     }
 
-    // 5. Active 2P off-screen: BOTH P1 and P2 draw equal clamped edge medallions with directional arrows.
+    // 4b. Zero-margin on-screen check: a player very close to the screen border (within 5 px)
+    //     must NOT trigger a false P1/P2 off-screen edge medallion.
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Active;
+        // At eye=(0,300,1000) -> target=(0,0,0), fovY=0.785, aspect=16/9, body y=76:
+        // half-width at z=0 is ~752 world units; x=735 projects ~14 px inside right edge
+        // (would falsely trigger under old 34 px margin, must stay on-screen under 0 px margin).
+        s.P2Pos = {735.0F, 0.0F, 0.0F};
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(canvas.TriCount == 0 && !canvas.HasText("P2") && !canvas.HasText("P1"),
+              "near-border on-screen player does not trigger false off-screen edge medallion");
+    }
+
+    // 4c. Dual-lives partner icon stays visible during Pause and on the World Map when LivesIconValid.
+    {
+        auto s = MakeBaseSnapshot();
+        s.HudInPlay = false;
+        s.InPause = true;
+        s.State = sm3dl::coop::P2State::Active;
+        setLiveLivesIcon(true, 0.068F, 0.072F, 0.068F);
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(canvas.HasGreenCircle() && canvas.Texts.empty(),
+              "Pause screen keeps top-left dual-lives partner icon visible");
+
+        sm3dl::coop::CoopHudSnapshot mapSnap{};
+        mapSnap.Enabled = true;
+        mapSnap.InCourse = false;
+        mapSnap.InMap = true;
+        mapSnap.Port1Joined = true;
+        mapSnap.Port1Connected = true;
+        mapSnap.P1Luigi = false;
+        mapSnap.P2Luigi = true;
+        setLiveLivesIcon(true, 0.855F, 0.075F, 0.062F);
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, mapSnap, 1.0);
+        const float sc = canvas.H / 720.0F;
+        Check(canvas.HasGreenCircle() && !canvas.Circles.empty() &&
+                  canvas.Circles[0].Cx > canvas.W - 250.0F * sc,
+              "World Map renders dual-lives partner icon beside top-right Lives HUD");
+        setLiveLivesIcon(false);
+    }
+
+    // 5. Active 2P off-screen:
+    //    - Close separation (< 400u) suppresses off-screen medallions.
+    //    - 3-frame off-screen hysteresis suppresses frames 1-2 and shows on frame 3.
+    //    - Bottom-edge medallion (ny > 0.45) flips label ABOVE ring so it clears the downward arrow.
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Active;
+        s.P1Pos = {0.0F, 0.0F, 0.0F};
+        s.P2Pos = {0.0F, 0.0F, 1200.0F}; // behind camera, but test < 400 separation first
+        s.P1Pos = {0.0F, 0.0F, 1050.0F}; // dist = 150 < 400 -> suppressed even over 4 frames
+        for (int f = 0; f < 4; ++f) {
+            canvas.Clear();
+            Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0 + 0.016 * f);
+        }
+        Check(canvas.TriCount == 0 && !canvas.HasText("P1") && !canvas.HasText("P2"),
+              "players within 400 units never show spurious off-screen medallions");
+    }
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Active;
         s.P2Pos = {4000.0F, 0.0F, 0.0F};
         canvas.Clear();
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        Check(canvas.TriCount == 0 && !canvas.HasText("P2"),
+              "3-frame hysteresis suppresses off-screen P2 on frame 1");
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.016);
+        Check(canvas.TriCount == 0 && !canvas.HasText("P2"),
+              "3-frame hysteresis suppresses off-screen P2 on frame 2");
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.033);
         Check(canvas.TriCount >= 1 && canvas.HasText("P2") && !canvas.HasText("P1"),
-              "off-screen P2 draws clamped edge medallion with arrow");
+              "off-screen P2 draws clamped edge medallion with arrow on frame 3");
     }
     {
         auto s = MakeBaseSnapshot();
         s.State = sm3dl::coop::P2State::Active;
         s.P1Pos = {-4000.0F, 0.0F, 0.0F};
-        canvas.Clear();
-        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        for (int f = 0; f < 3; ++f) {
+            canvas.Clear();
+            Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0 + 0.016 * f);
+        }
         Check(canvas.TriCount >= 1 && canvas.HasText("P1") && !canvas.HasText("P2"),
-              "off-screen P1 draws clamped edge medallion with arrow");
+              "off-screen P1 draws clamped edge medallion with arrow after 3 frames");
+    }
+    {
+        // Bottom off-screen P2 (far below camera): label flips ABOVE ring center!
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Active;
+        s.P2Pos = {0.0F, -2500.0F, 0.0F};
+        for (int f = 0; f < 3; ++f) {
+            canvas.Clear();
+            Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0 + 0.016 * f);
+        }
+        Check(canvas.TriCount >= 1 && canvas.HasText("P2"),
+              "bottom off-screen P2 draws clamped edge medallion");
+        float ringCy = 0.0F;
+        for (const auto& c : canvas.Circles) {
+            if (c.Cy > canvas.H * 0.5F) {
+                ringCy = c.Cy;
+                break;
+            }
+        }
+        float labelY = canvas.H;
+        for (const auto& t : canvas.Texts) {
+            if (t.Text == "P2") {
+                labelY = std::min(labelY, t.Y);
+            }
+        }
+        Check(ringCy > canvas.H * 0.5F && labelY < ringCy,
+              "bottom off-screen medallion flips P2 label ABOVE the ring clear of downward arrow");
     }
 
     // 6. Volumetric bubble: works symmetrically for P2 AND P1, and (A) prompt appears only when CanPopBubble is true.
@@ -275,6 +404,57 @@ int main() {
         Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
         Check(!canvas.Images.empty() && canvas.HasText("A"),
               "P2 bubble shows (A) pop badge once revive is ready");
+        // Bubble quad radius respects SM3DW 42..132 * s clamp (quad W = 2 * rx / 0.94).
+        const float sc = canvas.H / 720.0F;
+        const float maxAllowedQuadW = (132.0F * 1.05F / 0.94F) * 2.0F * sc;
+        const float minAllowedQuadW = (42.0F * 0.95F / 0.94F) * 2.0F * sc;
+        Check(canvas.Images[0].Rect.W >= minAllowedQuadW && canvas.Images[0].Rect.W <= maxAllowedQuadW,
+              "soap bubble quad stays within SM3DW 42..132 * s screen radius");
+    }
+    // 6c. Off-screen 2D indicator bubble stays compact (~80 px at 720p, NEVER balloons!)
+    //     and clears bottom-left Reserve Item/FPS corner and top viewport edge.
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Hidden;
+        s.BubbledPlayer = 2U;
+        s.BubbleHas3DModel = false;
+        s.Reason = sm3dl::coop::BubbleReason::Rescue;
+        s.BubblePosValid = true;
+        s.BubblePos = {-220.0F, -180.0F, 920.0F}; // very close depth (would balloon to 285px before!)
+        s.CanPopBubble = true;
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        const float sc = canvas.H / 720.0F;
+        const float expectedQuadW = (40.0F / 0.94F) * 2.0F * sc;
+        Check(!canvas.Images.empty() &&
+                  std::fabs(canvas.Images[0].Rect.W - expectedQuadW) < 8.0F * sc,
+              "off-screen 2D indicator bubble uses compact fixed ~80px diameter (never balloons)");
+        const float bubCy = canvas.Images[0].Rect.Y + canvas.Images[0].Rect.H * 0.5F;
+        const float bubCx = canvas.Images[0].Rect.X + canvas.Images[0].Rect.W * 0.5F;
+        Check(bubCy >= 85.0F * sc && bubCy <= canvas.H - 70.0F * sc &&
+                  !(bubCx < 225.0F * sc && bubCy > canvas.H - 160.0F * sc),
+              "off-screen 2D indicator bubble stays inside viewport and clears bottom-left Reserve HUD");
+    }
+    // 6b. Visible 3D bubbled player near the screen border never draws the 2D fallback blue disc/head on top!
+    {
+        auto s = MakeBaseSnapshot();
+        s.State = sm3dl::coop::P2State::Hidden;
+        s.BubbledPlayer = 2U;
+        s.BubbleHas3DModel = true;
+        s.Reason = sm3dl::coop::BubbleReason::Manual;
+        s.BubblePosValid = true;
+        // At y=120, half-width at z=0 is ~742.8 world units; x=728 projects ~13 px inside right edge
+        // (would falsely draw 2D fallback under old 56 px margin, must stay 3D-only under 0 px margin).
+        s.BubblePos = {728.0F, 120.0F, 0.0F};
+        s.CanPopBubble = false;
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, s, 1.0);
+        const bool hasSkyBlueFallbackDisc = std::any_of(
+            canvas.Circles.begin(), canvas.Circles.end(), [](const RecordedCanvas::CircleDraw& c) {
+                return c.Colour == StarboardCtr::PackRgba32(74, 190, 248, 128);
+            });
+        Check(!canvas.Images.empty() && !hasSkyBlueFallbackDisc,
+              "visible 3D bubbled player near border never draws 2D fallback head/disc over 3D model");
     }
     {
         auto s = MakeBaseSnapshot();
@@ -290,7 +470,7 @@ int main() {
               "P1 bubble renders volumetric bubble and (A) pop badge symmetrically");
     }
 
-    // 7. Disconnected P2 corner indicator renders '?' badge.
+    // 7. Disconnected P2 corner indicator renders '?' badge (and omits dual lives face).
     {
         auto s = MakeBaseSnapshot();
         s.Port1Joined = true;
@@ -303,7 +483,45 @@ int main() {
         Check(canvas.HasText("?"), "disconnected P2 renders '?' reconnect indicator");
     }
 
-    Sm3dlSwitch::MakeSm3dlCoopOverlayProvider().Shutdown();
+    // 8. HandleCoopOverlayInput reports BottomLeftAvoidWidth = 210.0F across all scenes when
+    //    co-op is enabled so "Player 2 joined" toasts clear the FPS pill and Reserve Item HUD,
+    //    and 0.0F when hidden, blocked, in binoculars scope, or co-op disabled.
+    {
+        const auto activeSnap = MakeBaseSnapshot();
+        StarboardCtr::TitleOverlayInput in{};
+        const auto activeRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap);
+        Check(std::fabs(activeRes.BottomLeftAvoidWidth - 210.0F) < 1e-3F,
+              "active course overlay returns BottomLeftAvoidWidth = 210.0F");
+        Check(std::fabs(activeRes.CourseLivesValueOffsetX - 21.5F) < 1e-3F,
+              "active course overlay shifts Lives digits right by 21.5 3DS px for clean [P1][P2] x N spacing");
+
+        auto outCourse = activeSnap;
+        outCourse.InCourse = false;
+        Check(std::fabs(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, outCourse).BottomLeftAvoidWidth - 210.0F) < 1e-3F,
+              "enabled co-op outside course (Title/World Map) still clears 210.0F for FPS pill");
+
+        auto disabled = activeSnap;
+        disabled.Enabled = false;
+        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, disabled).BottomLeftAvoidWidth == 0.0F,
+              "disabled co-op clears BottomLeftAvoidWidth");
+
+        in.HideHud = true;
+        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
+              "HideHud clears BottomLeftAvoidWidth");
+        in.HideHud = false;
+        in.Blocked = true;
+        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
+              "Blocked menu clears BottomLeftAvoidWidth");
+        in.Blocked = false;
+        in.ScopeHudHideProgress = 1.0F;
+        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
+              "Binoculars scope hide clears BottomLeftAvoidWidth");
+    }
+
+    const auto overlayProvider = Sm3dlSwitch::MakeSm3dlCoopOverlayProvider();
+    Check(overlayProvider.OnVisualFrameCommitted != nullptr,
+          "overlay provider wires OnVisualFrameCommitted for 60 Hz bubble sync");
+    overlayProvider.Shutdown();
 
     if (gFailures == 0) {
         std::printf("sm3dl_coop_overlay_tests: %d checks, 0 failures\n", gChecks);

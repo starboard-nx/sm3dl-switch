@@ -525,7 +525,7 @@ struct CoopOverlayAssets {
             if (cancelled()) {
                 return out;
             }
-            auto marioHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'S', 128U);
+            auto marioHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'S', 256U);
             if (!marioHead.has_value() || marioHead->Width == 0U || marioHead->Height == 0U) {
                 continue;
             }
@@ -533,7 +533,7 @@ struct CoopOverlayAssets {
             out.MarioHeadAspect = static_cast<float>(marioHead->Width) / static_cast<float>(std::max(1U, marioHead->Height));
             out.MarioHead = {std::move(marioHead->Rgba8), marioHead->Width, marioHead->Height};
             if (!cancelled()) {
-                if (auto luigiHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'T', 128U);
+                if (auto luigiHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'T', 256U);
                     luigiHead.has_value() && luigiHead->Width > 0U && luigiHead->Height > 0U) {
                     StarboardCtr::TrimRgba8AlphaBounds(luigiHead->Rgba8, luigiHead->Width, luigiHead->Height, 12U, 2U);
                     out.LuigiHeadAspect = static_cast<float>(luigiHead->Width) / static_cast<float>(std::max(1U, luigiHead->Height));
@@ -688,10 +688,33 @@ struct CoopOverlayRuntime {
     CoopOverlayAssets Assets{};
     bool HideHud = false;
     bool Blocked = false;
+    float ScopeHudHideProgress = 0.0F;
+    float UpperFadeAlpha = 0.0F;
+    bool LivesIconValid = false;
+    float LivesIconRightFrac = 0.0F;
+    float LivesIconCenterYFrac = 0.0F;
+    float LivesIconHeightFrac = 0.0F;
     uint32_t LastPopSeq = 0U;
     double PopBurstStartSec = -10.0;
     starboard::coop::Vec3 PopBurstPos{};
+    uint8_t P1OffscreenFrames = 0U;
+    uint8_t P2OffscreenFrames = 0U;
 };
+
+[[nodiscard]] constexpr uint32_t ScaleRgba32Alpha(uint32_t rgba, float alphaScale) noexcept {
+    if (alphaScale >= 0.999F) return rgba;
+    if (alphaScale <= 0.0F) return rgba & 0x00FFFFFFU;
+    const uint32_t a = (rgba >> 24U) & 0xFFU;
+    const uint32_t scaled = static_cast<uint32_t>(static_cast<float>(a) * alphaScale + 0.5F);
+    return (rgba & 0x00FFFFFFU) | ((scaled > 255U ? 255U : scaled) << 24U);
+}
+
+[[nodiscard]] constexpr uint8_t ScaleByteAlpha(uint8_t a, float alphaScale) noexcept {
+    if (alphaScale >= 0.999F) return a;
+    if (alphaScale <= 0.0F) return 0U;
+    const uint32_t scaled = static_cast<uint32_t>(static_cast<float>(a) * alphaScale + 0.5F);
+    return static_cast<uint8_t>(scaled > 255U ? 255U : scaled);
+}
 
 CoopOverlayRuntime& Overlay() noexcept {
     static CoopOverlayRuntime* state = new CoopOverlayRuntime();
@@ -706,6 +729,19 @@ void DrawHeadIcon(TitleOverlayCanvas& canvas, uint32_t headTex, float aspect,
     const float a = std::clamp(aspect, 0.5F, 2.0F);
     const float w = a >= 1.0F ? maxBoxPx : maxBoxPx * a;
     const float h = a >= 1.0F ? maxBoxPx / a : maxBoxPx;
+    const TitleOverlayRect dst{cx - w * 0.5F, cy - h * 0.5F, w, h};
+    canvas.Image(headTex, dst, 0.0F, 0.0F, 1.0F, 1.0F, tint);
+}
+
+void DrawHeadIconByHeight(TitleOverlayCanvas& canvas, uint32_t headTex, float aspect,
+                          float cx, float cy, float heightPx,
+                          uint32_t tint = 0xFFFFFFFFU) noexcept {
+    if (headTex == 0U || heightPx <= 1.0F) {
+        return;
+    }
+    const float a = std::clamp(aspect, 0.70F, 1.25F);
+    const float h = heightPx;
+    const float w = heightPx * a;
     const TitleOverlayRect dst{cx - w * 0.5F, cy - h * 0.5F, w, h};
     canvas.Image(headTex, dst, 0.0F, 0.0F, 1.0F, 1.0F, tint);
 }
@@ -737,23 +773,25 @@ void DrawNintendoItemRing(TitleOverlayCanvas& canvas, const CoopOverlayAssets& a
 }
 
 void DrawNintendoGlossyPill(TitleOverlayCanvas& canvas, const CoopOverlayAssets& /*assets*/,
-                            float x, float y, float w, float h, uint32_t tint, float s) noexcept {
+                            float x, float y, float w, float h, uint32_t tint, float s,
+                            float alphaScale = 1.0F) noexcept {
     const float r = h * 0.5F;
     const float border = 3.2F * s;
     const float innerRim = 1.6F * s;
     // Uniform dark SM3DL outer contour + warm drop shadow + crisp white inner rim + sunny glossy fill
     // (avoids 9-slice aspect pinch at the semicircular end-caps!).
     canvas.FillRect(TitleOverlayRect{x - border, y - border + 3.2F * s, w + border * 2.0F, h + border * 2.0F},
-                    PackRgba32(24, 14, 6, 108), r + border);
+                    ScaleRgba32Alpha(PackRgba32(24, 14, 6, 108), alphaScale), r + border);
     canvas.FillRect(TitleOverlayRect{x - border, y - border, w + border * 2.0F, h + border * 2.0F},
-                    PackRgba32(36, 22, 12, 246), r + border);
-    canvas.FillRect(TitleOverlayRect{x, y, w, h}, PackRgba32(255, 255, 255, 250), r);
+                    ScaleRgba32Alpha(PackRgba32(36, 22, 12, 246), alphaScale), r + border);
+    canvas.FillRect(TitleOverlayRect{x, y, w, h}, ScaleRgba32Alpha(PackRgba32(255, 255, 255, 250), alphaScale), r);
     canvas.FillRect(TitleOverlayRect{x + innerRim, y + innerRim, w - innerRim * 2.0F, h - innerRim * 2.0F},
-                    tint, std::max(1.0F, r - innerRim));
+                    ScaleRgba32Alpha(tint, alphaScale), std::max(1.0F, r - innerRim));
     // Soft glossy upper toy highlight band across the cream pill.
     canvas.FillRect(TitleOverlayRect{x + innerRim * 2.0F, y + innerRim * 1.5F,
                                      w - innerRim * 4.0F, (h - innerRim * 2.0F) * 0.42F},
-                    PackRgba32(255, 255, 255, 92), std::max(1.0F, (r - innerRim) * 0.65F));
+                    ScaleRgba32Alpha(PackRgba32(255, 255, 255, 92), alphaScale),
+                    std::max(1.0F, (r - innerRim) * 0.65F));
 }
 
 // Nintendo-style circular character medallion matching SM3DL's bottom-left Reserve Item
@@ -761,9 +799,9 @@ void DrawNintendoGlossyPill(TitleOverlayCanvas& canvas, const CoopOverlayAssets&
 // character disc + 4x-upscaled painted 3D Mario/Luigi head.
 void DrawNintendoCharacterRing(TitleOverlayCanvas& canvas, float cx, float cy, float radius,
                                bool isLuigi, bool sameCharP2, const CoopOverlayAssets& assets,
-                               bool dimmed, float s) noexcept {
-    const uint32_t darkOutline = PackRgba32(34, 24, 16, 240);
-    DrawNintendoCircleShadow(canvas, assets, cx, cy + 2.4F * s, radius, 108U);
+                               bool dimmed, float s, float alphaScale = 1.0F) noexcept {
+    const uint32_t darkOutline = ScaleRgba32Alpha(PackRgba32(34, 24, 16, 240), alphaScale);
+    DrawNintendoCircleShadow(canvas, assets, cx, cy + 2.4F * s, radius, ScaleByteAlpha(108U, alphaScale));
     // Crisp dark outer contour matching SM3DL's native Reserve Item circle & x7 outlines.
     canvas.FillCircle(cx, cy, radius + 2.2F * s, darkOutline);
 
@@ -773,18 +811,20 @@ void DrawNintendoCharacterRing(TitleOverlayCanvas& canvas, float cx, float cy, f
     } else if (dimmed) {
         discCol = PackRgba32(120, 128, 140, 228);
     }
-    canvas.FillCircle(cx, cy, radius * 0.90F, discCol);
+    canvas.FillCircle(cx, cy, radius * 0.90F, ScaleRgba32Alpha(discCol, alphaScale));
     // Warm upper-half toy gloss sheen.
-    canvas.FillCircle(cx, cy - radius * 0.24F, radius * 0.56F, PackRgba32(255, 255, 255, 38));
+    canvas.FillCircle(cx, cy - radius * 0.24F, radius * 0.56F,
+                      ScaleRgba32Alpha(PackRgba32(255, 255, 255, 38), alphaScale));
 
     const uint32_t headTex = isLuigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
     const float headAspect = isLuigi ? assets.LuigiHeadAspect : assets.MarioHeadAspect;
-    const uint32_t headTint = dimmed ? PackRgba32(215, 220, 228, 220) : 0xFFFFFFFFU;
+    const uint32_t headTint = ScaleRgba32Alpha(dimmed ? PackRgba32(215, 220, 228, 220) : 0xFFFFFFFFU, alphaScale);
     if (headTex != 0U) {
         DrawHeadIcon(canvas, headTex, headAspect, cx, cy - 0.5F * s, radius * 1.46F, headTint);
     }
 
-    DrawNintendoItemRing(canvas, assets, cx, cy, radius, radius, PackRgba32(255, 255, 255, 254), s);
+    DrawNintendoItemRing(canvas, assets, cx, cy, radius, radius,
+                         ScaleRgba32Alpha(PackRgba32(255, 255, 255, 254), alphaScale), s);
 }
 
 // Clean native MarioFont32 renderer: MarioFont32.bcfnt already has Nintendo's signature
@@ -792,55 +832,59 @@ void DrawNintendoCharacterRing(TitleOverlayCanvas& canvas, float cx, float cy, f
 // (plus a subtle downward drop shadow) preserves crisp open letter counters ('P', 'A', 'R')
 // instead of bloating outlines into black blobs.
 void DrawChunkyMarioText(TitleOverlayCanvas& canvas, float size, float x, float y,
-                         uint32_t fill, std::string_view text, float s) noexcept {
+                         uint32_t fill, std::string_view text, float s,
+                         float alphaScale = 1.0F) noexcept {
     if (text.empty()) {
         return;
     }
-    canvas.Text(TitleOverlayFont::Title, size, x, y + 1.6F * s, PackRgba32(26, 16, 8, 130), text);
-    canvas.Text(TitleOverlayFont::Title, size, x, y, fill, text);
+    canvas.Text(TitleOverlayFont::Title, size, x, y + 1.6F * s,
+                ScaleRgba32Alpha(PackRgba32(26, 16, 8, 130), alphaScale), text);
+    canvas.Text(TitleOverlayFont::Title, size, x, y, ScaleRgba32Alpha(fill, alphaScale), text);
 }
 
 // Nintendo-weight tactile glossy circular button cap matching SM3DL's bottom-left '+' button:
 // dark outer contour + crisp white ring + glossy spherical red button fill + crisp white MarioFont32 glyph.
 void DrawNintendoButtonCap(TitleOverlayCanvas& canvas, float cx, float cy, float radius,
-                           uint32_t fillCol, std::string_view glyph, float s) noexcept {
-    canvas.FillCircle(cx, cy + 3.0F * s, radius + 3.2F * s, PackRgba32(20, 12, 6, 140));
-    canvas.FillCircle(cx, cy, radius + 2.6F * s, PackRgba32(30, 20, 12, 248));
-    canvas.FillCircle(cx, cy, radius, PackRgba32(255, 255, 255, 254));
-    canvas.FillCircle(cx, cy, radius - 2.3F * s, fillCol);
+                           uint32_t fillCol, std::string_view glyph, float s,
+                           float alphaScale = 1.0F) noexcept {
+    canvas.FillCircle(cx, cy + 3.0F * s, radius + 3.2F * s, ScaleRgba32Alpha(PackRgba32(20, 12, 6, 140), alphaScale));
+    canvas.FillCircle(cx, cy, radius + 2.6F * s, ScaleRgba32Alpha(PackRgba32(30, 20, 12, 248), alphaScale));
+    canvas.FillCircle(cx, cy, radius, ScaleRgba32Alpha(PackRgba32(255, 255, 255, 254), alphaScale));
+    canvas.FillCircle(cx, cy, radius - 2.3F * s, ScaleRgba32Alpha(fillCol, alphaScale));
     // Subtle upper glossy dome reflection so the solid red button face remains unmistakable.
-    canvas.FillCircle(cx, cy - radius * 0.30F, radius * 0.42F, PackRgba32(255, 255, 255, 42));
-    canvas.FillCircle(cx - radius * 0.28F, cy - radius * 0.42F, radius * 0.12F, PackRgba32(255, 255, 255, 96));
+    canvas.FillCircle(cx, cy - radius * 0.30F, radius * 0.42F, ScaleRgba32Alpha(PackRgba32(255, 255, 255, 42), alphaScale));
+    canvas.FillCircle(cx - radius * 0.28F, cy - radius * 0.42F, radius * 0.12F,
+                      ScaleRgba32Alpha(PackRgba32(255, 255, 255, 96), alphaScale));
 
     const float fsz = radius * 1.44F;
     const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, glyph);
     DrawChunkyMarioText(canvas, fsz, cx - m.W * 0.5F, cy - m.H * 0.5F - 0.6F * s,
-                        0xFFFFFFFFU, glyph, s);
+                        0xFFFFFFFFU, glyph, s, alphaScale);
 }
 
 // Authentic angled Nintendo Switch/3DS shoulder button cap ([L] / [R]) rendered from
 // supersampled SDF art with crisp white MarioFont32 lettering.
 void DrawNintendoShoulderTab(TitleOverlayCanvas& canvas, const CoopOverlayAssets& assets,
                              float cx, float cy, float w, float h, bool rightSide,
-                             std::string_view label, float s) noexcept {
+                             std::string_view label, float s, float alphaScale = 1.0F) noexcept {
     const uint32_t tex = rightSide ? assets.CapRTex : assets.CapLTex;
     if (tex != 0U) {
         const float drawW = w * 1.32F;
         const float drawH = h * 1.44F;
         canvas.Image(tex, TitleOverlayRect{cx - drawW * 0.5F, cy - drawH * 0.5F, drawW, drawH},
-                     0.0F, 0.0F, 1.0F, 1.0F, 0xFFFFFFFFU);
+                     0.0F, 0.0F, 1.0F, 1.0F, ScaleRgba32Alpha(0xFFFFFFFFU, alphaScale));
     } else {
         const float x = cx - w * 0.5F;
         const float y = cy - h * 0.5F;
         const float r = h * 0.36F;
         canvas.FillRect(TitleOverlayRect{x - 1.8F * s, y - 1.8F * s, w + 3.6F * s, h + 3.6F * s},
-                        PackRgba32(255, 255, 255, 242), r + 1.8F * s);
-        canvas.FillRect(TitleOverlayRect{x, y, w, h}, PackRgba32(46, 48, 56, 255), r);
+                        ScaleRgba32Alpha(PackRgba32(255, 255, 255, 242), alphaScale), r + 1.8F * s);
+        canvas.FillRect(TitleOverlayRect{x, y, w, h}, ScaleRgba32Alpha(PackRgba32(46, 48, 56, 255), alphaScale), r);
     }
     const float fsz = h * 0.78F;
     const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, label);
     DrawChunkyMarioText(canvas, fsz, cx - m.W * 0.5F, cy - m.H * 0.5F - 0.6F * s,
-                        0xFFFFFFFFU, label, s);
+                        0xFFFFFFFFU, label, s, alphaScale);
 }
 
 // Unified Super Mario 3D World glossy overhead badge ('P1' / 'P2') with generous padding.
@@ -887,33 +931,52 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
     // cap float cleanly inside the glass sphere with generous margin.
     const auto bubbleCenter = snap.BubblePos;
 
-    const float edgePad = 68.0F * s;
-    const auto proj = ProjectWorldPoint(snap, bubbleCenter, w, h, edgePad);
+    // Generous visibility margin (-64*s) when the real 3D bubbled character is rendered
+    // so a partially-visible 3D player near any border never gets covered by a 2D indicator.
+    const float visMargin = snap.BubbleHas3DModel ? (-64.0F * s) : 0.0F;
+    const auto proj = ProjectWorldPoint(snap, bubbleCenter, w, h, visMargin);
 
     float bx = proj.X;
     float by = proj.Y;
-    const bool clampedToEdge = !proj.InFront || !proj.OnScreen;
-    if (clampedToEdge) {
-        const float halfW = w * 0.5F - edgePad;
-        const float halfH = h * 0.5F - edgePad;
+    const bool offScreen = !proj.InFront || !proj.OnScreen;
+    float baseR = 40.0F * s;
+    if (offScreen) {
+        // Compact, fixed-size off-screen 2D indicator bubble (~80 px diameter at 720p)
+        // with generous border padding and corner HUD clearance (Reserve Item / FPS / Lives).
+        const float padX = 68.0F * s;
+        const float padTop = 88.0F * s;
+        const float padBottom = 72.0F * s;
+        const float cxMid = w * 0.5F;
+        const float cyMid = (padTop + (h - padBottom)) * 0.5F;
+        const float halfW = std::max(1.0F, cxMid - padX);
+        const float halfH = std::max(1.0F, (h - padTop - padBottom) * 0.5F);
         const float tx = std::fabs(proj.DirX) > 1e-4F ? halfW / std::fabs(proj.DirX) : 1e6F;
         const float ty = std::fabs(proj.DirY) > 1e-4F ? halfH / std::fabs(proj.DirY) : 1e6F;
         const float t = std::min(tx, ty);
-        bx = w * 0.5F + proj.DirX * t;
-        by = h * 0.5F + proj.DirY * t;
+        bx = std::clamp(cxMid + proj.DirX * t, padX, w - padX);
+        by = std::clamp(cyMid + proj.DirY * t, padTop, h - padBottom);
+        if (bx < 225.0F * s && by > h - 165.0F * s) {
+            by = h - 165.0F * s;
+        }
+        if (bx < 245.0F * s && by < 120.0F * s) {
+            by = 120.0F * s;
+        }
+        baseR = 40.0F * s;
+    } else {
+        // Super Mario 3D World-proportioned 3D soap bubble: wraps the full 3D character
+        // including Luigi's taller green cap and boots comfortably inside the rim.
+        const float worldR = isSmall ? 104.0F : 136.0F;
+        const float rawRadius = WorldRadiusToScreenPx(snap, worldR, proj.Depth, h);
+        baseR = std::clamp(rawRadius, 42.0F * s, 132.0F * s);
     }
-
-    const float worldR = isSmall ? 140.0F : 178.0F;
-    const float rawRadius = proj.InFront ? WorldRadiusToScreenPx(snap, worldR, proj.Depth, h) : 60.0F * s;
-    const float baseR = std::clamp(rawRadius, 64.0F * s, 154.0F * s);
     // Playful Nintendo soap-bubble squash-and-stretch wobble.
     const float wobble = 0.030F * std::sin(static_cast<float>(seconds) * 4.8F);
     const float rx = baseR * (1.0F + wobble);
     const float ry = baseR * (1.0F - wobble);
 
-    const bool show3DInside = snap.BubbleHas3DModel && !clampedToEdge;
+    const bool show3DInside = snap.BubbleHas3DModel && !offScreen;
 
-    // Fallback painted 3D head inside the bubble only when clamped off-screen or 3D model is hidden.
+    // Fallback painted 3D head inside the bubble ONLY when off-screen or 3D model is hidden.
     if (!show3DInside) {
         canvas.FillCircle(bx, by, baseR * 0.86F, PackRgba32(74, 190, 248, 128));
         const uint32_t headTex = isLuigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
@@ -934,12 +997,14 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
         DrawNintendoItemRing(canvas, assets, bx, by, rx, ry, PackRgba32(226, 252, 255, 232), s);
     }
 
-    // Crisp glossy Nintendo [A] button floating cleanly off the bubble's upper-right rim (~1:30).
+    // Crisp glossy Nintendo [A] button floating cleanly off the bubble's upper-right rim (~1:30),
+    // clamped strictly inside viewport bounds so it never clips off the top edge.
     if (snap.CanPopBubble && !snap.SitsOut) {
         const float bounce = std::sin(static_cast<float>(seconds) * 6.4F) * 2.5F * s;
-        const float px = bx + rx * 0.78F;
-        const float py = by - ry * 0.74F + bounce;
-        DrawNintendoButtonCap(canvas, px, py, 17.5F * s, PackRgba32(236, 48, 40, 255), "A", s);
+        const float btnR = 17.5F * s;
+        const float px = std::clamp(bx + rx * 0.78F, btnR + 10.0F * s, w - btnR - 10.0F * s);
+        const float py = std::clamp(by - ry * 0.74F + bounce, btnR + 10.0F * s, h - btnR - 10.0F * s);
+        DrawNintendoButtonCap(canvas, px, py, btnR, PackRgba32(236, 48, 40, 255), "A", s);
     }
 }
 
@@ -963,8 +1028,8 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
     if (!proj.InFront) {
         return;
     }
-    const float worldR = snap.P2IsSmall ? 84.0F : 108.0F;
-    const float baseR = std::clamp(WorldRadiusToScreenPx(snap, worldR, proj.Depth, canvas.Height()), 40.0F * s, 92.0F * s);
+    const float worldR = snap.P2IsSmall ? 104.0F : 136.0F;
+    const float baseR = std::clamp(WorldRadiusToScreenPx(snap, worldR, proj.Depth, canvas.Height()), 42.0F * s, 132.0F * s);
     const float ringR = baseR * (0.95F + t * 0.95F);
     const uint8_t alpha = static_cast<uint8_t>((1.0F - t) * (1.0F - t) * 235.0F);
     canvas.StrokeCircle(proj.X, proj.Y, ringR, PackRgba32(220, 252, 255, alpha), (3.8F - 2.2F * t) * s);
@@ -979,8 +1044,11 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
 }
 
 void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
-                                  const CoopOverlayAssets& assets, double seconds, float s) noexcept {
+                                  CoopOverlayRuntime& rt, const CoopOverlayAssets& assets,
+                                  double seconds, float s) noexcept {
     if (!snap.HudInPlay || !snap.CamValid) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
         return;
     }
     const float w = canvas.Width();
@@ -1041,38 +1109,119 @@ void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop:
 
         const float fsz = 18.0F * s;
         const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, label);
-        DrawChunkyMarioText(canvas, fsz, ex - m.W * 0.5F, ey + badgeR - m.H * 0.56F, white, label, s);
+        // Flip P1/P2 label ABOVE the ring when the arrow points downward so they never collide.
+        const float labelY = (ny > 0.45F)
+                                 ? (ey - badgeR - m.H * 0.44F)
+                                 : (ey + badgeR - m.H * 0.56F);
+        DrawChunkyMarioText(canvas, fsz, ex - m.W * 0.5F, labelY, white, label, s);
     };
 
     // Super Mario 3D World visual discipline:
     // - Distinct Mario & Luigi NEVER carry a permanent overhead P1/P2 badge.
     // - Same-character co-op (e.g. Mario + Mario) shows matching P1/P2 pins on-screen.
-    // - Either player walking off-screen gets an equal clamped edge medallion.
+    // - Either player genuinely off-screen (outside -28*s margin for 3+ frames while >= 400u apart)
+    //   gets an equal clamped edge medallion.
     const bool p1Active = snap.BubbledPlayer != 1U && snap.P1PosValid;
     const bool p2Active = snap.State == sm3dl::coop::P2State::Active && snap.BubbledPlayer != 2U && snap.P2PosValid;
-    if (p1Active && p2Active) {
-        auto p1Head = snap.P1Pos;
-        p1Head.y += snap.P1IsSmall ? 132.0F : 168.0F;
-        const auto p1Proj = ProjectWorldPoint(snap, p1Head, w, h, 10.0F * s);
-        if (p1Proj.InFront && p1Proj.OnScreen) {
-            if (sameChar) {
-                const uint32_t p1Pin = snap.P1Luigi ? assets.PinGreenTex : assets.PinRedTex;
-                DrawOverheadPlayerPin(canvas, p1Proj.X, p1Proj.Y, "P1", p1Pin, seconds + 0.35, s);
-            }
-        } else {
-            drawOffscreenMedallion(p1Proj, snap.P1Luigi, false, "P1");
-        }
+    if (!(p1Active && p2Active)) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
+        return;
+    }
+    const float playerSep = starboard::coop::Length(snap.P1Pos - snap.P2Pos);
+    const float offMargin = -28.0F * s;
 
-        auto p2Head = snap.P2Pos;
-        p2Head.y += snap.P2IsSmall ? 132.0F : 168.0F;
-        const auto p2Proj = ProjectWorldPoint(snap, p2Head, w, h, 10.0F * s);
-        if (p2Proj.InFront && p2Proj.OnScreen) {
-            if (sameChar) {
-                DrawOverheadPlayerPin(canvas, p2Proj.X, p2Proj.Y, "P2", assets.PinBlueTex, seconds, s);
-            }
-        } else {
-            drawOffscreenMedallion(p2Proj, snap.P2Luigi, sameChar, "P2");
+    auto p1Head = snap.P1Pos;
+    p1Head.y += snap.P1IsSmall ? 132.0F : 168.0F;
+    auto p1Body = snap.P1Pos;
+    p1Body.y += snap.P1IsSmall ? 48.0F : 66.0F;
+    const auto p1HeadProj = ProjectWorldPoint(snap, p1Head, w, h, offMargin);
+    const auto p1BodyProj = ProjectWorldPoint(snap, p1Body, w, h, offMargin);
+    const bool p1OnScreen = (p1HeadProj.InFront && p1HeadProj.OnScreen) ||
+                            (p1BodyProj.InFront && p1BodyProj.OnScreen);
+    if (p1OnScreen) {
+        rt.P1OffscreenFrames = 0U;
+        if (sameChar && p1HeadProj.InFront) {
+            const uint32_t p1Pin = snap.P1Luigi ? assets.PinGreenTex : assets.PinRedTex;
+            const float px = std::clamp(p1HeadProj.X, 40.0F * s, w - 40.0F * s);
+            const float py = std::clamp(p1HeadProj.Y, 52.0F * s, h - 12.0F * s);
+            DrawOverheadPlayerPin(canvas, px, py, "P1", p1Pin, seconds + 0.35, s);
         }
+    } else if (playerSep < 400.0F) {
+        rt.P1OffscreenFrames = 0U;
+    } else {
+        if (rt.P1OffscreenFrames < 3U) {
+            ++rt.P1OffscreenFrames;
+        }
+        if (rt.P1OffscreenFrames >= 3U) {
+            drawOffscreenMedallion(p1BodyProj, snap.P1Luigi, false, "P1");
+        }
+    }
+
+    auto p2Head = snap.P2Pos;
+    p2Head.y += snap.P2IsSmall ? 132.0F : 168.0F;
+    auto p2Body = snap.P2Pos;
+    p2Body.y += snap.P2IsSmall ? 48.0F : 66.0F;
+    const auto p2HeadProj = ProjectWorldPoint(snap, p2Head, w, h, offMargin);
+    const auto p2BodyProj = ProjectWorldPoint(snap, p2Body, w, h, offMargin);
+    const bool p2OnScreen = (p2HeadProj.InFront && p2HeadProj.OnScreen) ||
+                            (p2BodyProj.InFront && p2BodyProj.OnScreen);
+    if (p2OnScreen) {
+        rt.P2OffscreenFrames = 0U;
+        if (sameChar && p2HeadProj.InFront) {
+            const float px = std::clamp(p2HeadProj.X, 40.0F * s, w - 40.0F * s);
+            const float py = std::clamp(p2HeadProj.Y, 52.0F * s, h - 12.0F * s);
+            DrawOverheadPlayerPin(canvas, px, py, "P2", assets.PinBlueTex, seconds, s);
+        }
+    } else if (playerSep < 400.0F) {
+        rt.P2OffscreenFrames = 0U;
+    } else {
+        if (rt.P2OffscreenFrames < 3U) {
+            ++rt.P2OffscreenFrames;
+        }
+        if (rt.P2OffscreenFrames >= 3U) {
+            drawOffscreenMedallion(p2BodyProj, snap.P2Luigi, sameChar, "P2");
+        }
+    }
+}
+
+// Dual Mario + Luigi faces on the shared Lives HUD ([P1][P2] x N everywhere):
+// Uses the exact runtime-measured screen bounds of P1's rendered face icon on
+// Course, Pause, and World Map so P2's head matches P1's height pixel-for-pixel
+// and sits cleanly between [P1] and 'x N' with zero overlap across all HUD
+// scales and 1/2/3-digit life counts.
+void DrawDualLivesPartnerIcon(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
+                              const CoopOverlayRuntime& rt, const CoopOverlayAssets& assets,
+                              float s, float scopeProgress, float alphaScale = 1.0F) noexcept {
+    if (alphaScale <= 0.01F || !snap.Port1Joined || !snap.Port1Connected || snap.SitsOut) {
+        return;
+    }
+    // Strictly lock P2's face to P1's live measured Lives icon draw: never fall back to a
+    // hardcoded screen position so Luigi slides/hides 1:1 with Mario during course exit/fade.
+    if (!rt.LivesIconValid || rt.LivesIconHeightFrac <= 0.01F) {
+        return;
+    }
+    const bool sameChar = (snap.P1Luigi == snap.P2Luigi);
+    const float scopeEase = Smoothstep(0.0F, 1.0F, scopeProgress);
+    const uint32_t headTex = snap.P2Luigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
+    const float headAspect = std::clamp(snap.P2Luigi ? assets.LuigiHeadAspect : assets.MarioHeadAspect,
+                                        0.55F, 1.8F);
+    // 0.96x matches the painted Mario head pixel height 1:1 with zero vertical shift.
+    const float heightPx = std::clamp(rt.LivesIconHeightFrac * canvas.Height() * 0.96F, 24.0F * s, 76.0F * s);
+    const float halfW = heightPx * headAspect * 0.5F;
+    const float cx = rt.LivesIconRightFrac * canvas.Width() + halfW + 3.0F * s;
+    const float cy = rt.LivesIconCenterYFrac * canvas.Height() - 96.0F * s * scopeEase;
+
+    if (headTex != 0U) {
+        const uint32_t shadowTint = ScaleRgba32Alpha(PackRgba32(24, 14, 6, 136), alphaScale);
+        const uint32_t faceTint =
+            ScaleRgba32Alpha(sameChar ? PackRgba32(190, 228, 255, 255) : 0xFFFFFFFFU, alphaScale);
+        DrawHeadIconByHeight(canvas, headTex, headAspect, cx + 2.0F * s, cy + 2.5F * s, heightPx,
+                             shadowTint);
+        DrawHeadIconByHeight(canvas, headTex, headAspect, cx, cy, heightPx, faceTint);
+    } else {
+        DrawNintendoCharacterRing(canvas, cx, cy, heightPx * 0.44F, snap.P2Luigi,
+                                  sameChar, assets, false, s, alphaScale);
     }
 }
 
@@ -1080,7 +1229,11 @@ void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop:
 // bubble is already visible in the world (zero duplicate badges!). Shows a single
 // SM3DL-native element ONLY when P2 has not joined yet or is disconnected/sitting out.
 void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
-                              const CoopOverlayAssets& assets, double seconds, float s) noexcept {
+                              const CoopOverlayAssets& assets, double seconds, float s,
+                              float alphaScale = 1.0F) noexcept {
+    if (alphaScale <= 0.01F) {
+        return;
+    }
     const bool sameChar = (snap.P1Luigi == snap.P2Luigi);
     const float w = canvas.Width();
     const float h = canvas.Height();
@@ -1106,13 +1259,14 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
         const float pulse = 0.5F + 0.5F * std::sin(static_cast<float>(seconds) * 3.8F);
         const uint32_t pillTint = PackRgba32(255, static_cast<uint8_t>(236.0F + 14.0F * pulse),
                                              static_cast<uint8_t>(148.0F + 36.0F * pulse), 252);
-        DrawNintendoGlossyPill(canvas, assets, x, y, pillW, pillH, pillTint, s);
+        DrawNintendoGlossyPill(canvas, assets, x, y, pillW, pillH, pillTint, s, alphaScale);
 
         // Evenly balanced left-to-right margins: Luigi ring -> [L] + [R] -> P2.
         const float headBob = std::sin(static_cast<float>(seconds) * 4.5F) * 1.0F * s;
         const float medR = 22.5F * s;
         const float mx = x + 33.5F * s;
-        DrawNintendoCharacterRing(canvas, mx, yMid + headBob, medR, snap.P2Luigi, sameChar, assets, false, s);
+        DrawNintendoCharacterRing(canvas, mx, yMid + headBob, medR, snap.P2Luigi, sameChar, assets, false, s,
+                                  alphaScale);
 
         // Angled Switch/3DS [L] + [R] shoulder caps with chunky outlined '+' between them.
         const float tabW = 30.0F * s;
@@ -1120,12 +1274,12 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
         const float lx = mx + medR + 28.0F * s;
         const float plusX = lx + tabW * 0.5F + 11.5F * s;
         const float rx = plusX + 11.5F * s + tabW * 0.5F;
-        DrawNintendoShoulderTab(canvas, assets, lx, yMid, tabW, tabH, false, "L", s);
+        DrawNintendoShoulderTab(canvas, assets, lx, yMid, tabW, tabH, false, "L", s, alphaScale);
         const float plusSz = 23.0F * s;
         const auto mPlus = canvas.MeasureText(TitleOverlayFont::Title, plusSz, "+");
         DrawChunkyMarioText(canvas, plusSz, plusX - mPlus.W * 0.5F, yMid - mPlus.H * 0.5F - 0.6F * s,
-                            PackRgba32(72, 42, 16, 255), "+", s);
-        DrawNintendoShoulderTab(canvas, assets, rx, yMid, tabW, tabH, true, "R", s);
+                            PackRgba32(72, 42, 16, 255), "+", s, alphaScale);
+        DrawNintendoShoulderTab(canvas, assets, rx, yMid, tabW, tabH, true, "R", s, alphaScale);
 
         // Crisp native-outlined 'P2' centered with balanced right-edge margin.
         const uint32_t p2Fill = sameChar
@@ -1135,7 +1289,7 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
         const auto m2 = canvas.MeasureText(TitleOverlayFont::Title, fsz, "P2");
         const float p2CenterX = (rx + tabW * 0.5F + (x + pillW - 14.0F * s)) * 0.5F;
         DrawChunkyMarioText(canvas, fsz, p2CenterX - m2.W * 0.5F, yMid - m2.H * 0.5F - 0.8F * s,
-                            p2Fill, "P2", s);
+                            p2Fill, "P2", s, alphaScale);
         return;
     }
 
@@ -1144,67 +1298,123 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
     const float ringR = 40.0F * s;
     const float cx = w - marginRight - ringR;
     const float cy = h - marginBottom - ringR;
-    DrawNintendoCharacterRing(canvas, cx, cy, ringR, snap.P2Luigi, sameChar, assets, true, s);
+    DrawNintendoCharacterRing(canvas, cx, cy, ringR, snap.P2Luigi, sameChar, assets, true, s, alphaScale);
 
     if (!snap.Port1Connected) {
         const float bx = cx - ringR * 0.72F;
         const float by = cy + ringR * 0.70F;
-        DrawNintendoButtonCap(canvas, bx, by, 15.5F * s, PackRgba32(246, 174, 28, 255), "?", s);
+        DrawNintendoButtonCap(canvas, bx, by, 15.5F * s, PackRgba32(246, 174, 28, 255), "?", s, alphaScale);
     } else {
         const float fsz = 19.0F * s;
         const auto m2 = canvas.MeasureText(TitleOverlayFont::Title, fsz, "P2");
         DrawChunkyMarioText(canvas, fsz, cx - m2.W * 0.5F, cy + ringR - m2.H * 0.54F,
-                            0xFFFFFFFFU, "P2", s);
+                            0xFFFFFFFFU, "P2", s, alphaScale);
     }
+}
+
+[[nodiscard]] bool ShouldDrawCourseOverlay(const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    return snap.Enabled && snap.InCourse && snap.HudInPlay && snap.CamValid;
+}
+
+[[nodiscard]] bool ShouldDrawDualLivesOnly(const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    return snap.Enabled && snap.Port1Joined && snap.Port1Connected && !snap.SitsOut &&
+           ((snap.InCourse && snap.InPause) || (!snap.InCourse && snap.InMap));
+}
+
+[[nodiscard]] TitleOverlayInputResult ComputeCoopOverlayInputResult(
+    const TitleOverlayInput& input, const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    TitleOverlayInputResult res{};
+    const float scopeProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
+    const float upperFade = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
+    // Keep bottom-left co-op toasts ("Player 2 joined") clear of BOTH SM3DL's bottom-left
+    // Reserve Item ring AND the "60.0 FPS 16.7 ms" performance pill across all scenes.
+    if (!input.HideHud && !input.Blocked && upperFade < 0.99F && scopeProgress < 0.95F &&
+        snap.Enabled) {
+        res.BottomLeftAvoidWidth = 210.0F;
+    }
+    // Shift Lives value glyphs ('x N') right by +21.5 3DS px across Course,
+    // Pause, and World Map while Player 2 is active so [P1][P2]  x N sit cleanly
+    // side by side with crisp Nintendo spacing and zero crowding.
+    if (snap.Enabled && snap.Port1Joined && snap.Port1Connected && !snap.SitsOut &&
+        ((snap.InCourse && (snap.HudInPlay || snap.InPause)) || (!snap.InCourse && snap.InMap))) {
+        res.CourseLivesValueOffsetX = 21.5F;
+    }
+    return res;
 }
 
 TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) noexcept {
     auto& rt = Overlay();
     rt.HideHud = input.HideHud;
     rt.Blocked = input.Blocked;
+    rt.ScopeHudHideProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
+    rt.UpperFadeAlpha = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
+    rt.LivesIconValid = input.LivesIconValid;
+    rt.LivesIconRightFrac = input.LivesIconRightFrac;
+    rt.LivesIconCenterYFrac = input.LivesIconCenterYFrac;
+    rt.LivesIconHeightFrac = input.LivesIconHeightFrac;
     // Start background decoding early while on Title/World Map so sprites are
     // already staged before entering a course (zero live-frame hitch).
     const auto snap = Sm3dlCoopReadHudSnapshot(1.0F);
     if (snap.Enabled) {
         rt.Assets.EnsureLoaded(/*synchronous=*/false);
     }
-    return {};
+    return ComputeCoopOverlayInputResult(input, snap);
 }
 
 bool IsCoopOverlayVisible() noexcept {
     const auto& rt = Overlay();
-    if (rt.HideHud || rt.Blocked) {
+    if (rt.HideHud || rt.Blocked || rt.UpperFadeAlpha >= 0.99F) {
         return false;
     }
     const auto snap = Sm3dlCoopReadHudSnapshot(StarboardCtr::TitleOverlayVisualAlpha());
-    return snap.Enabled && snap.InCourse && snap.HudInPlay && snap.CamValid;
+    return ShouldDrawCourseOverlay(snap) || ShouldDrawDualLivesOnly(snap);
 }
 
 void DrawCoopOverlay(TitleOverlayCanvas& canvas, double seconds) noexcept {
     auto& rt = Overlay();
-    if (rt.HideHud || rt.Blocked) {
+    if (rt.HideHud || rt.Blocked || rt.UpperFadeAlpha >= 0.99F) {
         return;
     }
     const auto snap = Sm3dlCoopReadHudSnapshot(StarboardCtr::TitleOverlayVisualAlpha());
-    if (!snap.Enabled || !snap.InCourse || !snap.HudInPlay || !snap.CamValid) {
+    const bool courseActive = ShouldDrawCourseOverlay(snap);
+    const bool dualLivesOnly = !courseActive && ShouldDrawDualLivesOnly(snap);
+    if (!courseActive && !dualLivesOnly) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
         return;
     }
     rt.Assets.EnsureLoaded(/*synchronous=*/false);
     const float s = canvas.Height() / 720.0F;
+    const float fadeVis = 1.0F - rt.UpperFadeAlpha;
+
+    if (dualLivesOnly) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
+        DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, fadeVis);
+        return;
+    }
 
     // 1. 3D-projected volumetric Fresnel soap bubble & pop sparkle burst.
     DrawSoapBubble3D(canvas, snap, rt.Assets, seconds, s);
     DrawPopBurst3D(canvas, snap, rt, seconds, s);
 
-    // 2. Unified glossy Nintendo overhead pins ('1P' / '2P') or clamped off-screen medallion.
-    DrawPlayerMarkersOrOffscreen(canvas, snap, rt.Assets, seconds, s);
+    // 2. Unified glossy Nintendo overhead pins ('P1' / 'P2') or clamped off-screen medallion.
+    DrawPlayerMarkersOrOffscreen(canvas, snap, rt, rt.Assets, seconds, s);
 
-    // 3. Bottom-right SM3DL-native indicator ONLY when P2 has not joined or is disconnected.
-    DrawAttentionCornerBadge(canvas, snap, rt.Assets, seconds, s);
+    // 3. Top-left dual Mario + Luigi Lives HUD partner face and bottom-right corner badge.
+    // Smoothly fade out in lockstep with binoculars/scope entry and white screen transitions
+    // so HUD elements never overlap scope prompts or sit over solid white.
+    const float scopeVis = 1.0F - Smoothstep(0.0F, 1.0F, rt.ScopeHudHideProgress);
+    const float hudAlpha = scopeVis * fadeVis;
+    DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, rt.ScopeHudHideProgress, hudAlpha);
+    DrawAttentionCornerBadge(canvas, snap, rt.Assets, seconds, s, hudAlpha);
 }
 
 void ShutdownCoopOverlay() noexcept {
-    Overlay().Assets.Release();
+    auto& rt = Overlay();
+    rt.P1OffscreenFrames = 0U;
+    rt.P2OffscreenFrames = 0U;
+    rt.Assets.Release();
 }
 
 } // namespace
@@ -1215,22 +1425,40 @@ StarboardCtr::TitleNativeOverlayProvider MakeSm3dlCoopOverlayProvider() noexcept
     p.Draw = &DrawCoopOverlay;
     p.Visible = &IsCoopOverlayVisible;
     p.Shutdown = &ShutdownCoopOverlay;
+    p.OnVisualFrameCommitted = &Sm3dlCoopOnVisualFrameCommitted;
     p.NeedsLowerScreen = false;
     return p;
+}
+
+StarboardCtr::TitleOverlayInputResult EvaluateSm3dlCoopOverlayInputForTest(
+    const StarboardCtr::TitleOverlayInput& input,
+    const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    return ComputeCoopOverlayInputResult(input, snap);
 }
 
 void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
                                    const sm3dl::coop::CoopHudSnapshot& snap,
                                    double seconds) noexcept {
     auto& rt = Overlay();
-    if (!snap.Enabled || !snap.InCourse || !snap.HudInPlay || !snap.CamValid) {
+    const bool courseActive = ShouldDrawCourseOverlay(snap);
+    const bool dualLivesOnly = !courseActive && ShouldDrawDualLivesOnly(snap);
+    if (!courseActive && !dualLivesOnly) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
         return;
     }
     rt.Assets.EnsureLoaded(/*synchronous=*/true);
     const float s = canvas.Height() / 720.0F;
+    if (dualLivesOnly) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
+        DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, 1.0F);
+        return;
+    }
     DrawSoapBubble3D(canvas, snap, rt.Assets, seconds, s);
     DrawPopBurst3D(canvas, snap, rt, seconds, s);
-    DrawPlayerMarkersOrOffscreen(canvas, snap, rt.Assets, seconds, s);
+    DrawPlayerMarkersOrOffscreen(canvas, snap, rt, rt.Assets, seconds, s);
+    DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, 1.0F);
     DrawAttentionCornerBadge(canvas, snap, rt.Assets, seconds, s);
 }
 

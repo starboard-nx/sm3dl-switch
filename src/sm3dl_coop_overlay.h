@@ -12,6 +12,9 @@ struct CoopHudSnapshot;
 namespace Sm3dlSwitch {
 
 [[nodiscard]] StarboardCtr::TitleNativeOverlayProvider MakeSm3dlCoopOverlayProvider() noexcept;
+[[nodiscard]] StarboardCtr::TitleOverlayInputResult EvaluateSm3dlCoopOverlayInputForTest(
+    const StarboardCtr::TitleOverlayInput& input,
+    const sm3dl::coop::CoopHudSnapshot& snap) noexcept;
 void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
                                    const sm3dl::coop::CoopHudSnapshot& snap,
                                    double seconds) noexcept;
