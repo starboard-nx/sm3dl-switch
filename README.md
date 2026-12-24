@@ -18,7 +18,7 @@ An unofficial native Nintendo Switch port of *Super Mario 3D Land*, built with [
 | | |
 | --- | --- |
 | **Performance** | Locked 1080p60 docked and 720p60 handheld with true 60 FPS 2D UI/menus, low input latency, and fast stage loading |
-| **Visuals** | Native 16:9 widescreen with massively extended draw distance (no pop-in), 16:9 cutscene photo cards, optional FXAA, Distance Fog slider, and Hide HUD |
+| **Visuals** | Native 16:9 widescreen with massively extended draw distance (no pop-in), 16:9 cutscene photo cards, a 3D-only Remaster Look on by default (FXAA, CAS sharpening and a neutral vibrance/bloom grade that keeps the original palette and leaves the HUD untouched; toggle it under **Display**), full Henriko 4K texture pack coverage (legacy-hash files included), Distance Fog slider, and Hide HUD |
 | **Single-Screen UI** | Redesigned *Super Mario 3D World*-style HUD with full controller navigation for File Select, World Map, Reserve Item, and Photo Album |
 | **Controls** | True 360-degree analog movement, Joy-Con and Pro Controller with custom remapping, right-stick camera, unified Invert Aim, handheld and docked gyro binocular aiming, and tuned HD Rumble |
 | **Co-op** | Very experimental two-player local co-op as Mario and Luigi (**Settings > Controls**), with drop-in and drop-out, shared camera, shared lives, and bubbles |
