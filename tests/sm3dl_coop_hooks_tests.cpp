@@ -5915,6 +5915,150 @@ void TestBuild6CoopFixes(const co::CoopBuild& b) {
     }
 }
 
+void TestAuditSafetyNullAndTeardownPruning(const co::CoopBuild& b) {
+    // 1. Null GameDataHolder in kV3AfterHolder aborts V3 cleanly without calling
+    // GetCurrentSaveFilePc(0).
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        bool saveFileCalledWithNull = false;
+        g.Def(b.GetGameDataHolderPc, [&] { return 0U; });
+        g.Def(b.GetCurrentSaveFilePc, [&] {
+            if (g.Cpu[0] == 0U) {
+                saveFileCalledWithNull = true;
+            }
+            return g.Save;
+        });
+        g.CreateCourse();
+        CHECK(!saveFileCalledWithNull && r.H.Player2() == 0U &&
+              r.H.Stats().ChainFaults > 0U && Clean(g));
+    }
+
+    // 2. Unjoined P2 spawn when PlayerActor MakeDead vtable slot is 0 completes
+    // hide cleanly without jumping to address 0.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        r.H.SetPort1({0U, 0.0F, 0.0F, false, false, false});  // unjoined
+        const uint32_t origInit = b.PlayerInit.Original;
+        uint32_t initCount = 0U;
+        g.Def(origInit, [&] {
+            ++initCount;
+            const uint32_t p = g.Cpu[0];
+            if (initCount == 2U) {
+                const uint32_t badVt = g.SceneAlloc(0x80U);
+                g.M.S(p, badVt);  // zeroed MakeDead slot -> Virtual() returns 0
+            }
+            return 0U;
+        });
+        g.CreateCourse();
+        CHECK(r.H.Player2() != 0U && r.H.State() == co::P2State::Hidden && Clean(g));
+        g.EndScene();
+        CHECK(r.H.Player2() == 0U && Clean(g));
+    }
+
+    // 3. New scene creation (OnV3) without V8 firing prunes stale SceneHeap
+    // FileLoader entries even if HeapHolder+0x10 was already cleared to 0.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        const uint32_t sysKit = g.Alloc(0x10U);
+        const uint32_t hh = g.Alloc(0x20U);
+        const uint32_t fileLoader = g.Alloc(0x10U);
+        const uint32_t reqList = g.Alloc(0x10U);
+        const uint32_t reqEntries = g.Alloc(2U * co::kFileReqEntrySize);
+        const uint32_t sceneHeap = 0x1A2B4000U;
+        g.M.S(g.App + co::kAppHeapHolder, sysKit);
+        g.M.S(sysKit, hh);
+        g.M.S(sysKit + co::kSystemKitFileLoader, fileLoader);
+        g.M.S(fileLoader + co::kFileLoaderRequestList, reqList);
+        g.M.S(reqList + co::kFileReqListCapacity, 2U);
+        g.M.S(reqList + co::kFileReqListEntries, reqEntries);
+        g.M.S(reqList + co::kFileReqListCount, 1U);
+        g.M.S(hh + co::kHeapHolderScene, sceneHeap);
+        g.Def(b.AddResourceCategoryPc, [&] { return 0U; });
+        g.Def(b.RemoveResourceCategoryPc, [&] { return 0U; });
+
+        const uint32_t e0 = reqEntries;
+        const uint32_t nameBuf = e0 + 0x10U;
+        g.M.S(e0 + co::kFileReqEntryNameBuf, nameBuf);
+        g.M.S(nameBuf, 0x69754C4FU);
+        g.M.S(e0 + co::kFileReqEntryState, co::kFileReqStateLoaded);
+        g.M.S(e0 + co::kFileReqEntryHeapA, sceneHeap);
+        g.M.S(e0 + co::kFileReqEntryHeapB, sceneHeap);
+        g.M.S(e0 + co::kFileReqEntryArchive, 0x1A2B4100U);
+
+        g.CreateCourse();
+        CHECK(r.H.CourseCategoryAdded() != 0U);
+        // Simulate game clearing HeapHolder->SceneHeap and starting Title scene without V8.
+        g.M.S(hh + co::kHeapHolderScene, 0U);
+        g.CreateScene(b.TitleInitReturnPc);
+        CHECK(r.H.CourseCategoryAdded() == 0U &&
+              g.M.W(e0 + co::kFileReqEntryState) == 0U &&
+              g.M.W(e0 + co::kFileReqEntryArchive) == 0U &&
+              g.M.W(reqList + co::kFileReqListCount) == 0U && Clean(g));
+    }
+
+    // 4. V8 arriving while mTick is active still dispatches RemoveResourceCategory
+    // and prunes FileLoader entries immediately, deferring only EndScene.
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        const uint32_t sysKit = g.Alloc(0x10U);
+        const uint32_t hh = g.Alloc(0x20U);
+        const uint32_t fileLoader = g.Alloc(0x10U);
+        const uint32_t reqList = g.Alloc(0x10U);
+        const uint32_t reqEntries = g.Alloc(2U * co::kFileReqEntrySize);
+        const uint32_t sceneHeap = 0x1A2B5000U;
+        g.M.S(g.App + co::kAppHeapHolder, sysKit);
+        g.M.S(sysKit, hh);
+        g.M.S(sysKit + co::kSystemKitFileLoader, fileLoader);
+        g.M.S(fileLoader + co::kFileLoaderRequestList, reqList);
+        g.M.S(reqList + co::kFileReqListCapacity, 2U);
+        g.M.S(reqList + co::kFileReqListEntries, reqEntries);
+        g.M.S(reqList + co::kFileReqListCount, 1U);
+        g.M.S(hh + co::kHeapHolderScene, sceneHeap);
+        g.Def(b.AddResourceCategoryPc, [&] { return 0U; });
+        g.Def(b.RemoveResourceCategoryPc, [&] { return 0U; });
+
+        const uint32_t e0 = reqEntries;
+        g.M.S(e0 + co::kFileReqEntryState, co::kFileReqStateLoaded);
+        g.M.S(e0 + co::kFileReqEntryHeapA, sceneHeap);
+        g.M.S(e0 + co::kFileReqEntryHeapB, sceneHeap);
+        g.M.S(e0 + co::kFileReqEntryArchive, 0x1A2B5100U);
+
+        g.CreateCourse();
+        CHECK(r.H.CourseCategoryAdded() != 0U);
+        // Trigger V8 via ExecuteHook from inside mTick (DuringAreaTest).
+        bool nestedV8DispatchedRemove = false;
+        bool nestedV8ReturnedOrig = false;
+        g.DuringAreaTest = [&] {
+            if (!nestedV8DispatchedRemove) {
+                uint32_t regs[16]{};
+                regs[0] = g.SceneObj;
+                regs[13] = g.Cpu[13] - 0x200U;
+                regs[14] = 0x00100400U;
+                uint32_t next = 0U;
+                CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV8), regs, g.M, &next));
+                nestedV8DispatchedRemove = (next == b.RemoveResourceCategoryPc);
+                // Simulate RemoveResourceCategory returning to kV8AfterRemoveCategory.
+                const uint32_t retPc = regs[14];
+                regs[0] = 0U;
+                next = 0U;
+                CHECK(r.H.ExecuteHook(retPc, regs, g.M, &next));
+                nestedV8ReturnedOrig = (next == b.StageSceneDelete.Original);
+            }
+        };
+        g.Frame();
+        g.DuringAreaTest = nullptr;
+        CHECK(nestedV8DispatchedRemove && nestedV8ReturnedOrig &&
+              r.H.CourseCategoryAdded() == 0U &&
+              g.M.W(e0 + co::kFileReqEntryState) == 0U &&
+              g.M.W(reqList + co::kFileReqListCount) == 0U &&
+              r.H.Stats().SceneEndDeferred >= 1U && r.H.Player2() != 0U && Clean(g));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -5996,6 +6140,8 @@ int main() {
          TestBuild5ReserveItemAndCachedVoices},
         {"Build 6: Trampoline/Rope/Tree/GoalPole/Pause/LongJump/Telescope/Haptics",
          TestBuild6CoopFixes},
+        {"Audit safety: null checks, deferred V8 category removal, and teardown pruning",
+         TestAuditSafetyNullAndTeardownPruning},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
