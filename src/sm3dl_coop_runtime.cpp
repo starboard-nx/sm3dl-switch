@@ -289,7 +289,8 @@ size_t Sm3dlCoopSaveStateBlob(uint8_t* out, size_t capacity) noexcept {
         return 0U;
     }
     const auto& engine = CoopState().Engine;
-    if (engine.Player2() == 0U && engine.MapPlayer2() == 0U && engine.MapCategoryAdded() == 0U) {
+    if (engine.Player2() == 0U && engine.MapPlayer2() == 0U &&
+        engine.MapCategoryAdded() == 0U && engine.CourseCategoryAdded() == 0U) {
         return 0U;
     }
     const sm3dl::coop::PersistBlock block = engine.SaveState();

@@ -3107,19 +3107,40 @@ void TestSmoothBubbleGlideAndSubAreaSnap(const co::CoopBuild& b) {
     CHECK(postSnapDist < 1500.0F && postSnapDist > 800.0F && Clean(g));
 }
 
-// Verify P2 opposite-character ResourceCategory lifecycle (add on SceneHeapResource in V3,
-// remove before StageSceneDelete in V8), P1-dead HUD hiding (TOO BAD! screen), and
-// CoopProbe::FormatLiveLine output.
+// Verify P2 opposite-character ResourceCategory lifecycle (add on SceneHeap with
+// SceneHeapResource fallback in V3, remove + surgically prune ONLY SceneHeap
+// entries from FileLoader::mRequestList before StageSceneDelete in V8, and
+// preserve cleanup across early SceneLost), P1-dead HUD hiding, and CoopProbe.
 void TestResourceCategoryAndP1DeadHud(const co::CoopBuild& b) {
     Rig r(b);
     Guest& g = r.G;
-    // Wire App + 0x18 -> HeapHolderPtr -> HeapHolder -> SceneResourceHeap (+0x0C).
-    const uint32_t hhPtr = g.Alloc(8U);
+    // Wire App + 0x18 -> SystemKit (+0x00 HeapHolder -> +0x0C SceneHeapResource,
+    // +0x10 SceneHeap; +0x04 FileLoader -> +0x04 RequestList).
+    const uint32_t sysKit = g.Alloc(0x10U);
     const uint32_t hh = g.Alloc(0x20U);
+    const uint32_t fileLoader = g.Alloc(0x10U);
+    const uint32_t reqList = g.Alloc(0x10U);
+    const uint32_t reqEntries = g.Alloc(4U * co::kFileReqEntrySize);
     const uint32_t sceneResHeap = 0x1A2B3C40U;
-    g.M.S(g.App + co::kAppHeapHolder, hhPtr);
-    g.M.S(hhPtr, hh);
+    g.M.S(g.App + co::kAppHeapHolder, sysKit);
+    g.M.S(sysKit, hh);
+    g.M.S(sysKit + co::kSystemKitFileLoader, fileLoader);
+    g.M.S(fileLoader + co::kFileLoaderRequestList, reqList);
+    g.M.S(reqList + co::kFileReqListCapacity, 4U);
+    g.M.S(reqList + co::kFileReqListEntries, reqEntries);
+    g.M.S(reqList + co::kFileReqListCount, 0U);
     g.M.S(hh + co::kHeapHolderSceneResource, sceneResHeap);
+
+    auto seedReqEntry = [&](uint32_t idx, uint32_t heap, uint32_t archive, uint32_t state) {
+        const uint32_t e = reqEntries + idx * co::kFileReqEntrySize;
+        const uint32_t nameBuf = e + 0x10U;
+        g.M.S(e + co::kFileReqEntryNameBuf, nameBuf);
+        g.M.S(nameBuf, 0x69754C4FU);  // "OLui" non-empty name bytes
+        g.M.S(e + co::kFileReqEntryState, state);
+        g.M.S(e + co::kFileReqEntryHeapA, heap);
+        g.M.S(e + co::kFileReqEntryHeapB, heap);
+        g.M.S(e + co::kFileReqEntryArchive, archive);
+    };
 
     uint32_t addCalls = 0U, removeCalls = 0U;
     uint32_t lastAddStr = 0U, lastAddMax = 0U, lastAddHeap = 0U, lastRemoveStr = 0U;
@@ -3195,17 +3216,57 @@ void TestResourceCategoryAndP1DeadHud(const co::CoopBuild& b) {
     g.EndScene();
     CHECK(removeCalls == 2U && lastRemoveStr == b.MarioCategoryStr && Clean(g));
 
-    // Case 4: When SceneHeap (+0x10, full remaining FCRAM) is present alongside
-    // SceneHeapResource (+0x0C), P2 registers its category on SceneHeap so tight
-    // per-stage SceneHeapResource budgets (e.g. W4-4 FlashTeresaStage) never OOM.
+    // Case 4: When SceneHeap (+0x10) is present alongside SceneHeapResource (+0x0C),
+    // P2 registers its category on SceneHeap. On StageSceneDelete (death/respawn),
+    // FileLoader entries targeting SceneHeap are pruned and tail-trimmed while
+    // SceneHeapResource stage archives remain untouched (preventing both UAF and OOM).
     const uint32_t sceneObjHeap = 0x1B3C4D50U;
     g.M.S(hh + co::kHeapHolderScene, sceneObjHeap);
     g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223300U);
     r.H.SetPlayer2Luigi(true);
     g.CreateCourse();
     CHECK(addCalls == 3U && lastAddStr == b.LuigiCategoryStr && lastAddHeap == sceneObjHeap);
+    seedReqEntry(0U, sceneResHeap, 0x16401000U, co::kFileReqStateLoaded);
+    seedReqEntry(1U, sceneObjHeap, 0x16E7D880U, co::kFileReqStateLoaded);
+    g.M.S(reqList + co::kFileReqListCount, 2U);
     g.EndScene();
     CHECK(removeCalls == 3U && lastRemoveStr == b.LuigiCategoryStr && Clean(g));
+    CHECK(g.M.W(reqList + co::kFileReqListCount) == 1U);
+    CHECK(g.M.W(reqEntries + co::kFileReqEntryArchive) == 0x16401000U);
+    CHECK(g.M.W(reqEntries + co::kFileReqEntryState) == co::kFileReqStateLoaded);
+    CHECK(g.M.W(reqEntries + co::kFileReqEntrySize + co::kFileReqEntryArchive) == 0U);
+    CHECK(g.M.W(reqEntries + co::kFileReqEntrySize + co::kFileReqEntryState) == 0U);
+    CHECK((g.M.W(reqEntries + co::kFileReqEntrySize + 0x10U) & 0xFFU) == 0U);
+
+    // Case 5: Early SceneLost (vtable cleared before StageSceneDelete) must NOT drop
+    // mP2CategoryAdded: the subsequent StageSceneDelete still removes the category and
+    // prunes SceneHeap FileLoader entries before SceneHeap is freed.
+    g.CreateCourse();
+    CHECK(addCalls == 4U && lastAddHeap == sceneObjHeap);
+    seedReqEntry(1U, sceneObjHeap, 0x16E7D880U, co::kFileReqStateLoaded);
+    g.M.S(reqList + co::kFileReqListCount, 2U);
+    const uint32_t lostScene = g.SceneObj;
+    const uint32_t savedVt = g.M.W(lostScene);
+    g.M.S(lostScene, 0U);
+    g.Frame();  // triggers V6 SceneLost -> EndScene(false)
+    CHECK(r.H.Stats().SceneLost == 1U && removeCalls == 3U);
+    g.M.S(lostScene, savedVt);
+    g.EndScene();  // StageSceneDelete still sees mP2CategoryAdded != 0
+    CHECK(removeCalls == 4U && lastRemoveStr == b.LuigiCategoryStr && Clean(g));
+    CHECK(g.M.W(reqList + co::kFileReqListCount) == 1U);
+    CHECK(g.M.W(reqEntries + co::kFileReqEntryArchive) == 0x16401000U);
+    CHECK(r.H.CourseCategoryAdded() == 0U);
+
+    // Case 6: Corrupt PersistBlock carrying invalid category tag 3 is rejected so
+    // an unremovable tag can never wedge Uninstall() or OnV8().
+    g.CreateCourse();
+    CHECK(r.H.CourseCategoryAdded() == 1U);
+    co::PersistBlock badCat = r.H.SaveState();
+    badCat.Luigi = static_cast<uint8_t>((badCat.Luigi & ~6U) | (3U << 1U));
+    r.H.NoteStateRestored(g.M, &badCat);
+    CHECK(r.H.CourseCategoryAdded() == 0U);
+    g.EndScene();
+    CHECK(Clean(g));
 }
 
 // Verify Super Mario 3D World player-to-player head-stomp bounce (native PlayerTrigger

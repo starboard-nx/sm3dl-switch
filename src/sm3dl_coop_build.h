@@ -66,7 +66,19 @@ inline constexpr uint32_t kSensorHostActor = 0x28U;    // HitSensor::mHostActor 
 
 // Struct offsets and sizes: identical in all three regions. All verified in
 // the code except where marked [inferred].
-inline constexpr uint32_t kAppHeapHolder = 0x18U;      // app: HeapHolder** (*(*app+0x18)+0x0C = SceneHeapResource, +0x10 = SceneHeap)
+inline constexpr uint32_t kAppHeapHolder = 0x18U;      // app: SystemKit* (*sysKit+0x00 = HeapHolder*, +0x04 = FileLoader*)
+inline constexpr uint32_t kSystemKitFileLoader = 0x04U;      // SystemKit: FileLoader* (0x28C2D8 EU)
+inline constexpr uint32_t kFileLoaderRequestList = 0x04U;    // FileLoader: archive RequestList* (0x109270 EU)
+inline constexpr uint32_t kFileReqListCapacity = 0x00U;      // RequestList: capacity (0x289E38 EU)
+inline constexpr uint32_t kFileReqListEntries = 0x04U;       // RequestList: Entry* array (0x289E48 EU)
+inline constexpr uint32_t kFileReqListCount = 0x08U;         // RequestList: active count (0x289E28 EU)
+inline constexpr uint32_t kFileReqEntrySize = 0xBCU;         // RequestList Entry stride (188 bytes, 0x289E4C EU)
+inline constexpr uint32_t kFileReqEntryNameBuf = 0x08U;      // Entry: mName.mStringTop char* (0x2896A4 EU)
+inline constexpr uint32_t kFileReqEntryState = 0x50U;        // Entry: load state (3 = loaded, 0x109288 EU)
+inline constexpr uint32_t kFileReqEntryHeapA = 0x94U;        // Entry: target heap A (0x288D20 EU)
+inline constexpr uint32_t kFileReqEntryHeapB = 0x98U;        // Entry: target heap B (0x288D28 EU)
+inline constexpr uint32_t kFileReqEntryArchive = 0xB8U;      // Entry: cached SharcArchiveRes* (0x289E14 EU)
+inline constexpr uint32_t kFileReqStateLoaded = 3U;          // Entry loaded state (0x10928C EU)
 inline constexpr uint32_t kHeapHolderSceneResource = 0x0CU; // HeapHolder: SceneHeapResource*
 inline constexpr uint32_t kHeapHolderScene = 0x10U;         // HeapHolder: SceneHeap* (remaining SequenceHeap FCRAM)
 inline constexpr uint32_t kHeapHolderCourseSelectResource = 0x18U; // HeapHolder: CourseSelectHeapResource*

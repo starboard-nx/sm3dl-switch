@@ -392,7 +392,8 @@ class CoopHooks {
         if (!mInstalled) {
             return true;
         }
-        if (mRestorePending || mP2 != 0U || mMapP2 != 0U || mMapCategoryAdded != 0U ||
+        if (mRestorePending || mP2 != 0U || mP2CategoryAdded != 0U || mMapP2 != 0U ||
+            mMapCategoryAdded != 0U ||
             mTick.Active() || mV3.Active() || mV8.Active() ||
             mMapV3.Active() || mMapTick.Active() || mMapDtor.Active()) {
             return false;
@@ -596,6 +597,11 @@ class CoopHooks {
             if (next == 0U && mMapDtor.Active()) {
                 ++mStats.ChainFaults;
                 (void)mMapDtor.Finish(r, true);
+                const uint32_t pruneHeap =
+                    mMapCategoryHeap != 0U ? mMapCategoryHeap : CourseSelectResourceHeap(memory);
+                if (pruneHeap != 0U) {
+                    PruneFileLoaderHeapEntries(memory, pruneHeap);
+                }
                 ResetMap();
                 next = mBuild->CourseSelectDtor.Original;
             }
@@ -673,8 +679,21 @@ class CoopHooks {
             }
         } else if (index == kV6) {
             next = OnV6(r, memory);
-        } else {
+        } else if (index == kV8 || index == kV8AfterRemoveCategory) {
             next = OnV8(index, r, memory);
+            if (next == 0U && mV8.Active()) {
+                ++mStats.ChainFaults;
+                (void)mV8.Finish(r, true);
+                const uint32_t sceneHeap = SceneObjectHeap(memory);
+                const uint32_t pruneHeap = mP2CategoryHeap != 0U ? mP2CategoryHeap : sceneHeap;
+                if (pruneHeap != 0U && pruneHeap == sceneHeap) {
+                    PruneFileLoaderHeapEntries(memory, pruneHeap);
+                }
+                mP2CategoryAdded = 0U;
+                mP2CategoryHeap = 0U;
+                EndScene(memory, true);
+                next = mBuild->StageSceneDelete.Original;
+            }
         }
         *nextPc = next;
         if (next != 0U) {
@@ -689,6 +708,7 @@ class CoopHooks {
     [[nodiscard]] uint32_t MapPlayer1() const noexcept { return mMapP1; }
     [[nodiscard]] uint32_t MapPlayer2() const noexcept { return mMapP2; }
     [[nodiscard]] uint32_t MapCategoryAdded() const noexcept { return mMapCategoryAdded; }
+    [[nodiscard]] uint8_t CourseCategoryAdded() const noexcept { return mP2CategoryAdded; }
     [[nodiscard]] bool MapPlayer2Visible() const noexcept { return mMapP2Visible; }
     [[nodiscard]] uint32_t Shadow() const noexcept { return mShadow; }
     [[nodiscard]] uint32_t Scene() const noexcept { return mScene; }
@@ -808,7 +828,8 @@ class CoopHooks {
     template <typename Memory>
     bool BlockFitsGuest(Memory& m, const PersistBlock& saved) const noexcept {
         if (saved.Magic != PersistBlock::kMagic || saved.Version != PersistBlock::kVersion ||
-            saved.State > static_cast<uint8_t>(P2State::Hidden)) {
+            saved.State > static_cast<uint8_t>(P2State::Hidden) ||
+            ((saved.Luigi >> 1U) & 3U) > 2U) {
             return false;
         }
         if (saved.P2 != 0U && !IsP2Block(m, saved.P2)) {
@@ -849,7 +870,8 @@ class CoopHooks {
         mChargePending = saved.ChargePending != 0U;
         mSitsOut = saved.SitsOut != 0U;
         mP2Luigi = (saved.Luigi & 1U) != 0U;
-        mP2CategoryAdded = static_cast<uint8_t>((saved.Luigi >> 1U) & 3U);
+        const uint8_t savedCat = static_cast<uint8_t>((saved.Luigi >> 1U) & 3U);
+        mP2CategoryAdded = savedCat <= 2U ? savedCat : 0U;
         mP1Luigi = (saved.Luigi & 8U) != 0U;
         mP1Bubbled = mP2 != 0U && (saved.P1Flags & 1U) != 0U;
         mP1Died = (saved.P1Flags & 2U) != 0U;
@@ -1005,7 +1027,8 @@ class CoopHooks {
 
     template <typename Memory>
     void ApplyInstallPolicy(Memory& m) noexcept {
-        if (mEnabled || mP2 != 0U || mMapP2 != 0U || mMapCategoryAdded != 0U || mRelearn) {
+        if (mEnabled || mP2 != 0U || mP2CategoryAdded != 0U || mMapP2 != 0U ||
+            mMapCategoryAdded != 0U || mRelearn) {
             (void)Install(m);
         } else if (mInstalled) {
             (void)Uninstall(m);
@@ -1297,7 +1320,9 @@ class CoopHooks {
         mCourseIntroHudSteps = 0U;
         mEndPending = false;
         mP1Luigi = false;
-        mP2CategoryAdded = 0U;
+        // Keep mP2CategoryAdded intact across ResetScene(): it tracks a live guest
+        // ResourceSystem category on SceneHeap and is cleared only when OnV8 removes
+        // it (plus FileLoader's archive cache) or on full host reset/savestate load.
         mSaveFile = 0U;
         mSaveFileAsked = false;
         mSeSystem = 0U;
@@ -1328,6 +1353,7 @@ class CoopHooks {
         mMapP1 = 0U;
         mMapP2 = 0U;
         mMapCategoryAdded = 0U;
+        mMapCategoryHeap = 0U;
         mMapP2Visible = false;
         mMapSpecialHidden = false;
         mMapDirX = 1.0F;
@@ -1339,6 +1365,8 @@ class CoopHooks {
 
     void ResetHostState() noexcept {
         ResetScene();
+        mP2CategoryAdded = 0U;
+        mP2CategoryHeap = 0U;
         ResetMap();
         mScope.Forget();
         SyncHapticMask();
@@ -1369,6 +1397,79 @@ class CoopHooks {
         // when P2 loads opposite-character models into it.
         const uint32_t sceneHeap = Word(m, hh + kHeapHolderScene);
         return sceneHeap != 0U ? sceneHeap : Word(m, hh + kHeapHolderSceneResource);
+    }
+
+    template <typename Memory>
+    uint32_t SceneObjectHeap(Memory& m) const noexcept {
+        const uint32_t app = App(m);
+        const uint32_t hhPtr = app == 0U ? 0U : Word(m, app + kAppHeapHolder);
+        const uint32_t hh = hhPtr == 0U ? 0U : Word(m, hhPtr);
+        return hh == 0U ? 0U : Word(m, hh + kHeapHolderScene);
+    }
+
+    // Prune ONLY FileLoader::mRequestList entries whose target heap matches deadHeap
+    // (e.g. SceneHeap +0x10 on course death/respawn, or CourseSelectHeapResource +0x18
+    // on World Map teardown). Leaving SceneHeapResource (+0x0C) entries intact is
+    // essential: al::destroySceneHeap(0) keeps SceneHeapResource alive across deaths,
+    // and clearing those entries forces stage archives to reload into an already-full
+    // SceneHeapResource (OOM on large stages like W4-4 FlashTeresaStage).
+    template <typename Memory>
+    void PruneFileLoaderHeapEntries(Memory& m, uint32_t deadHeap) noexcept {
+        if (deadHeap == 0U) {
+            return;
+        }
+        const uint32_t app = App(m);
+        const uint32_t sysKit = app == 0U ? 0U : Word(m, app + kAppHeapHolder);
+        const uint32_t loader = sysKit == 0U ? 0U : Word(m, sysKit + kSystemKitFileLoader);
+        const uint32_t reqList = loader == 0U ? 0U : Word(m, loader + kFileLoaderRequestList);
+        if (reqList == 0U) {
+            return;
+        }
+        const uint32_t cap = Word(m, reqList + kFileReqListCapacity);
+        const uint32_t entries = Word(m, reqList + kFileReqListEntries);
+        uint32_t count = Word(m, reqList + kFileReqListCount);
+        if (entries == 0U || cap == 0U || cap > 2048U || count == 0U || count > cap) {
+            return;
+        }
+        bool prunedAny = false;
+        for (uint32_t i = 0U; i < count; ++i) {
+            const uint32_t entry = entries + i * kFileReqEntrySize;
+            const uint32_t heapA = Word(m, entry + kFileReqEntryHeapA);
+            const uint32_t heapB = Word(m, entry + kFileReqEntryHeapB);
+            if (heapA != deadHeap && heapB != deadHeap) {
+                continue;
+            }
+            const uint32_t state = Word(m, entry + kFileReqEntryState);
+            if (state != 0U && state != kFileReqStateLoaded) {
+                continue;
+            }
+            const uint32_t nameBuf = Word(m, entry + kFileReqEntryNameBuf);
+            if (nameBuf != 0U) {
+                uint32_t w = 0U;
+                const uint32_t aligned = nameBuf & ~3U;
+                const uint32_t shift = 8U * (nameBuf & 3U);
+                if (Read(m, aligned, &w)) {
+                    (void)m.Write32(aligned, w & ~(0xFFU << shift));
+                }
+            }
+            (void)m.Write32(entry + kFileReqEntryState, 0U);
+            (void)m.Write32(entry + kFileReqEntryHeapA, 0U);
+            (void)m.Write32(entry + kFileReqEntryHeapB, 0U);
+            (void)m.Write32(entry + kFileReqEntryArchive, 0U);
+            prunedAny = true;
+        }
+        if (!prunedAny) {
+            return;
+        }
+        while (count > 0U) {
+            const uint32_t tail = entries + (count - 1U) * kFileReqEntrySize;
+            if (Word(m, tail + kFileReqEntryState) != 0U ||
+                Word(m, tail + kFileReqEntryArchive) != 0U) {
+                break;
+            }
+            --count;
+        }
+        (void)m.Write32(reqList + kFileReqListCount, count);
     }
 
     template <typename Memory>
@@ -3549,17 +3650,21 @@ class CoopHooks {
                 mV3FlagWritten = true;
                 // SM3DL only registers the active save character's ResourceCategory at boot
                 // ("Mario" or "Luigi" on the 1.5 MB PlayerHeap). When P2 uses the other
-                // character, register its category on SceneHeapResource so every Luigi/Mario
-                // model and silhouette loads legally on all courses (including Mystery Box)
-                // and remove it cleanly in V8 StageSceneDelete.
+                // character, register its category on SceneHeap (+0x10, with SceneHeapResource
+                // fallback) so every Luigi/Mario model and silhouette loads legally on all
+                // courses (including large stages like W4-4 FlashTeresaStage and Mystery Box),
+                // then remove the category and clear FileLoader's archive cache in V8 before
+                // SceneHeap is destroyed on death/respawn or stage exit.
                 const uint32_t sceneHeap = SceneResourceHeap(m);
                 const uint8_t catTag = mV3Luigi ? 1U : 2U;
                 const uint32_t catStr = CategoryNameStr(catTag);
-                if (mV3Luigi != p1IsLuigi && mBuild->AddResourceCategoryPc != 0U &&
+                if (mP2CategoryAdded == 0U && mV3Luigi != p1IsLuigi &&
+                    mBuild->AddResourceCategoryPc != 0U &&
                     mBuild->SafeStringVtable != 0U && catStr != 0U && sceneHeap != 0U) {
                     const uint32_t s = mV3.Scratch();
                     if (m.Write32(s, mBuild->SafeStringVtable) && m.Write32(s + 4U, catStr)) {
                         mP2CategoryAdded = catTag;
+                        mP2CategoryHeap = sceneHeap;
                         const uint32_t a[] = {s, 24U, sceneHeap};
                         return Call(mV3, r, mBuild->AddResourceCategoryPc, kV3AfterCategory, a);
                     }
@@ -5243,7 +5348,16 @@ class CoopHooks {
         if (index == kV8AfterRemoveCategory) {
             (void)mV8.Returned(r);
             (void)mV8.Finish(r, true);
+            const uint32_t sceneHeap = SceneObjectHeap(m);
+            const uint32_t pruneHeap = mP2CategoryHeap != 0U ? mP2CategoryHeap : sceneHeap;
+            // Only prune FileLoader entries targeting SceneHeap (+0x10), which
+            // al::destroySceneHeap(0) destroys on death/respawn while keeping
+            // SceneHeapResource (+0x0C) intact.
+            if (pruneHeap != 0U && pruneHeap == sceneHeap) {
+                PruneFileLoaderHeapEntries(m, pruneHeap);
+            }
             mP2CategoryAdded = 0U;
+            mP2CategoryHeap = 0U;
             EndScene(m, true);
             return original;
         }
@@ -5267,6 +5381,16 @@ class CoopHooks {
                 }
                 (void)mV8.Finish(r, true);
             }
+            // If RemoveResourceCategory could not be dispatched on this dying scene,
+            // still prune any SceneHeap FileLoader entries and clear the tag before
+            // SceneHeap is destroyed.
+            const uint32_t sceneHeap = SceneObjectHeap(m);
+            const uint32_t pruneHeap = mP2CategoryHeap != 0U ? mP2CategoryHeap : sceneHeap;
+            if (pruneHeap != 0U && pruneHeap == sceneHeap) {
+                PruneFileLoaderHeapEntries(m, pruneHeap);
+            }
+            mP2CategoryAdded = 0U;
+            mP2CategoryHeap = 0U;
         }
         EndScene(m, true);
         return original;
@@ -5435,6 +5559,7 @@ class CoopHooks {
                     if (m.Write32(s, mBuild->SafeStringVtable) && m.Write32(s + 4U, partnerCat)) {
                         mMapV3CategoryAdded = partnerCat;
                         mMapCategoryAdded = partnerCat;
+                        mMapCategoryHeap = csHeap;
                         const uint32_t a[] = {s, 24U, csHeap};
                         return Call(mMapV3, r, mBuild->AddResourceCategoryPc, kMapV3AfterCategory, a);
                     }
@@ -5676,6 +5801,11 @@ class CoopHooks {
         if (index == kMapDtorAfterRemoveCategory) {
             (void)mMapDtor.Returned(r);
             (void)mMapDtor.Finish(r, true);
+            const uint32_t pruneHeap =
+                mMapCategoryHeap != 0U ? mMapCategoryHeap : CourseSelectResourceHeap(m);
+            if (pruneHeap != 0U) {
+                PruneFileLoaderHeapEntries(m, pruneHeap);
+            }
             ResetMap();
             return original;
         }
@@ -5752,6 +5882,8 @@ class CoopHooks {
     uint32_t mMapP1 = 0U;
     uint32_t mMapP2 = 0U;
     uint32_t mMapCategoryAdded = 0U;
+    uint32_t mMapCategoryHeap = 0U;
+    uint32_t mP2CategoryHeap = 0U;
     bool mMapP2Visible = false;
     bool mMapSpecialHidden = false;
     float mMapDirX = 1.0F;
