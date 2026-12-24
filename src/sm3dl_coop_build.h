@@ -66,8 +66,9 @@ inline constexpr uint32_t kSensorHostActor = 0x28U;    // HitSensor::mHostActor 
 
 // Struct offsets and sizes: identical in all three regions. All verified in
 // the code except where marked [inferred].
-inline constexpr uint32_t kAppHeapHolder = 0x18U;      // app: HeapHolder** (*(*app+0x18)+0x0C = SceneHeapResource)
+inline constexpr uint32_t kAppHeapHolder = 0x18U;      // app: HeapHolder** (*(*app+0x18)+0x0C = SceneHeapResource, +0x10 = SceneHeap)
 inline constexpr uint32_t kHeapHolderSceneResource = 0x0CU; // HeapHolder: SceneHeapResource*
+inline constexpr uint32_t kHeapHolderScene = 0x10U;         // HeapHolder: SceneHeap* (remaining SequenceHeap FCRAM)
 inline constexpr uint32_t kHeapHolderCourseSelectResource = 0x18U; // HeapHolder: CourseSelectHeapResource*
 inline constexpr uint32_t kCourseSelectScenePlayerOffset = 0x40U;  // CourseSelectScene: CourseSelectPlayer*
 inline constexpr uint32_t kCourseSelectSceneLiveOffset = 0x30U;    // CourseSelectScene: live flag byte

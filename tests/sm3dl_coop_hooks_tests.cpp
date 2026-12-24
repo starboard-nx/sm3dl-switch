@@ -3194,6 +3194,18 @@ void TestResourceCategoryAndP1DeadHud(const co::CoopBuild& b) {
     CHECK(r.H.HudSnapshot().P1Luigi && !r.H.HudSnapshot().P2Luigi);
     g.EndScene();
     CHECK(removeCalls == 2U && lastRemoveStr == b.MarioCategoryStr && Clean(g));
+
+    // Case 4: When SceneHeap (+0x10, full remaining FCRAM) is present alongside
+    // SceneHeapResource (+0x0C), P2 registers its category on SceneHeap so tight
+    // per-stage SceneHeapResource budgets (e.g. W4-4 FlashTeresaStage) never OOM.
+    const uint32_t sceneObjHeap = 0x1B3C4D50U;
+    g.M.S(hh + co::kHeapHolderScene, sceneObjHeap);
+    g.M.S(g.Save + co::kSaveLuigiFlag, 0x11223300U);
+    r.H.SetPlayer2Luigi(true);
+    g.CreateCourse();
+    CHECK(addCalls == 3U && lastAddStr == b.LuigiCategoryStr && lastAddHeap == sceneObjHeap);
+    g.EndScene();
+    CHECK(removeCalls == 3U && lastRemoveStr == b.LuigiCategoryStr && Clean(g));
 }
 
 // Verify Super Mario 3D World player-to-player head-stomp bounce (native PlayerTrigger

@@ -1359,7 +1359,16 @@ class CoopHooks {
         const uint32_t app = App(m);
         const uint32_t hhPtr = app == 0U ? 0U : Word(m, app + kAppHeapHolder);
         const uint32_t hh = hhPtr == 0U ? 0U : Word(m, hhPtr);
-        return hh == 0U ? 0U : Word(m, hh + kHeapHolderSceneResource);
+        if (hh == 0U) {
+            return 0U;
+        }
+        // Prefer SceneHeap (+0x10, created with size=0 to take all remaining
+        // SequenceHeap FCRAM and destroyed on every stage exit/respawn) over
+        // SceneHeapResource (+0x0C), which is tightly sized per stage from
+        // HeapSizeDefine and OOMs on large stages like W4-4 FlashTeresaStage
+        // when P2 loads opposite-character models into it.
+        const uint32_t sceneHeap = Word(m, hh + kHeapHolderScene);
+        return sceneHeap != 0U ? sceneHeap : Word(m, hh + kHeapHolderSceneResource);
     }
 
     template <typename Memory>
