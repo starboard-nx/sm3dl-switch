@@ -4,6 +4,7 @@
 #include "sm3dl_coop_input.h"
 #include "sm3dl_coop_probe.h"
 #include "starboard_hd_rumble.h"
+#include "starboard_title_ui_i18n.h"
 
 #include <atomic>
 #include <cstdio>
@@ -446,8 +447,8 @@ sm3dl::coop::P2State Sm3dlCoopPlayer2State() noexcept {
 }
 
 namespace {
-struct TitleUiPair { std::string_view Key; const char* Value; };
-constexpr TitleUiPair kTitleUi_de[] = {
+using StarboardCtr::TitleUiTranslationEntry;
+constexpr TitleUiTranslationEntry kTitleUi_de[] = {
     {"8-way (Original)", "8-Wege (Original)"},
     {"Always show coins", "M\xC3\xBCnzen immer anzeigen"},
     {"Analog movement", "Analoge Steuerung"},
@@ -478,7 +479,7 @@ constexpr TitleUiPair kTitleUi_de[] = {
     {"Super Star", "Superstern"},
     {"Two-player co-op (Experimental)", "2-Spieler-Koop (experimentell)"},
 };
-constexpr TitleUiPair kTitleUi_fr[] = {
+constexpr TitleUiTranslationEntry kTitleUi_fr[] = {
     {"8-way (Original)", "8 directions (original)"},
     {"Always show coins", "Toujours afficher les pi\xC3\xA8""ces"},
     {"Analog movement", "D\xC3\xA9placement analogique"},
@@ -509,7 +510,7 @@ constexpr TitleUiPair kTitleUi_fr[] = {
     {"Super Star", "Super \xC3\xA9toile"},
     {"Two-player co-op (Experimental)", "Coop \xC3\xA0 2 joueurs (exp\xC3\xA9rimental)"},
 };
-constexpr TitleUiPair kTitleUi_es[] = {
+constexpr TitleUiTranslationEntry kTitleUi_es[] = {
     {"8-way (Original)", "8 direcciones (original)"},
     {"Always show coins", "Mostrar siempre las monedas"},
     {"Analog movement", "Movimiento anal\xC3\xB3gico"},
@@ -540,7 +541,7 @@ constexpr TitleUiPair kTitleUi_es[] = {
     {"Super Star", "Superestrella"},
     {"Two-player co-op (Experimental)", "Cooperativo (2 jugadores, experimental)"},
 };
-constexpr TitleUiPair kTitleUi_it[] = {
+constexpr TitleUiTranslationEntry kTitleUi_it[] = {
     {"8-way (Original)", "8 direzioni (originale)"},
     {"Always show coins", "Mostra sempre le monete"},
     {"Analog movement", "Movimento analogico"},
@@ -571,7 +572,7 @@ constexpr TitleUiPair kTitleUi_it[] = {
     {"Super Star", "Super Stella"},
     {"Two-player co-op (Experimental)", "Co-op 2 giocatori (sperimentale)"},
 };
-constexpr TitleUiPair kTitleUi_nl[] = {
+constexpr TitleUiTranslationEntry kTitleUi_nl[] = {
     {"8-way (Original)", "8 richtingen (origineel)"},
     {"Always show coins", "Munten altijd tonen"},
     {"Analog movement", "Analoge besturing"},
@@ -602,7 +603,7 @@ constexpr TitleUiPair kTitleUi_nl[] = {
     {"Super Star", "Superster"},
     {"Two-player co-op (Experimental)", "Co-op voor 2 spelers (experimenteel)"},
 };
-constexpr TitleUiPair kTitleUi_pt[] = {
+constexpr TitleUiTranslationEntry kTitleUi_pt[] = {
     {"8-way (Original)", "8 dire\xC3\xA7\xC3\xB5""es (original)"},
     {"Always show coins", "Mostrar sempre as moedas"},
     {"Analog movement", "Movimento anal\xC3\xB3gico"},
@@ -633,7 +634,7 @@ constexpr TitleUiPair kTitleUi_pt[] = {
     {"Super Star", "Super Estrela"},
     {"Two-player co-op (Experimental)", "Cooperativo (2 jogadores, experimental)"},
 };
-constexpr TitleUiPair kTitleUi_ru[] = {
+constexpr TitleUiTranslationEntry kTitleUi_ru[] = {
     {"8-way (Original)", "8 \xD0\xBD\xD0\xB0\xD0\xBF\xD1\x80\xD0\xB0\xD0\xB2\xD0\xBB\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB9 (\xD0\xBE\xD1\x80\xD0\xB8\xD0\xB3\xD0\xB8\xD0\xBD\xD0\xB0\xD0\xBB)"},
     {"Always show coins", "\xD0\x92\xD1\x81\xD0\xB5\xD0\xB3\xD0\xB4\xD0\xB0 \xD0\xBF\xD0\xBE\xD0\xBA\xD0\xB0\xD0\xB7\xD1\x8B\xD0\xB2\xD0\xB0\xD1\x82\xD1\x8C \xD0\xBC\xD0\xBE\xD0\xBD\xD0\xB5\xD1\x82\xD1\x8B"},
     {"Analog movement", "\xD0\x90\xD0\xBD\xD0\xB0\xD0\xBB\xD0\xBE\xD0\xB3\xD0\xBE\xD0\xB2\xD0\xBE\xD0\xB5 \xD0\xB4\xD0\xB2\xD0\xB8\xD0\xB6\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB5"},
@@ -664,7 +665,7 @@ constexpr TitleUiPair kTitleUi_ru[] = {
     {"Super Star", "\xD0\xA1\xD1\x83\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB7\xD0\xB2\xD0\xB5\xD0\xB7\xD0\xB4\xD0\xB0"},
     {"Two-player co-op (Experimental)", "\xD0\x9A\xD0\xBE\xD0\xBE\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB0\xD1\x82\xD0\xB8\xD0\xB2 \xD0\xBD\xD0\xB0 \xD0\xB4\xD0\xB2\xD0\xBE\xD0\xB8\xD1\x85 (\xD1\x8D\xD0\xBA\xD1\x81\xD0\xBF\xD0\xB5\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD0\xBD\xD1\x82\xD0\xB0\xD0\xBB\xD1\x8C\xD0\xBD\xD0\xBE)"},
 };
-constexpr TitleUiPair kTitleUi_ja[] = {
+constexpr TitleUiTranslationEntry kTitleUi_ja[] = {
     {"8-way (Original)", "8\xE6\x96\xB9\xE5\x90\x91\xEF\xBC\x88\xE3\x82\xAA\xE3\x83\xAA\xE3\x82\xB8\xE3\x83\x8A\xE3\x83\xAB\xEF\xBC\x89"},
     {"Always show coins", "\xE3\x82\xB3\xE3\x82\xA4\xE3\x83\xB3\xE6\x95\xB0\xE3\x82\x92\xE5\xB8\xB8\xE3\x81\xAB\xE8\xA1\xA8\xE7\xA4\xBA"},
     {"Analog movement", "\xE3\x82\xA2\xE3\x83\x8A\xE3\x83\xAD\xE3\x82\xB0\xE7\xA7\xBB\xE5\x8B\x95"},
@@ -695,7 +696,7 @@ constexpr TitleUiPair kTitleUi_ja[] = {
     {"Super Star", "\xE3\x82\xB9\xE3\x83\xBC\xE3\x83\x91\xE3\x83\xBC\xE3\x82\xB9\xE3\x82\xBF\xE3\x83\xBC"},
     {"Two-player co-op (Experimental)", "2\xE4\xBA\xBA\xE5\x8D\x94\xE5\x8A\x9B\xE3\x83\x97\xE3\x83\xAC\xE3\x82\xA4\xEF\xBC\x88\xE8\xA9\xA6\xE9\xA8\x93\xE7\x9A\x84\xEF\xBC\x89"},
 };
-constexpr TitleUiPair kTitleUi_ko[] = {
+constexpr TitleUiTranslationEntry kTitleUi_ko[] = {
     {"8-way (Original)", "8\xEB\xB0\xA9\xED\x96\xA5 (\xEC\x9B\x90\xEB\xB3\xB8)"},
     {"Always show coins", "\xEC\xBD\x94\xEC\x9D\xB8 \xED\x95\xAD\xEC\x83\x81 \xED\x91\x9C\xEC\x8B\x9C"},
     {"Analog movement", "\xEC\x95\x84\xEB\x82\xA0\xEB\xA1\x9C\xEA\xB7\xB8 \xEC\x9D\xB4\xEB\x8F\x99"},
@@ -726,7 +727,7 @@ constexpr TitleUiPair kTitleUi_ko[] = {
     {"Super Star", "\xEC\x8A\x88\xED\x8D\xBC\xEC\x8A\xA4\xED\x83\x80"},
     {"Two-player co-op (Experimental)", "2\xEC\x9D\xB8 \xED\x98\x91\xEB\x8F\x99 \xED\x94\x8C\xEB\xA0\x88\xEC\x9D\xB4 (\xEC\x8B\xA4\xED\x97\x98\xEC\xA0\x81)"},
 };
-constexpr TitleUiPair kTitleUi_zh_Hans[] = {
+constexpr TitleUiTranslationEntry kTitleUi_zh_Hans[] = {
     {"8-way (Original)", "8\xE6\x96\xB9\xE5\x90\x91\xEF\xBC\x88\xE5\x8E\x9F\xE7\x89\x88\xEF\xBC\x89"},
     {"Always show coins", "\xE5\xA7\x8B\xE7\xBB\x88\xE6\x98\xBE\xE7\xA4\xBA\xE9\x87\x91\xE5\xB8\x81"},
     {"Analog movement", "\xE6\x91\x87\xE6\x9D\x86\xE8\x87\xAA\xE7\x94\xB1\xE7\xA7\xBB\xE5\x8A\xA8"},
@@ -757,7 +758,7 @@ constexpr TitleUiPair kTitleUi_zh_Hans[] = {
     {"Super Star", "\xE6\x97\xA0\xE6\x95\x8C\xE6\x98\x9F"},
     {"Two-player co-op (Experimental)", "\xE5\x8F\x8C\xE4\xBA\xBA\xE5\x90\x88\xE4\xBD\x9C\xE6\xA8\xA1\xE5\xBC\x8F\xEF\xBC\x88\xE5\xAE\x9E\xE9\xAA\x8C\xE6\x80\xA7\xEF\xBC\x89"},
 };
-constexpr TitleUiPair kTitleUi_zh_Hant[] = {
+constexpr TitleUiTranslationEntry kTitleUi_zh_Hant[] = {
     {"8-way (Original)", "8\xE6\x96\xB9\xE5\x90\x91\xEF\xBC\x88\xE5\x8E\x9F\xE7\x89\x88\xEF\xBC\x89"},
     {"Always show coins", "\xE5\xA7\x8B\xE7\xB5\x82\xE9\xA1\xAF\xE7\xA4\xBA\xE9\x87\x91\xE5\xB9\xA3"},
     {"Analog movement", "\xE6\x90\x96\xE6\xA1\xBF\xE8\x87\xAA\xE7\x94\xB1\xE7\xA7\xBB\xE5\x8B\x95"},
@@ -788,29 +789,16 @@ constexpr TitleUiPair kTitleUi_zh_Hant[] = {
     {"Super Star", "\xE7\x84\xA1\xE6\x95\xB5\xE6\x98\x9F"},
     {"Two-player co-op (Experimental)", "\xE9\x9B\x99\xE4\xBA\xBA\xE5\x90\x88\xE4\xBD\x9C\xE6\xA8\xA1\xE5\xBC\x8F\xEF\xBC\x88\xE5\xAF\xA6\xE9\xA9\x97\xE6\x80\xA7\xEF\xBC\x89"},
 };
-template <size_t N>
-const char* FindTitleUi(const TitleUiPair (&table)[N], std::string_view key) noexcept {
-    for (const TitleUiPair& entry : table) {
-        if (entry.Key == key) return entry.Value;
-    }
-    return nullptr;
-}
+constexpr StarboardCtr::TitleUiLanguageTables kTitleUiTables{
+    .De = kTitleUi_de, .Fr = kTitleUi_fr, .Es = kTitleUi_es, .It = kTitleUi_it,
+    .Nl = kTitleUi_nl, .Pt = kTitleUi_pt, .Ru = kTitleUi_ru, .Ja = kTitleUi_ja,
+    .Ko = kTitleUi_ko, .ZhHans = kTitleUi_zh_Hans, .ZhHant = kTitleUi_zh_Hant,
+};
+static_assert(StarboardCtr::ValidateTitleUiLanguageTables(kTitleUiTables, true));
 } // namespace
 
 const char* TranslateSm3dlUiText(std::string_view enText, std::string_view langCode) noexcept {
-    if (enText.empty() || langCode.empty() || langCode == "en") return nullptr;
-    if (langCode == "de") return FindTitleUi(kTitleUi_de, enText);
-    if (langCode == "fr") return FindTitleUi(kTitleUi_fr, enText);
-    if (langCode == "es") return FindTitleUi(kTitleUi_es, enText);
-    if (langCode == "it") return FindTitleUi(kTitleUi_it, enText);
-    if (langCode == "nl") return FindTitleUi(kTitleUi_nl, enText);
-    if (langCode == "pt") return FindTitleUi(kTitleUi_pt, enText);
-    if (langCode == "ru") return FindTitleUi(kTitleUi_ru, enText);
-    if (langCode == "ja") return FindTitleUi(kTitleUi_ja, enText);
-    if (langCode == "ko") return FindTitleUi(kTitleUi_ko, enText);
-    if (langCode == "zh-Hans") return FindTitleUi(kTitleUi_zh_Hans, enText);
-    if (langCode == "zh-Hant") return FindTitleUi(kTitleUi_zh_Hant, enText);
-    return nullptr;
+    return StarboardCtr::LookupTitleUiText(enText, langCode, kTitleUiTables);
 }
 
 } // namespace Sm3dlSwitch
