@@ -113,6 +113,7 @@ inline constexpr uint32_t kActorPoseKeeper = 0x14U;    // LiveActor: pose keeper
 inline constexpr uint32_t kPoseTrans = 0x4U;           // pose keeper: trans (Vec3)
 inline constexpr uint32_t kPoseVelocity = 0x28U;       // pose keeper: velocity (Vec3, vt+0x20 = add r0,#40)
 inline constexpr uint32_t kActorCollider = 0x20U;      // LiveActor: Collider* (Collider::reset)
+inline constexpr uint32_t kActorNerveKeeper = 0x2CU;   // LiveActor: NerveKeeper* (getNerveKeeper 0x3375F4 EU)
 inline constexpr uint32_t kActorSeKeeper = 0x38U;      // LiveActor: AudioKeeper/SeKeeper*
 inline constexpr uint32_t kActorDeadFlag = 0x54U;      // LiveActor: dead flag (byte)
 inline constexpr uint32_t kActorNoCollideFlag = 0x56U; // LiveActor: no-collide/off-ground flag (byte)
@@ -303,6 +304,13 @@ struct CoopBuild {
     SlotHook GoalPoleMove{};             // GoalPole vtable +0x1C movement
     SlotHook GoalPoleReceiveMsg{};       // GoalPole vtable +0x34 receiveMsg
     SlotHook PlayerSeStartSe{};          // PlayerSeKeeper vtable +0x0C startSe
+    // Co-op triggered/stepping moving platforms (wait for both alive unbubbled players).
+    SlotHook RailMoveMove{};             // RailMoveMapParts vtable +0x1C movement (LiftRailMove, etc.)
+    SlotHook KeyMoveMove{};              // KeyMoveMapParts vtable +0x1C movement
+    SlotHook SwingLiftReceiveMsg{};      // SwingLift vtable +0x34 receiveMsg
+    SlotHook BoneCoasterReceiveMsg{};    // BoneRollerCoaster vtable +0x34 receiveMsg
+    uint32_t RailMoveNrvStandBy = 0U;    // RailMoveMapParts NrvStandBy BSS address
+    uint32_t KeyMoveNrvStandBy = 0U;     // KeyMoveMapParts NrvStandBy BSS address
 };
 
 inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
@@ -410,6 +418,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D4164U, 0x0026DF44U},  // GoalPoleMove
         SlotHook{0x003D417CU, 0x00316788U},  // GoalPoleReceiveMsg
         SlotHook{0x003C6950U, 0x00326C30U},  // PlayerSeStartSe
+        SlotHook{0x003CCA94U, 0x0026DF44U},  // RailMoveMove
+        SlotHook{0x003CA6E8U, 0x0026DF44U},  // KeyMoveMove
+        SlotHook{0x003D5638U, 0x00323C14U},  // SwingLiftReceiveMsg
+        SlotHook{0x003CCE6CU, 0x00178EE0U},  // BoneCoasterReceiveMsg
+        0x003F2B1CU,  // RailMoveNrvStandBy
+        0x003F28A4U,  // KeyMoveNrvStandBy
     },
     CoopBuild{
         "North America",
@@ -515,6 +529,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D4164U, 0x0026DF3CU},  // GoalPoleMove
         SlotHook{0x003D417CU, 0x00316780U},  // GoalPoleReceiveMsg
         SlotHook{0x003C6950U, 0x00326C28U},  // PlayerSeStartSe
+        SlotHook{0x003CCA94U, 0x0026DF3CU},  // RailMoveMove
+        SlotHook{0x003CA6E8U, 0x0026DF3CU},  // KeyMoveMove
+        SlotHook{0x003D5638U, 0x00323C0CU},  // SwingLiftReceiveMsg
+        SlotHook{0x003CCE6CU, 0x00178ED8U},  // BoneCoasterReceiveMsg
+        0x003F2B1CU,  // RailMoveNrvStandBy
+        0x003F28A4U,  // KeyMoveNrvStandBy
     },
     CoopBuild{
         "Korea / Taiwan / China",
@@ -620,6 +640,12 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D339CU, 0x0026D530U},  // GoalPoleMove
         SlotHook{0x003D33B4U, 0x00314DA0U},  // GoalPoleReceiveMsg
         SlotHook{0U, 0U},  // PlayerSeStartSe (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // RailMoveMove (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // KeyMoveMove (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // SwingLiftReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0U, 0U},  // BoneCoasterReceiveMsg (unsupported on KOR/TW/CN)
+        0U,  // RailMoveNrvStandBy
+        0U,  // KeyMoveNrvStandBy
     },
 }};
 
@@ -749,6 +775,16 @@ static_assert(detail::kNa.GoalPoleReceiveMsg.Slot == detail::kEu.GoalPoleReceive
               detail::kNa.GoalPoleReceiveMsg.Original == detail::kEu.GoalPoleReceiveMsg.Original - 8U);
 static_assert(detail::kNa.PlayerSeStartSe.Slot == detail::kEu.PlayerSeStartSe.Slot &&
               detail::kNa.PlayerSeStartSe.Original == detail::kEu.PlayerSeStartSe.Original - 8U);
+static_assert(detail::kNa.RailMoveMove.Slot == detail::kEu.RailMoveMove.Slot &&
+              detail::kNa.RailMoveMove.Original == detail::kEu.RailMoveMove.Original - 8U);
+static_assert(detail::kNa.KeyMoveMove.Slot == detail::kEu.KeyMoveMove.Slot &&
+              detail::kNa.KeyMoveMove.Original == detail::kEu.KeyMoveMove.Original - 8U);
+static_assert(detail::kNa.SwingLiftReceiveMsg.Slot == detail::kEu.SwingLiftReceiveMsg.Slot &&
+              detail::kNa.SwingLiftReceiveMsg.Original == detail::kEu.SwingLiftReceiveMsg.Original - 8U);
+static_assert(detail::kNa.BoneCoasterReceiveMsg.Slot == detail::kEu.BoneCoasterReceiveMsg.Slot &&
+              detail::kNa.BoneCoasterReceiveMsg.Original == detail::kEu.BoneCoasterReceiveMsg.Original - 8U);
+static_assert(detail::kNa.RailMoveNrvStandBy == detail::kEu.RailMoveNrvStandBy &&
+              detail::kNa.KeyMoveNrvStandBy == detail::kEu.KeyMoveNrvStandBy);
 static_assert(kCoopBuilds[2].PlayerModelAppear.Slot == 0U &&
               kCoopBuilds[2].CourseSelectMove.Slot == 0U &&
               kCoopBuilds[2].CourseSelectDtor.Slot == 0U &&

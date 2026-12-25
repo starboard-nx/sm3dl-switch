@@ -99,6 +99,7 @@ inline std::vector<co::SlotHook> AllSlots(const co::CoopBuild& b) {
         b.RopeReceiveMsg,      b.PoleReceiveMsg,     b.TreeAReceiveMsg,  b.TelescopeReceiveMsg,
         b.TrampolineMove,      b.TrampolineReceiveMsg, b.TrampolineControl, b.BlockNoteMove,
         b.BlockNoteReceiveMsg, b.GoalPoleMove,       b.GoalPoleReceiveMsg, b.PlayerSeStartSe,
+        b.RailMoveMove,        b.KeyMoveMove,        b.SwingLiftReceiveMsg, b.BoneCoasterReceiveMsg,
     };
     for (const co::SlotHook& h : build6) {
         if (h.Slot != 0U) {

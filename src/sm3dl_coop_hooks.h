@@ -46,6 +46,26 @@ namespace sc = starboard::coop;
     return enabled && p2Active && p2 != 0U && !(scopeDepth != 0U && scopeTopId == p2);
 }
 
+// Co-op triggered moving platform proximity test: true when a player stands on
+// (or directly above) a stepping/triggered platform such as SkyLiftStage's
+// yellow LiftRailMove (500x500u surface) while excluding players still on a
+// separate approach ledge.
+[[nodiscard]] inline bool PlayerStandingOnTriggeredPlatform(sc::Vec3 playerPos, sc::Vec3 platPos) noexcept {
+    const float dx = playerPos.x - platPos.x;
+    const float dz = playerPos.z - platPos.z;
+    const float dy = playerPos.y - platPos.y;
+    return dx * dx + dz * dz <= 320.0F * 320.0F && dy >= -120.0F && dy <= 280.0F;
+}
+
+// Sibling paired triggered platforms (e.g. side-by-side LiftRailMove lifts that
+// share one SwitchOnArea trigger, 400-600u apart horizontally at the same Y).
+[[nodiscard]] inline bool TriggeredPlatformsAreSiblings(sc::Vec3 a, sc::Vec3 b) noexcept {
+    const float dx = a.x - b.x;
+    const float dz = a.z - b.z;
+    const float dy = a.y - b.y;
+    return dx * dx + dz * dz <= 900.0F * 900.0F && std::fabs(dy) <= 250.0F;
+}
+
 static_assert(kCoopBuilds[0].LookAtCalcView.Original == kCoopBuilds[0].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[1].LookAtCalcView.Original == kCoopBuilds[1].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[2].LookAtCalcView.Original == kCoopBuilds[2].LookAtCalcViewSub.Original);
@@ -387,10 +407,15 @@ class CoopHooks {
         kGoalPoleMove, kGoalPoleRecv,
         kPlayerSeStartSe,
         kTickAfterDelayedSquishSe,
+        // Co-op triggered moving platforms (appended to preserve save-state PCs).
+        kRailMoveMove,
+        kKeyMoveMove,
+        kSwingLiftRecv,
+        kBoneCoasterRecv,
         kCount,
     };
     static_assert(kCount <= 128U, "co-op PC range holds 128 PCs");
-    static constexpr std::size_t kSlotCount = 53U;
+    static constexpr std::size_t kSlotCount = 57U;
 
     using Port1Source = Port1Frame (*)(void* context) noexcept;
     using EventCallback = void (*)(CoopEvent event, void* context) noexcept;
@@ -677,6 +702,10 @@ class CoopHooks {
             next = OnGoalPoleReceiveMsg(r, memory);
         } else if (index == kPlayerSeStartSe) {
             next = OnPlayerSeStartSe(r, memory);
+        } else if (index == kRailMoveMove || index == kKeyMoveMove) {
+            next = OnTriggeredPlatformMove(index, r, memory);
+        } else if (index == kSwingLiftRecv || index == kBoneCoasterRecv) {
+            next = OnFloorTriggeredPlatformReceiveMsg(index, r, memory);
         } else if (index == kV2AfterP1Sample) {
             next = OnV2AfterP1Sample(r, memory);
         } else if (index == kStateIsJump) {
@@ -1200,6 +1229,10 @@ class CoopHooks {
             case kGoalPoleMove: return mBuild->GoalPoleMove.Original;
             case kGoalPoleRecv: return mBuild->GoalPoleReceiveMsg.Original;
             case kPlayerSeStartSe: return mBuild->PlayerSeStartSe.Original;
+            case kRailMoveMove: return mBuild->RailMoveMove.Original;
+            case kKeyMoveMove: return mBuild->KeyMoveMove.Original;
+            case kSwingLiftRecv: return mBuild->SwingLiftReceiveMsg.Original;
+            case kBoneCoasterRecv: return mBuild->BoneCoasterReceiveMsg.Original;
             case kMapAppear: return mBuild->PlayerModelAppear.Original;
             case kMapMove: return mBuild->CourseSelectMove.Original;
             case kMapDtor: return mBuild->CourseSelectDtor.Original;
@@ -1221,7 +1254,7 @@ class CoopHooks {
             {b.LookAtCalcViewSub.Slot, b.LookAtCalcViewSub.Original, Pc(kV6)},
             {b.StageSceneDelete.Slot, b.StageSceneDelete.Original, Pc(kV8)},
         }};
-        static_assert(kSlotCount == 9U + 9U + 3U + 3U + 8U + 8U + 1U + 12U);
+        static_assert(kSlotCount == 9U + 9U + 3U + 3U + 8U + 8U + 1U + 12U + 4U);
         for (uint32_t i = 0; i < b.GrabFilter.size(); ++i) {
             s[9U + i] = {b.GrabFilter[i].Slot, b.GrabFilter[i].Original, Pc(kV7First + i)};
         }
@@ -1260,6 +1293,10 @@ class CoopHooks {
         s[50U] = {b.GoalPoleMove.Slot, b.GoalPoleMove.Original, Pc(kGoalPoleMove)};
         s[51U] = {b.GoalPoleReceiveMsg.Slot, b.GoalPoleReceiveMsg.Original, Pc(kGoalPoleRecv)};
         s[52U] = {b.PlayerSeStartSe.Slot, b.PlayerSeStartSe.Original, Pc(kPlayerSeStartSe)};
+        s[53U] = {b.RailMoveMove.Slot, b.RailMoveMove.Original, Pc(kRailMoveMove)};
+        s[54U] = {b.KeyMoveMove.Slot, b.KeyMoveMove.Original, Pc(kKeyMoveMove)};
+        s[55U] = {b.SwingLiftReceiveMsg.Slot, b.SwingLiftReceiveMsg.Original, Pc(kSwingLiftRecv)};
+        s[56U] = {b.BoneCoasterReceiveMsg.Slot, b.BoneCoasterReceiveMsg.Original, Pc(kBoneCoasterRecv)};
         return s;
     }
 
@@ -1315,6 +1352,8 @@ class CoopHooks {
         mV2PauseCtrl = 0U;
         mNonWarpBindObj = {};
         mTrampolineOwners = {};
+        mTriggeredPlatforms = {};
+        mFloorTriggeredPlatforms = {};
         mGoalPoleObj = 0U;
         mGoalFirstActor = 0U;
         mGoalFirstPos = {};
@@ -4350,6 +4389,215 @@ class CoopHooks {
     }
 
     template <typename Memory>
+    [[nodiscard]] bool IsActorDeadFlag(Memory& m, uint32_t actor) const noexcept {
+        if (actor == 0U) {
+            return true;
+        }
+        uint32_t flagWord = 0U;
+        if (!Read(m, actor + (kActorDeadFlag & ~3U), &flagWord)) {
+            return false;
+        }
+        return ((flagWord >> (8U * (kActorDeadFlag & 3U))) & 0xFFU) != 0U;
+    }
+
+    template <typename Memory>
+    [[nodiscard]] bool BothPlayersAliveAndUnbubbled(Memory& m) const noexcept {
+        if (!mEnabled || mP1 == 0U || mP2 == 0U || mP2State != P2State::Active) {
+            return false;
+        }
+        if (mP1Bubbled || mWantP1Bubble || mP1Died || mWantBubble || mDied) {
+            return false;
+        }
+        return !IsActorDeadFlag(m, mP1) && !IsActorDeadFlag(m, mP2);
+    }
+
+    template <typename Memory>
+    uint32_t OnTriggeredPlatformMove(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kRailMoveMove ? mBuild->RailMoveMove.Original : mBuild->KeyMoveMove.Original;
+        const uint32_t standByNerve =
+            index == kRailMoveMove ? mBuild->RailMoveNrvStandBy : mBuild->KeyMoveNrvStandBy;
+        const uint32_t self = r[0];
+        if (self == 0U || standByNerve == 0U) {
+            return original;
+        }
+        const uint32_t keeper = Word(m, self + kActorNerveKeeper);
+        if (keeper == 0U) {
+            return original;
+        }
+        const uint32_t curNerve = Word(m, keeper + kKeeperNerve);
+        const uint32_t nextNerve = Word(m, keeper + kKeeperNextNerve);
+        const uint32_t transAddr = TransAddr(m, self);
+        if (transAddr == 0U) {
+            return original;
+        }
+        const sc::Vec3 platPos = ReadVec(m, transAddr);
+
+        // Find existing tracked entry for this platform.
+        TriggeredPlatformEntry* entry = nullptr;
+        for (auto& e : mTriggeredPlatforms) {
+            if (e.Actor == self) {
+                entry = &e;
+                break;
+            }
+        }
+
+        const bool inStandBy = (curNerve == standByNerve);
+        const bool leavingStandBy =
+            (nextNerve != 0U && nextNerve != standByNerve) || (!inStandBy);
+
+        if (inStandBy && !leavingStandBy) {
+            if (entry == nullptr) {
+                for (auto& e : mTriggeredPlatforms) {
+                    if (e.Actor == 0U) {
+                        e = {self, standByNerve, platPos, 0U, false};
+                        break;
+                    }
+                }
+                return original;
+            }
+            if (!entry->WaitingForBoth) {
+                entry->InitialPos = platPos;
+                return original;
+            }
+            // Held waiting for both players: release once both board or one leaves/bubbles.
+            if (!BothPlayersAliveAndUnbubbled(m)) {
+                const uint32_t targetNerve = entry->TriggeredNerve;
+                if (targetNerve != 0U) {
+                    (void)m.Write32(keeper + kKeeperNextNerve, targetNerve);
+                }
+                entry->Actor = 0U;
+                return original;
+            }
+            const uint32_t p1Trans = TransAddr(m, mP1);
+            const uint32_t p2Trans = TransAddr(m, mP2);
+            if (p1Trans == 0U || p2Trans == 0U) {
+                return original;
+            }
+            const sc::Vec3 p1Pos = ReadVec(m, p1Trans);
+            const sc::Vec3 p2Pos = ReadVec(m, p2Trans);
+            bool p1On = PlayerStandingOnTriggeredPlatform(p1Pos, entry->InitialPos);
+            bool p2On = PlayerStandingOnTriggeredPlatform(p2Pos, entry->InitialPos);
+            for (const auto& sib : mTriggeredPlatforms) {
+                if (sib.Actor == 0U || sib.Actor == self ||
+                    !TriggeredPlatformsAreSiblings(entry->InitialPos, sib.InitialPos)) {
+                    continue;
+                }
+                p1On = p1On || PlayerStandingOnTriggeredPlatform(p1Pos, sib.InitialPos);
+                p2On = p2On || PlayerStandingOnTriggeredPlatform(p2Pos, sib.InitialPos);
+            }
+            if (p1On && p2On) {
+                const sc::Vec3 groupPos = entry->InitialPos;
+                for (auto& sib : mTriggeredPlatforms) {
+                    if (sib.Actor == 0U || !sib.WaitingForBoth ||
+                        !TriggeredPlatformsAreSiblings(groupPos, sib.InitialPos)) {
+                        continue;
+                    }
+                    const uint32_t sibKeeper = Word(m, sib.Actor + kActorNerveKeeper);
+                    if (sibKeeper != 0U && sib.TriggeredNerve != 0U) {
+                        (void)m.Write32(sibKeeper + kKeeperNextNerve, sib.TriggeredNerve);
+                    }
+                    sib.Actor = 0U;
+                }
+            }
+            return original;
+        }
+
+        // Platform is departing StandBy (or already moving).
+        if (entry == nullptr) {
+            return original;
+        }
+        if (!BothPlayersAliveAndUnbubbled(m)) {
+            entry->Actor = 0U;
+            return original;
+        }
+        const uint32_t p1Trans = TransAddr(m, mP1);
+        const uint32_t p2Trans = TransAddr(m, mP2);
+        if (p1Trans == 0U || p2Trans == 0U) {
+            entry->Actor = 0U;
+            return original;
+        }
+        const sc::Vec3 p1Pos = ReadVec(m, p1Trans);
+        const sc::Vec3 p2Pos = ReadVec(m, p2Trans);
+        bool p1On = PlayerStandingOnTriggeredPlatform(p1Pos, entry->InitialPos);
+        bool p2On = PlayerStandingOnTriggeredPlatform(p2Pos, entry->InitialPos);
+        for (const auto& sib : mTriggeredPlatforms) {
+            if (sib.Actor == 0U || sib.Actor == self ||
+                !TriggeredPlatformsAreSiblings(entry->InitialPos, sib.InitialPos)) {
+                continue;
+            }
+            p1On = p1On || PlayerStandingOnTriggeredPlatform(p1Pos, sib.InitialPos);
+            p2On = p2On || PlayerStandingOnTriggeredPlatform(p2Pos, sib.InitialPos);
+        }
+        if ((!p1On && !p2On && !entry->WaitingForBoth) || (p1On && p2On)) {
+            // Distant trigger (neither player on platform) or both players already aboard.
+            entry->Actor = 0U;
+            return original;
+        }
+        // Exactly one player stepped on: hold in StandBy until both are aboard or one bubbles.
+        const uint32_t triggeredNerve =
+            (nextNerve != 0U && nextNerve != standByNerve) ? nextNerve : curNerve;
+        entry->WaitingForBoth = true;
+        if (entry->TriggeredNerve == 0U && triggeredNerve != standByNerve) {
+            entry->TriggeredNerve = triggeredNerve;
+        }
+        (void)m.Write32(keeper + kKeeperNerve, standByNerve);
+        (void)m.Write32(keeper + kKeeperNextNerve, 0U);
+        return original;
+    }
+
+    template <typename Memory>
+    uint32_t OnFloorTriggeredPlatformReceiveMsg(uint32_t index, uint32_t* r, Memory& m) noexcept {
+        const uint32_t original =
+            index == kSwingLiftRecv ? mBuild->SwingLiftReceiveMsg.Original
+                                    : mBuild->BoneCoasterReceiveMsg.Original;
+        const uint32_t self = r[0];
+        const uint32_t msgId = r[1];
+        if (self == 0U || msgId != kMsgPlayerFloorTouch || !BothPlayersAliveAndUnbubbled(m)) {
+            return original;
+        }
+        const uint32_t sender = SenderActorFromMsg(m, r[2]);
+        if (sender != mP1 && sender != mP2) {
+            return original;
+        }
+        FloorTriggeredPlatformEntry* entry = nullptr;
+        FloorTriggeredPlatformEntry* empty = nullptr;
+        for (auto& e : mFloorTriggeredPlatforms) {
+            if (e.Actor == self) {
+                entry = &e;
+                break;
+            }
+            if (e.Actor == 0U && empty == nullptr) {
+                empty = &e;
+            }
+        }
+        if (entry == nullptr) {
+            entry = empty != nullptr ? empty : &mFloorTriggeredPlatforms[0];
+            *entry = {self, 0U, 0U};
+        }
+        const uint64_t nowTick = mStats.Ticks + 1U;
+        if (sender == mP1) {
+            entry->P1TouchTick = nowTick;
+        } else {
+            entry->P2TouchTick = nowTick;
+        }
+        const bool p1Recent = entry->P1TouchTick != 0U && (nowTick - entry->P1TouchTick) <= 2U;
+        const bool p2Recent = entry->P2TouchTick != 0U && (nowTick - entry->P2TouchTick) <= 2U;
+        if (p1Recent && p2Recent) {
+            return original;
+        }
+        // Geometric fallback in case the second player is standing right on the platform.
+        const uint32_t platTrans = TransAddr(m, self);
+        const uint32_t otherTrans = TransAddr(m, sender == mP1 ? mP2 : mP1);
+        if (platTrans != 0U && otherTrans != 0U &&
+            PlayerStandingOnTriggeredPlatform(ReadVec(m, otherTrans), ReadVec(m, platTrans))) {
+            return original;
+        }
+        r[0] = 0U;
+        return r[14];
+    }
+
+    template <typename Memory>
     uint32_t OnTrampolineReceiveMsg(uint32_t* r, Memory& m) noexcept {
         const uint32_t original = mBuild->TrampolineReceiveMsg.Original;
         const uint32_t self = r[0];
@@ -6151,6 +6399,20 @@ class CoopHooks {
         uint8_t Ttl = 0U;
     };
     std::array<TrampolineOwnerEntry, 8> mTrampolineOwners{};
+    struct TriggeredPlatformEntry {
+        uint32_t Actor = 0U;
+        uint32_t StandByNerve = 0U;
+        sc::Vec3 InitialPos{};
+        uint32_t TriggeredNerve = 0U;
+        bool WaitingForBoth = false;
+    };
+    std::array<TriggeredPlatformEntry, 16> mTriggeredPlatforms{};
+    struct FloorTriggeredPlatformEntry {
+        uint32_t Actor = 0U;
+        uint64_t P1TouchTick = 0U;
+        uint64_t P2TouchTick = 0U;
+    };
+    std::array<FloorTriggeredPlatformEntry, 8> mFloorTriggeredPlatforms{};
     uint32_t mGoalPoleObj = 0U;
     uint32_t mGoalFirstActor = 0U;
     sc::Vec3 mGoalFirstPos{};

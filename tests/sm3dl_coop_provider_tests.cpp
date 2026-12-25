@@ -36,7 +36,7 @@ void RunBuild(const co::CoopBuild& b) {
         CHECK(s.Slot >= kRodataBegin && s.Slot < kRodataEnd);
     }
     const std::size_t expectedSlots =
-        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : (co::CoopHooks::kSlotCount - 13U);
+        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : (co::CoopHooks::kSlotCount - 17U);
     CHECK(slots.size() == expectedSlots);
     const StarboardCtr::TitleCheatMemory mem = g.View();
 

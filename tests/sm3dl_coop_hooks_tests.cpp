@@ -567,6 +567,7 @@ class Guest {
             B.RopeReceiveMsg,      B.PoleReceiveMsg,       B.TreeAReceiveMsg,    B.TelescopeReceiveMsg,
             B.TrampolineMove,      B.TrampolineReceiveMsg, B.TrampolineControl,  B.BlockNoteMove,
             B.BlockNoteReceiveMsg, B.GoalPoleMove,         B.GoalPoleReceiveMsg, B.PlayerSeStartSe,
+            B.RailMoveMove,        B.KeyMoveMove,          B.SwingLiftReceiveMsg, B.BoneCoasterReceiveMsg,
         };
         for (const co::SlotHook& h : build6) {
             if (h.Slot != 0U) {
@@ -1053,6 +1054,7 @@ void TestInstall(const co::CoopBuild& b) {
         b.RopeReceiveMsg,      b.PoleReceiveMsg,       b.TreeAReceiveMsg,    b.TelescopeReceiveMsg,
         b.TrampolineMove,      b.TrampolineReceiveMsg, b.TrampolineControl,  b.BlockNoteMove,
         b.BlockNoteReceiveMsg, b.GoalPoleMove,         b.GoalPoleReceiveMsg, b.PlayerSeStartSe,
+        b.RailMoveMove,        b.KeyMoveMove,          b.SwingLiftReceiveMsg, b.BoneCoasterReceiveMsg,
     };
     for (const co::SlotHook& h : build6) {
         if (h.Slot != 0U) {
@@ -1078,7 +1080,7 @@ void TestInstall(const co::CoopBuild& b) {
     co::CoopHooks h2{ModelConfig()};
     CHECK(!h2.Install(g.M));
     const std::size_t expectedSlots =
-        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : co::CoopHooks::kSlotCount - 13U;
+        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : co::CoopHooks::kSlotCount - 17U;
     CHECK(all.size() == expectedSlots);
     for (std::size_t i = 0; i < 9; ++i) {
         CHECK(g.M.W(all[i]) == before[i]);
@@ -6234,6 +6236,121 @@ void TestAuditSafetyNullAndTeardownPruning(const co::CoopBuild& b) {
     }
 }
 
+void TestTriggeredPlatformsWaitForBothPlayers(const co::CoopBuild& b) {
+    // Pure proximity & sibling checks apply to all builds.
+    CHECK(co::PlayerStandingOnTriggeredPlatform({-350.0F, -450.0F, -300.0F}, {-350.0F, -450.0F, -300.0F}));
+    CHECK(!co::PlayerStandingOnTriggeredPlatform({-850.0F, -450.0F, -300.0F}, {-350.0F, -450.0F, -300.0F}));
+    CHECK(co::TriggeredPlatformsAreSiblings({3050.0F, -450.0F, -5050.0F}, {3650.0F, -450.0F, -5050.0F}));
+    CHECK(!co::TriggeredPlatformsAreSiblings({-350.0F, -450.0F, -300.0F}, {50.0F, -450.0F, -1850.0F}));
+    if (b.RailMoveMove.Slot == 0U || b.SwingLiftReceiveMsg.Slot == 0U) {
+        return;
+    }
+
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    CHECK(r.H.Player2() != 0U && r.H.State() == co::P2State::Active);
+
+    auto putPos = [&](uint32_t actor, sc::Vec3 v) {
+        const uint32_t pose = g.M.W(actor + co::kActorPoseKeeper);
+        g.M.S(pose + co::kPoseTrans + 0U, std::bit_cast<uint32_t>(v.x));
+        g.M.S(pose + co::kPoseTrans + 4U, std::bit_cast<uint32_t>(v.y));
+        g.M.S(pose + co::kPoseTrans + 8U, std::bit_cast<uint32_t>(v.z));
+    };
+
+    // 1. RailMoveMapParts (SkyLiftStage LiftRailMove): P2 steps on while P1 is still on
+    //    the ledge -> platform MUST stay held in StandBy until P1 also steps on!
+    const uint32_t lift = g.Alloc(0x80U);
+    const uint32_t liftPose = g.Alloc(0x40U);
+    const uint32_t liftKeeper = g.Alloc(0x20U);
+    const uint32_t kMoveSignNerve = b.RailMoveNrvStandBy + 8U;
+    g.M.S(lift + co::kActorPoseKeeper, liftPose);
+    g.M.S(lift + co::kActorNerveKeeper, liftKeeper);
+    putPos(lift, {-350.0F, -450.0F, -300.0F});
+    g.M.S(liftKeeper + co::kKeeperNerve, b.RailMoveNrvStandBy);
+    g.M.S(liftKeeper + co::kKeeperNextNerve, 0U);
+
+    auto stepLift = [&](uint32_t actor) {
+        uint32_t regs[16]{};
+        regs[0] = actor;
+        regs[14] = 0x00100500U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kRailMoveMove), regs, g.M, &next) &&
+              next == b.RailMoveMove.Original);
+    };
+
+    // Initial StandBy frame registers the platform.
+    putPos(g.P1, {-900.0F, -450.0F, -300.0F});
+    putPos(r.H.Player2(), {-800.0F, -450.0F, -300.0F});
+    stepLift(lift);
+
+    // P2 steps onto the platform while P1 stays on the approach ledge; SwitchOnArea triggers MoveSign.
+    putPos(r.H.Player2(), {-340.0F, -440.0F, -300.0F});
+    g.M.S(liftKeeper + co::kKeeperNextNerve, kMoveSignNerve);
+    stepLift(lift);
+    CHECK(g.M.W(liftKeeper + co::kKeeperNerve) == b.RailMoveNrvStandBy &&
+          g.M.W(liftKeeper + co::kKeeperNextNerve) == 0U);
+
+    // Still held while P1 approaches but hasn't boarded.
+    putPos(g.P1, {-720.0F, -450.0F, -300.0F});
+    stepLift(lift);
+    CHECK(g.M.W(liftKeeper + co::kKeeperNerve) == b.RailMoveNrvStandBy &&
+          g.M.W(liftKeeper + co::kKeeperNextNerve) == 0U);
+
+    // P1 boards the platform -> platform releases into MoveSign!
+    putPos(g.P1, {-360.0F, -440.0F, -290.0F});
+    stepLift(lift);
+    CHECK(g.M.W(liftKeeper + co::kKeeperNextNerve) == kMoveSignNerve);
+
+    // 2. Distant-switch RailMoveMapParts (neither player on platform): starts immediately!
+    const uint32_t distantLift = g.Alloc(0x80U);
+    const uint32_t distantPose = g.Alloc(0x40U);
+    const uint32_t distantKeeper = g.Alloc(0x20U);
+    g.M.S(distantLift + co::kActorPoseKeeper, distantPose);
+    g.M.S(distantLift + co::kActorNerveKeeper, distantKeeper);
+    putPos(distantLift, {7150.0F, 350.0F, -14500.0F});
+    g.M.S(distantKeeper + co::kKeeperNerve, b.RailMoveNrvStandBy);
+    g.M.S(distantKeeper + co::kKeeperNextNerve, 0U);
+    stepLift(distantLift);
+    g.M.S(distantKeeper + co::kKeeperNextNerve, kMoveSignNerve);
+    stepLift(distantLift);
+    CHECK(g.M.W(distantKeeper + co::kKeeperNextNerve) == kMoveSignNerve);
+
+    // 3. SwingLift floor-touch trigger: waits for both players when both alive & unbubbled,
+    //    and fires immediately once both stand on it!
+    const uint32_t swing = g.Alloc(0x80U);
+    const uint32_t swingPose = g.Alloc(0x40U);
+    g.M.S(swing + co::kActorPoseKeeper, swingPose);
+    putPos(swing, {1000.0F, 0.0F, 0.0F});
+    const uint32_t p1Sensor = g.Alloc(0x40U);
+    const uint32_t p2Sensor = g.Alloc(0x40U);
+    g.M.S(p1Sensor + co::kSensorHostActor, g.P1);
+    g.M.S(p2Sensor + co::kSensorHostActor, r.H.Player2());
+
+    auto sendSwingFloorTouch = [&](uint32_t senderSensor) -> uint32_t {
+        uint32_t regs[16]{};
+        regs[0] = swing;
+        regs[1] = co::kMsgPlayerFloorTouch;
+        regs[2] = senderSensor;
+        regs[14] = 0x00100600U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kSwingLiftRecv), regs, g.M, &next));
+        return next;
+    };
+
+    putPos(g.P1, {1000.0F, 10.0F, 0.0F});
+    putPos(r.H.Player2(), {200.0F, 10.0F, 0.0F});
+    CHECK(sendSwingFloorTouch(p1Sensor) == 0x00100600U); // held: only P1 on SwingLift
+    putPos(r.H.Player2(), {1010.0F, 10.0F, 0.0F});
+    CHECK(sendSwingFloorTouch(p2Sensor) == b.SwingLiftReceiveMsg.Original); // both aboard -> starts!
+
+    // 4. When P2 is bubbled/dead, 1 player triggers SwingLift & RailMove immediately!
+    g.M.S(r.H.Player2() + (co::kActorDeadFlag & ~3U), 1U << (8U * (co::kActorDeadFlag & 3U)));
+    putPos(r.H.Player2(), {200.0F, 10.0F, 0.0F});
+    CHECK(sendSwingFloorTouch(p1Sensor) == b.SwingLiftReceiveMsg.Original);
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -6322,6 +6439,7 @@ int main() {
          TestAuditSafetyNullAndTeardownPruning},
         {"bubble seat offset per character", TestBubbleSeatOffsetPerCharacter},
         {"P2 player SE scope gate", TestScopeP2PlayerSeGate},
+        {"triggered platforms wait for both players", TestTriggeredPlatformsWaitForBothPlayers},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
