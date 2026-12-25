@@ -223,10 +223,14 @@ inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefau
     {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.10 bloomth=0.75 gi=0.12\n"},
 }};
 
-// Cold-boot TitleStage / UI / FileSelect HD texture-pack seeds (captured from
-// pack_boot_prewarm.txt) so first-boot texture-pack decoding runs during the
-// loading screen instead of stalling on the first visible TitleStage frame.
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 31> kSm3dlBootPrewarmTextures{{
+// Cold-boot TitleStage / FileSelect / WorldMap / Binoculars HD texture-pack
+// seeds (captured from pack_boot_prewarm.txt and verified against RomFS
+// LayoutData/*.szs BCLIMs & Font.szs BCFNTs) so first-boot decoding runs during
+// the loading screen instead of stalling on TitleStage, File Select, World Map,
+// or first Binoculars open. Kept compact (48 entries <= 64 blocking cap; the 17
+// FileSelect / WorldMap / Binoculars additions total ~839 KiB on disk).
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 48> kSm3dlBootPrewarmTextures{{
+    // TitleStage, TitleLogo, MessageFont14, MarioFont32, PictureFont20, FileSelect A/B/C/Info
     {0xc8ea95d872d389efULL, true, 64U, 128U, 11U},
     {0xb6cbc001f4b0d184ULL, true, 64U, 128U, 11U},
     {0x0e2ce0da9f407ae6ULL, true, 64U, 128U, 11U},
@@ -258,7 +262,49 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 31> kSm3dlBoot
     {0xecf326fa9f0bb6a9ULL, true, 32U, 32U, 9U},
     {0xaa89ed9167aebe1cULL, true, 32U, 256U, 4U},
     {0xb93e0442b564a484ULL, true, 64U, 64U, 4U},
+    // FileSelect / TitleStart / FileInfo / PauseMenu UI buttons & MessageFont18 sheets
+    {0x5811254e7d4f5210ULL, true, 16U, 64U, 9U},   // MyButtonBasic16x64
+    {0xeb1f90d731a9df27ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0x284c0fe7f456e652ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet 0
+    {0x9b9443ef678860f1ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0x76f30968b9d51da8ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0xdaddb9eb0edd35beULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0xd20e1b26a9cdd0ffULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0x4120550645efc43fULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
+    {0xc33556383fc39a82ULL, true, 64U, 64U, 9U},   // TitleStart: MyGuideB
+    {0xd2ae87eb27b80ffaULL, true, 64U, 64U, 9U},   // TitleStart: MyStreetPassSettingIcon
+    // World Map (CourseSelectFrame / CourseSelectMap / ButtonLuigi / GuideView3D / ButtonItemStock)
+    {0xd38d928bfc5344dfULL, true, 32U, 32U, 4U},   // CourseSelectFrame: MyIconGoldFlag
+    {0x111d3258e1f6f1d2ULL, true, 64U, 64U, 4U},   // CourseSelectMap: MyMapPointBlue
+    {0x68a968a1d7ab0902ULL, true, 64U, 64U, 4U},   // CourseSelectMap node
+    {0x7fc831b513cd1b92ULL, true, 32U, 64U, 9U},   // ButtonLuigi / TitleStart: MyCameraButtonBasic32x64
+    {0xf0e0213def4d97faULL, true, 32U, 32U, 5U},   // GuideView3D: MyGuideViewIcon
+    {0xaaf562a971b86089ULL, true, 64U, 128U, 9U},  // ButtonItemStock: MyItemFrame
+    // Binoculars (GameTelescopeArrow)
+    {0x2f59a5d191b3c527ULL, true, 64U, 32U, 9U},   // GameTelescopeArrow: MYTelescopeArrow
 }};
+
+static_assert([]() constexpr {
+    if (kSm3dlBootPrewarmTextures.size() > 64U) {
+        return false;
+    }
+    const auto isPow2 = [](uint16_t v) constexpr {
+        return v != 0U && (v & static_cast<uint16_t>(v - 1U)) == 0U && v <= 1024U;
+    };
+    for (size_t i = 0; i < kSm3dlBootPrewarmTextures.size(); ++i) {
+        const auto& e = kSm3dlBootPrewarmTextures[i];
+        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U) {
+            return false;
+        }
+        for (size_t j = i + 1U; j < kSm3dlBootPrewarmTextures.size(); ++j) {
+            if (kSm3dlBootPrewarmTextures[j].Hash == e.Hash &&
+                kSm3dlBootPrewarmTextures[j].UseNewHash == e.UseNewHash) {
+                return false;
+            }
+        }
+    }
+    return true;
+}(), "kSm3dlBootPrewarmTextures must contain unique, valid, compact PICA texture seeds");
 
 [[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
     return IsSm3dlGameplayHapticsSuppressed();

@@ -183,17 +183,31 @@ class Sm3dlCheats {
     static constexpr uint32_t kHookAnalogPlayerControlPc = 0xFFFF02A0U;
     static constexpr uint32_t kHookAnalogPostInputPc = 0xFFFF02A4U;
     static constexpr uint32_t kHookViewCtrlAreaIsInVolumePc = 0xFFFF02A8U;
+    static constexpr uint32_t kHookViewCtrlAreaIsInVolumePostPc = 0xFFFF02ACU;
 
-    // Long-vista course far-clip expansion (applied inside ClippingDirector::execute
-    // -> ViewCtrlArea::update right after CtrWidescreenFrustum has written mFar).
-    // Only expands mFar when CtrWidescreenFrustum + CtrShadowMarginGate already
-    // granted the full >= 13,000-unit course far plane (leaving heavy opening vistas
-    // capped at 6,500 and disabled widescreen_frustum at 2,000 completely untouched).
-    static constexpr uint32_t kClippingDirectorJudgeOffset = 0x04U;
-    static constexpr uint32_t kClippingJudgeFrustumOffset = 0x00U;
-    static constexpr uint32_t kFrustumFarOffset = 0x58U;
-    static constexpr float kMinExpandedFarClip = 12900.0F;
-    static constexpr float kVistaFarClipDistance = 40000.0F;
+    // Global sticky ViewCtrlArea hysteresis (applied inside ClippingDirector::execute
+    // -> ViewCtrlArea::update -> AreaObj::isInVolume across all stages).
+    // 31 of 151 SM3DL stages (e.g. ProperaBlockStage, SkyPatanStage, KoopaThirdStage,
+    // UpUpLandStage, DownHillStage) place distant vista actors (14,000..25,700 units)
+    // under ViewCtrlArea boxes so ClippingActorInfo::judgeClipping passes an infinite
+    // far-clip flag (s2 = -1.0f). Stepping past a box lip or Propeller-jumping
+    // vertically out of a ViewCtrlArea drops those actors back to CtrWidescreenFrustum's
+    // 13,000-unit (or 6,500-unit heavy) far plane and pops them out in a single frame.
+    // Holding previously entered ViewCtrlAreas active within a local grace envelope
+    // around Mario's last inside position eliminates pop-out on every stage while
+    // leaving mFrustum->mFar untouched and never activating unvisited rooms.
+    static constexpr uint32_t kViewCtrlFrameMagic = 0x53425643U; // "SBVC"
+    static constexpr uint32_t kViewCtrlFrameBytes = 16U;
+    static constexpr uint32_t kVfSavedLr = 0x00U;
+    static constexpr uint32_t kVfAreaPtr = 0x04U;
+    static constexpr uint32_t kVfPlayerPosPtr = 0x08U;
+    static constexpr uint32_t kVfMagic = 0x0CU;
+    static constexpr size_t kMaxStickyViewCtrlAreas = 32U;
+    static constexpr float kViewCtrlStickyHorizRadius = 1500.0F;
+    static constexpr float kViewCtrlStickyHorizRadiusSq =
+        kViewCtrlStickyHorizRadius * kViewCtrlStickyHorizRadius;
+    static constexpr float kViewCtrlStickyUpMargin = 4500.0F;
+    static constexpr float kViewCtrlStickyDownMargin = 600.0F;
 
     static constexpr uint32_t kStagePollIntervalTicks = 15U;
     static constexpr uint32_t kStageNameRingSlots = 8U;
@@ -673,7 +687,7 @@ class Sm3dlCheats {
         uint64_t CustomSuperStarFallbacks = 0;
         uint64_t CustomPropellerDrops = 0;
         uint64_t StageTransitions = 0;
-        uint64_t VistaFarClipExpansions = 0;
+        uint64_t VistaViewCtrlStickyHolds = 0;
     };
 
     [[nodiscard]] const Stats& GetStats() const noexcept { return mStats; }
@@ -775,6 +789,7 @@ class Sm3dlCheats {
         mLastStageCourseIndex = -1;
         mLastStageName = {};
         mLastStageInfo = {};
+        ClearStickyViewCtrlAreas();
         PublishStageName(mLastStageName);
         mSuppressGameplayHaptics.store(false, std::memory_order_relaxed);
         // Intentionally preserve mRepeatStarMedalSeq and mRepeatStarMedalEvent across
@@ -782,7 +797,7 @@ class Sm3dlCheats {
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kHookViewCtrlAreaIsInVolumePc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kHookViewCtrlAreaIsInVolumePostPc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -958,6 +973,7 @@ class Sm3dlCheats {
             mStagePropellerInFlight = {};
             mStagePropellerFlightTicks = {};
             mStagePropellerVelPtr = {};
+            ClearStickyViewCtrlAreas();
             if (hadLatch) {
                 SyncRuntimeHooks(memory, clampedReserve, config.HideTimer, config.AlwaysShowCoins,
                                  config.Invincible, config.AnalogMovement);
@@ -1044,46 +1060,68 @@ class Sm3dlCheats {
             return true;
         };
 
-        // --- AreaObj::isInVolume (long-vista course far-clip expansion) ---
-        // Vertical/long-vista courses such as ProperaBlockStage rely on ViewCtrlArea
-        // boxes to keep distant platforms (14,000..25,700 units away) visible past
-        // the stock 2,000-unit CPU far plane. Propeller-jumping vertically exits a
-        // ViewCtrlArea box and drops actors back to CtrWidescreenFrustum's 13,000-unit
-        // far plane, popping them out on a single frame. When invoked inside
-        // ClippingDirector::execute -> ViewCtrlArea::update and CtrShadowMarginGate
-        // already granted the full >= 13,000-unit far plane (leaving heavy opening
-        // vistas capped at 6,500 untouched), raise mFrustum->mFar to 40,000 units
-        // right before ClippingActorHolder / ClippingGroupHolder culling.
+        // --- AreaObj::isInVolume (global sticky ViewCtrlArea hysteresis) ---
+        // Inside ClippingDirector::execute -> ViewCtrlArea::update -> isInAreaPos,
+        // wrap AreaObj::isInVolume with a 16-byte post-hook frame so any ViewCtrlArea
+        // Mario genuinely entered stays active while he steps past a box boundary or
+        // Propeller-jumps above it (horiz <= 1,500, dy in [-600, +4,500]). Unvisited
+        // areas stay off and mFrustum->mFar stays at CtrWidescreenFrustum's calibrated
+        // value, preventing distant vista pop-out globally with zero draw-count bloat.
         if (pc == kHookViewCtrlAreaIsInVolumePc) {
             const uint32_t sp = state.r[13];
             if (state.r[14] == mBuild->ViewCtrlAreaUpdateRetPc &&
-                sp >= 0x00100000U && (sp & 3U) == 0U) {
-                uint32_t clipDirector = 0U;
+                sp >= 0x00100000U + kViewCtrlFrameBytes && (sp & 3U) == 0U &&
+                IsValidHeapPtr(state.r[0]) && IsValidHeapPtr(state.r[1])) {
                 uint32_t callerLr = 0U;
-                if (ReadU32(memory, sp + 0x00U, clipDirector) &&
-                    ReadU32(memory, sp + 0x14U, callerLr) &&
+                const uint32_t frameSp = sp - kViewCtrlFrameBytes;
+                if (ReadU32(memory, sp + 0x14U, callerLr) &&
                     callerLr == mBuild->ClippingDirectorAfterViewCtrlPc &&
-                    IsValidHeapPtr(clipDirector)) {
-                    uint32_t clipJudge = 0U;
-                    uint32_t frustum = 0U;
-                    uint32_t farBits = 0U;
-                    if (ReadU32(memory, clipDirector + kClippingDirectorJudgeOffset, clipJudge) &&
-                        IsValidHeapPtr(clipJudge) &&
-                        ReadU32(memory, clipJudge + kClippingJudgeFrustumOffset, frustum) &&
-                        IsValidHeapPtr(frustum) &&
-                        ReadU32(memory, frustum + kFrustumFarOffset, farBits)) {
-                        const float curFar = std::bit_cast<float>(farBits);
-                        if (std::isfinite(curFar) &&
-                            curFar >= kMinExpandedFarClip &&
-                            curFar < kVistaFarClipDistance) {
-                            (void)memory.Write32(frustum + kFrustumFarOffset,
-                                                 std::bit_cast<uint32_t>(kVistaFarClipDistance));
-                            ++mStats.VistaFarClipExpansions;
-                        }
-                    }
+                    memory.IsMapped(frameSp, kViewCtrlFrameBytes) &&
+                    memory.Write32(frameSp + kVfSavedLr, state.r[14]) &&
+                    memory.Write32(frameSp + kVfAreaPtr, state.r[0]) &&
+                    memory.Write32(frameSp + kVfPlayerPosPtr, state.r[1]) &&
+                    memory.Write32(frameSp + kVfMagic, kViewCtrlFrameMagic)) {
+                    state.r[13] = frameSp;
+                    state.r[14] = kHookViewCtrlAreaIsInVolumePostPc;
                 }
             }
             return branchTo(mBuild->AreaObjIsInVolumeOrigPc);
+        }
+
+        if (pc == kHookViewCtrlAreaIsInVolumePostPc) {
+            const uint32_t frameSp = state.r[13];
+            uint32_t savedLr = 0U;
+            uint32_t area = 0U;
+            uint32_t playerPosPtr = 0U;
+            uint32_t magic = 0U;
+            if (!ReadU32(memory, frameSp + kVfSavedLr, savedLr) ||
+                !ReadU32(memory, frameSp + kVfAreaPtr, area) ||
+                !ReadU32(memory, frameSp + kVfPlayerPosPtr, playerPosPtr) ||
+                !ReadU32(memory, frameSp + kVfMagic, magic) ||
+                magic != kViewCtrlFrameMagic) {
+                return false;
+            }
+            state.r[13] = frameSp + kViewCtrlFrameBytes;
+            uint32_t pxBits = 0U;
+            uint32_t pyBits = 0U;
+            uint32_t pzBits = 0U;
+            if (IsValidHeapPtr(area) && IsValidHeapPtr(playerPosPtr) &&
+                ReadU32(memory, playerPosPtr + 0x00U, pxBits) &&
+                ReadU32(memory, playerPosPtr + 0x04U, pyBits) &&
+                ReadU32(memory, playerPosPtr + 0x08U, pzBits)) {
+                const float px = std::bit_cast<float>(pxBits);
+                const float py = std::bit_cast<float>(pyBits);
+                const float pz = std::bit_cast<float>(pzBits);
+                if (std::isfinite(px) && std::isfinite(py) && std::isfinite(pz)) {
+                    if (state.r[0] != 0U) {
+                        RecordStickyViewCtrlArea(area, px, py, pz);
+                    } else if (TryHoldStickyViewCtrlArea(area, px, py, pz)) {
+                        state.r[0] = 1U;
+                        ++mStats.VistaViewCtrlStickyHolds;
+                    }
+                }
+            }
+            return branchTo(savedLr);
         }
 
         // --- CoinCollect::kill (repeat Star Medal HUD pulse notification) ---
@@ -1543,6 +1581,7 @@ class Sm3dlCheats {
             mStagePropellerInFlight = {};
             mStagePropellerFlightTicks = {};
             mStagePropellerVelPtr = {};
+            ClearStickyViewCtrlAreas();
             state.r[0] = 10U; // SceneObj 10 = ItemGenerator
             state.r[14] = kStageInitAfterGetGenPc;
             return branchTo(mBuild->GetSceneObjPc);
@@ -2350,6 +2389,7 @@ class Sm3dlCheats {
             mLastStageCourseIndex = -1;
             mLastStageName = {};
             mLastStageInfo = {};
+            ClearStickyViewCtrlAreas();
             PublishStageName(mLastStageName);
             ++mStats.StageTransitions;
             std::fprintf(stderr, "SM3DL_STAGE: exit\n");
@@ -2381,6 +2421,7 @@ class Sm3dlCheats {
         mLastStageCourseIndex = courseIndex;
         mLastStageName = stageName;
         mLastStageInfo = info;
+        ClearStickyViewCtrlAreas();
         PublishStageName(stageName);
         ++mStats.StageTransitions;
         const char* worldStr = info.Label[0] != '\0' ? info.Label.data() : "?";
@@ -2750,6 +2791,58 @@ class Sm3dlCheats {
         return mStats.SignatureMatches;
     }
 
+    struct StickyViewCtrlArea {
+        uint32_t AreaPtr = 0U;
+        float LastX = 0.0F;
+        float LastY = 0.0F;
+        float LastZ = 0.0F;
+        bool Active = false;
+    };
+
+    void ClearStickyViewCtrlAreas() noexcept {
+        mStickyViewCtrlAreas = {};
+        mStickyViewCtrlNextEvict = 0U;
+    }
+
+    void RecordStickyViewCtrlArea(uint32_t area, float x, float y, float z) noexcept {
+        for (auto& entry : mStickyViewCtrlAreas) {
+            if (entry.Active && entry.AreaPtr == area) {
+                entry.LastX = x;
+                entry.LastY = y;
+                entry.LastZ = z;
+                return;
+            }
+        }
+        for (auto& entry : mStickyViewCtrlAreas) {
+            if (!entry.Active) {
+                entry = StickyViewCtrlArea{area, x, y, z, true};
+                return;
+            }
+        }
+        mStickyViewCtrlAreas[mStickyViewCtrlNextEvict] = StickyViewCtrlArea{area, x, y, z, true};
+        mStickyViewCtrlNextEvict = (mStickyViewCtrlNextEvict + 1U) % kMaxStickyViewCtrlAreas;
+    }
+
+    bool TryHoldStickyViewCtrlArea(uint32_t area, float x, float y, float z) noexcept {
+        for (auto& entry : mStickyViewCtrlAreas) {
+            if (!entry.Active || entry.AreaPtr != area) {
+                continue;
+            }
+            const float dx = x - entry.LastX;
+            const float dy = y - entry.LastY;
+            const float dz = z - entry.LastZ;
+            const float horizDistSq = dx * dx + dz * dz;
+            if (horizDistSq <= kViewCtrlStickyHorizRadiusSq &&
+                dy >= -kViewCtrlStickyDownMargin &&
+                dy <= kViewCtrlStickyUpMargin) {
+                return true;
+            }
+            entry = {};
+            return false;
+        }
+        return false;
+    }
+
     void PublishStageName(const std::array<char, 64>& name) noexcept {
         const uint32_t cur = mPublishedStageNameSlot.load(std::memory_order_relaxed);
         if (std::strncmp(mStageNameSlots[cur].data(), name.data(),
@@ -2798,6 +2891,8 @@ class Sm3dlCheats {
     std::array<char, 64> mLastStageName{};
     StageInfo mLastStageInfo{};
     std::array<std::array<char, 64>, kStageNameRingSlots> mStageNameSlots{};
+    std::array<StickyViewCtrlArea, kMaxStickyViewCtrlAreas> mStickyViewCtrlAreas{};
+    size_t mStickyViewCtrlNextEvict = 0U;
     std::atomic<uint32_t> mPublishedStageNameSlot{0U};
     std::atomic<bool> mSuppressGameplayHaptics{false};
     std::atomic<uint64_t> mRepeatStarMedalSeq{0U};

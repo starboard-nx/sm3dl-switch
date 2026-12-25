@@ -1,5 +1,6 @@
 #include "sm3dl_boot_romfs.h"
 #include "sm3dl_cheats.h"
+#include "sm3dl_switch_hooks.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -7,6 +8,7 @@
 #include <cstring>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace {
 
@@ -1906,7 +1908,8 @@ int main() {
                 cheats.HandlesPc(Sm3dlCheats::kHookAnalogPlayerControlPc) &&
                 cheats.HandlesPc(Sm3dlCheats::kHookAnalogPostInputPc) &&
                 cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc) &&
-                !cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc + 4U) &&
+                cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePostPc) &&
+                !cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePostPc + 4U) &&
                 !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 1U) &&
                 sim.Mem.GetU32(info.CoinCollectKillSlot) == Sm3dlCheats::kCoinCollectKillPc,
                 "all-off boot must patch CoinCollectKillSlot without enabling active gameplay hooks");
@@ -2176,9 +2179,10 @@ int main() {
                 "Disabling AnalogMovement live must restore native 8-way snapping");
     }
 
-    // 13. Long-vista far-clip expansion via AreaObj::isInVolume (ProperaBlockStage
-    //     Propeller-jump ViewCtrlArea exit pop-out fix) across EUR/JPN (0), USA (1),
-    //     and safe no-op on KOR/TWN/CHN (2).
+    // 13. AreaObj::isInVolume global sticky ViewCtrlArea hysteresis (prevents
+    //     distant vista pop-out on Propeller jumps / box-lip step-backs across all
+    //     stages without inflating mFrustum->mFar or activating unvisited rooms)
+    //     across EUR/JPN (0), USA (1), and safe no-op on KOR/TWN/CHN (2).
     for (size_t build = 0U; build < 3U; ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
@@ -2196,85 +2200,148 @@ int main() {
         Require(cheats.GetStats().ViewCtrlAreaHookPatched &&
                 !cheats.HasActiveGameplayHooks() &&
                 cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc) &&
+                cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePostPc) &&
                 sim.Mem.GetU32(info.AreaObjIsInVolumeSlot) ==
                     Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc,
                 "AreaObj::isInVolume hook must arm even when all cheats are off");
 
-        constexpr uint32_t kStack = 0x09900000U;
+        constexpr uint32_t kStack = 0x09900080U;
         constexpr uint32_t kClipDirector = 0x09901000U;
         constexpr uint32_t kClipJudge = 0x09901100U;
         constexpr uint32_t kFrustum = 0x09901200U;
-        sim.Mem.MapRange(kStack, 0x100U);
+        constexpr uint32_t kAreaA = 0x09902000U;
+        constexpr uint32_t kAreaB = 0x09902100U;
+        constexpr uint32_t kPlayerPos = 0x09903000U;
+        sim.Mem.MapRange(kStack - 0x80U, 0x180U);
         sim.Mem.MapRange(kClipDirector, 0x40U);
         sim.Mem.MapRange(kClipJudge, 0x40U);
         sim.Mem.MapRange(kFrustum, 0x80U);
+        sim.Mem.MapRange(kAreaA, 0x60U);
+        sim.Mem.MapRange(kAreaB, 0x60U);
+        sim.Mem.MapRange(kPlayerPos, 0x10U);
         sim.Mem.PutU32(kStack + 0x00U, kClipDirector);
         sim.Mem.PutU32(kStack + 0x14U, info.ClippingDirectorAfterViewCtrlPc);
-        sim.Mem.PutU32(kClipDirector + Sm3dlCheats::kClippingDirectorJudgeOffset, kClipJudge);
-        sim.Mem.PutU32(kClipJudge + Sm3dlCheats::kClippingJudgeFrustumOffset, kFrustum);
+        sim.Mem.PutU32(kClipDirector + 0x04U, kClipJudge);
+        sim.Mem.PutU32(kClipJudge + 0x00U, kFrustum);
 
         const auto putFar = [&](float v) {
-            sim.Mem.PutU32(kFrustum + Sm3dlCheats::kFrustumFarOffset,
-                           std::bit_cast<uint32_t>(v));
+            sim.Mem.PutU32(kFrustum + 0x58U, std::bit_cast<uint32_t>(v));
         };
         const auto getFar = [&]() {
-            return std::bit_cast<float>(
-                sim.Mem.GetU32(kFrustum + Sm3dlCheats::kFrustumFarOffset));
+            return std::bit_cast<float>(sim.Mem.GetU32(kFrustum + 0x58U));
+        };
+        const auto putPos = [&](float x, float y, float z) {
+            sim.Mem.PutU32(kPlayerPos + 0x00U, std::bit_cast<uint32_t>(x));
+            sim.Mem.PutU32(kPlayerPos + 0x04U, std::bit_cast<uint32_t>(y));
+            sim.Mem.PutU32(kPlayerPos + 0x08U, std::bit_cast<uint32_t>(z));
         };
 
         struct FakeState { std::array<uint32_t, 16> r{}; };
-        FakeState st{};
-        st.r[13] = kStack;
-        uint32_t next = 0U;
+        const auto runViewCtrlCheck = [&](uint32_t area, float x, float y, float z,
+                                          uint32_t origResult) -> uint32_t {
+            putPos(x, y, z);
+            FakeState st{};
+            st.r[0] = area;
+            st.r[1] = kPlayerPos;
+            st.r[13] = kStack;
+            st.r[14] = info.ViewCtrlAreaUpdateRetPc;
+            uint32_t next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                    next == info.AreaObjIsInVolumeOrigPc &&
+                    st.r[13] == kStack - Sm3dlCheats::kViewCtrlFrameBytes &&
+                    st.r[14] == Sm3dlCheats::kHookViewCtrlAreaIsInVolumePostPc,
+                    "ViewCtrlArea entry hook must push 16-byte post-hook frame and branch to orig");
+            st.r[0] = origResult;
+            next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePostPc, st, sim.Mem, &next) &&
+                    next == info.ViewCtrlAreaUpdateRetPc &&
+                    st.r[13] == kStack,
+                    "ViewCtrlArea post-hook must restore sp and return to ViewCtrlAreaUpdateRetPc");
+            return st.r[0];
+        };
 
-        // Unrelated AreaObj::isInVolume caller (e.g. CameraArea / WaterArea) must leave mFar untouched.
+        // Non-ViewCtrlArea caller (e.g. CameraArea / WaterArea) must tail-branch with zero stack mutation.
         putFar(13000.0F);
-        st.r[14] = 0x001A0000U;
-        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
-                next == info.AreaObjIsInVolumeOrigPc &&
+        putPos(0.0F, 24000.0F, -550.0F);
+        {
+            FakeState st{};
+            st.r[0] = kAreaA;
+            st.r[1] = kPlayerPos;
+            st.r[13] = kStack;
+            st.r[14] = 0x001A0000U;
+            uint32_t next = 0U;
+            Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                    next == info.AreaObjIsInVolumeOrigPc &&
+                    st.r[13] == kStack && st.r[14] == 0x001A0000U &&
+                    getFar() == 13000.0F &&
+                    cheats.GetStats().VistaViewCtrlStickyHolds == 0U,
+                    "Non-ViewCtrlArea caller must tail-branch without pushing a post-hook frame");
+        }
+
+        // Unvisited ViewCtrlArea returning 0 must stay 0 (occluded rooms stay culled) and mFar stays 13000.0F.
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 24000.0F, 100.0F, 0U) == 0U &&
                 getFar() == 13000.0F &&
-                cheats.GetStats().VistaFarClipExpansions == 0U,
-                "Non-ViewCtrlArea caller must leave mFar untouched and tail-branch to orig");
+                cheats.GetStats().VistaViewCtrlStickyHolds == 0U,
+                "Unvisited ViewCtrlArea returning 0 must remain 0 and leave mFar untouched");
 
-        // Heavy opening vista cap (6500.0F from CtrShadowMarginGate) must stay capped.
+        // Enter AreaA at summit (Z = -550), even while CtrShadowMarginGate caps mFar at 6500.0F.
         putFar(6500.0F);
-        st.r[14] = info.ViewCtrlAreaUpdateRetPc;
-        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
-                next == info.AreaObjIsInVolumeOrigPc &&
-                getFar() == 6500.0F &&
-                cheats.GetStats().VistaFarClipExpansions == 0U,
-                "Heavy-vista 6500.0F far plane must stay untouched");
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 24000.0F, -550.0F, 1U) == 1U &&
+                getFar() == 6500.0F,
+                "Entering ViewCtrlArea must return 1 and leave 6500.0F far plane untouched");
 
-        // Disabled widescreen frustum (stock 2000.0F) must stay untouched.
-        putFar(2000.0F);
-        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
-                getFar() == 2000.0F &&
-                cheats.GetStats().VistaFarClipExpansions == 0U,
-                "Stock 2000.0F far plane must stay untouched");
+        // Step south past box lip (Z = +50, dz = 600 <= 1500) and Propeller-jump upward
+        // (Y = 25800, dy = +1800 <= +4500): AreaA stays sticky ON while unvisited AreaB stays OFF.
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 25800.0F, 50.0F, 0U) == 1U &&
+                cheats.GetStats().VistaViewCtrlStickyHolds == 1U &&
+                getFar() == 6500.0F,
+                "Propeller-jumping / stepping past box lip must hold entered ViewCtrlArea active");
+        Require(runViewCtrlCheck(kAreaB, 0.0F, 25800.0F, 50.0F, 0U) == 0U &&
+                cheats.GetStats().VistaViewCtrlStickyHolds == 1U,
+                "Unvisited sibling ViewCtrlArea must remain off while another area is sticky");
 
-        // Light course vista (13000.0F from CtrWidescreenFrustum) expands cleanly to 40000.0F.
-        putFar(13000.0F);
-        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
-                next == info.AreaObjIsInVolumeOrigPc &&
-                getFar() == Sm3dlCheats::kVistaFarClipDistance &&
-                cheats.GetStats().VistaFarClipExpansions == 1U,
-                "Light course 13000.0F far plane must expand to kVistaFarClipDistance");
+        // Dropping past downward margin (dy = -700 < -600) must evict AreaA and return 0.
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 23300.0F, -550.0F, 0U) == 0U &&
+                cheats.GetStats().VistaViewCtrlStickyHolds == 1U,
+                "Dropping below downward grace margin must evict sticky ViewCtrlArea");
+        // Once evicted, returning inside the old grace box with orig == 0 must stay 0 until re-entered.
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 24000.0F, -500.0F, 0U) == 0U,
+                "Evicted ViewCtrlArea must stay off until genuinely re-entered");
 
-        // Subsequent ViewCtrlArea checks in the same frame perform no redundant write.
-        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
-                getFar() == Sm3dlCheats::kVistaFarClipDistance &&
-                cheats.GetStats().VistaFarClipExpansions == 1U,
-                "Already-expanded mFar must not be rewritten on subsequent ViewCtrlAreas");
+        // Re-enter AreaA and verify horizontal grace eviction (> 1500) and upward cap (> +4500).
+        Require(runViewCtrlCheck(kAreaA, 100.0F, 1000.0F, 200.0F, 1U) == 1U,
+                "Re-entering AreaA must re-record anchor");
+        Require(runViewCtrlCheck(kAreaA, 1700.0F, 1000.0F, 200.0F, 0U) == 0U,
+                "Moving beyond horizontal grace radius (1600 > 1500) must evict AreaA");
+        Require(runViewCtrlCheck(kAreaA, 100.0F, 1000.0F, 200.0F, 1U) == 1U,
+                "Re-entering AreaA before upward cap test must succeed");
+        Require(runViewCtrlCheck(kAreaA, 100.0F, 5600.0F, 200.0F, 0U) == 0U,
+                "Rising beyond upward grace cap (+4600 > +4500) must evict AreaA");
 
-        // Savestate restore cleanly re-arms the hook on next Update().
+        // Stage transition (entering a new course) must clear all sticky ViewCtrlAreas.
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 1000.0F, 0.0F, 1U) == 1U,
+                "Re-entering AreaA before stage transition must record anchor");
+        constexpr uint32_t kStageNameKoopa = 0x09904000U;
+        sim.Mem.PutCString(kStageNameKoopa, "KoopaSecondStage");
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kStageNameKoopa);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 25);
+        Require(cheats.ObserveStageTransition(sim.Mem),
+                "Stage transition to KoopaSecondStage must be observed");
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 1000.0F, 0.0F, 0U) == 0U,
+                "Stage transition must clear prior stage sticky ViewCtrlAreas");
+
+        // Savestate restore clears sticky state and cleanly re-arms the hook on next Update().
+        Require(runViewCtrlCheck(kAreaA, 0.0F, 1000.0F, 0.0F, 1U) == 1U,
+                "Recording AreaA before NoteStateRestored must succeed");
         cheats.NoteStateRestored();
         Require(!cheats.GetStats().ViewCtrlAreaHookPatched,
                 "NoteStateRestored must clear ViewCtrlAreaHookPatched");
         cheats.Update(sim.Mem, offCfg);
         Require(cheats.GetStats().ViewCtrlAreaHookPatched &&
                 sim.Mem.GetU32(info.AreaObjIsInVolumeSlot) ==
-                    Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc,
-                "Update after NoteStateRestored must re-arm AreaObj::isInVolume hook");
+                    Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc &&
+                runViewCtrlCheck(kAreaA, 0.0F, 1000.0F, 0.0F, 0U) == 0U,
+                "Update after NoteStateRestored must re-arm hook with cleared sticky ViewCtrlAreas");
     }
 
     // 14. Boot & TitleStage virtual RomFS preload ordering, localized discovery, and caps.
@@ -2354,6 +2421,30 @@ int main() {
                 outFiles[2].Path == "LocalizedData/EuEnglish/LayoutData/Font.szs" &&
                 outFiles[4].Path == "StageData/TitleStageMap1.szs",
                 "Boot RomFS preload output paths and static payload sizes must match");
+    }
+
+    // 15. Boot prewarm HD texture seeds: unique hashes, valid PICA formats/dims,
+    //     within 64-entry blocking budget, and covers FileSelect / WorldMap / Binoculars.
+    {
+        Require(kSm3dlBootPrewarmTextures.size() == 48U &&
+                kSm3dlBootPrewarmTextures.size() <= 64U,
+                "kSm3dlBootPrewarmTextures must fit within 64-entry blocking boot budget");
+        std::unordered_set<uint64_t> seenHashes;
+        for (const auto& seed : kSm3dlBootPrewarmTextures) {
+            const bool pow2W = seed.Width != 0U && (seed.Width & (seed.Width - 1U)) == 0U;
+            const bool pow2H = seed.Height != 0U && (seed.Height & (seed.Height - 1U)) == 0U;
+            Require(seed.Hash != 0ULL && seed.UseNewHash && pow2W && pow2H &&
+                    seed.Width <= 1024U && seed.Height <= 1024U && seed.NativeFormat <= 13U,
+                    "Every boot prewarm seed must have valid non-zero hash, pow2 dims, and PICA format");
+            Require(seenHashes.insert(seed.Hash).second,
+                    "kSm3dlBootPrewarmTextures must not contain duplicate hashes");
+        }
+        Require(seenHashes.contains(0x5811254e7d4f5210ULL) && // FileSelect / TitleStart MyButtonBasic16x64
+                seenHashes.contains(0xd38d928bfc5344dfULL) && // WorldMap MyIconGoldFlag
+                seenHashes.contains(0x111d3258e1f6f1d2ULL) && // WorldMap MyMapPointBlue
+                seenHashes.contains(0xaaf562a971b86089ULL) && // ButtonItemStock MyItemFrame
+                seenHashes.contains(0x2f59a5d191b3c527ULL),   // Binoculars MYTelescopeArrow
+                "Boot prewarm seeds must include FileSelect, WorldMap, and Binoculars UI textures");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");
