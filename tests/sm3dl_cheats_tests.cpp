@@ -2434,8 +2434,9 @@ int main() {
             const bool pow2W = seed.Width != 0U && (seed.Width & (seed.Width - 1U)) == 0U;
             const bool pow2H = seed.Height != 0U && (seed.Height & (seed.Height - 1U)) == 0U;
             Require(seed.Hash != 0ULL && seed.UseNewHash && pow2W && pow2H &&
-                    seed.Width <= 1024U && seed.Height <= 1024U && seed.NativeFormat <= 13U,
-                    "Every boot prewarm seed must have valid non-zero hash, pow2 dims, and PICA format");
+                    seed.Width <= 1024U && seed.Height <= 1024U && seed.NativeFormat <= 13U &&
+                    seed.UiTexture && seed.Blocking,
+                    "Every boot prewarm seed must have valid non-zero hash, pow2 dims, PICA format, and UiTexture+Blocking flags");
             Require(seenHashes.insert(seed.Hash).second,
                     "kSm3dlBootPrewarmTextures must not contain duplicate hashes");
         }

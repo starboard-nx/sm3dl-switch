@@ -231,57 +231,57 @@ inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefau
 // FileSelect / WorldMap / Binoculars additions total ~839 KiB on disk).
 inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 48> kSm3dlBootPrewarmTextures{{
     // TitleStage, TitleLogo, MessageFont14, MarioFont32, PictureFont20, FileSelect A/B/C/Info
-    {0xc8ea95d872d389efULL, true, 64U, 128U, 11U},
-    {0xb6cbc001f4b0d184ULL, true, 64U, 128U, 11U},
-    {0x0e2ce0da9f407ae6ULL, true, 64U, 128U, 11U},
-    {0x21abcf916bcae8a5ULL, true, 64U, 128U, 11U},
-    {0x9ab6fcd4bab4d869ULL, true, 64U, 64U, 4U},
-    {0x8da5929531577accULL, true, 64U, 64U, 0U},
-    {0x22e0866d529a5e02ULL, true, 256U, 128U, 4U},
-    {0x115846a028a71f0aULL, true, 256U, 64U, 4U},
-    {0x4a258bb0bc96a8bbULL, true, 128U, 64U, 0U},
-    {0x36034be5bfdfa094ULL, true, 256U, 128U, 0U},
-    {0x5855c3577b0aaa46ULL, true, 256U, 32U, 0U},
-    {0x6bc9f26549cb054bULL, true, 16U, 8U, 11U},
-    {0x6b21e851fd7e05abULL, true, 128U, 128U, 9U},
-    {0x63748a9d8c45099eULL, true, 128U, 128U, 9U},
-    {0xb0e5299b13441dfcULL, true, 128U, 128U, 9U},
-    {0x7fc4bc6cffb93654ULL, true, 128U, 128U, 9U},
-    {0x2134d8e34aeca271ULL, true, 128U, 128U, 9U},
-    {0x9d4be06d8b8c724cULL, true, 32U, 32U, 9U},
-    {0x894518a9f18fe0fbULL, true, 128U, 128U, 9U},
-    {0x3a26962361291953ULL, true, 16U, 32U, 9U},
-    {0x1011c9eff0b8ce30ULL, true, 32U, 32U, 9U},
-    {0xcbed62b2f03ed157ULL, true, 32U, 64U, 9U},
-    {0xe6c0fcfb8fedf7e9ULL, true, 32U, 32U, 9U},
-    {0x83c9bf0261b1211aULL, true, 16U, 64U, 9U},
-    {0x5481fdbe1e4a128dULL, true, 32U, 32U, 11U},
-    {0x6e3c61409df9ac13ULL, true, 32U, 32U, 11U},
-    {0xa7407c0c1f31f5edULL, true, 32U, 256U, 4U},
-    {0xb48a276bbe9074b6ULL, true, 32U, 256U, 4U},
-    {0xecf326fa9f0bb6a9ULL, true, 32U, 32U, 9U},
-    {0xaa89ed9167aebe1cULL, true, 32U, 256U, 4U},
-    {0xb93e0442b564a484ULL, true, 64U, 64U, 4U},
+    {0xc8ea95d872d389efULL, true, 64U, 128U, 11U, true, true},
+    {0xb6cbc001f4b0d184ULL, true, 64U, 128U, 11U, true, true},
+    {0x0e2ce0da9f407ae6ULL, true, 64U, 128U, 11U, true, true},
+    {0x21abcf916bcae8a5ULL, true, 64U, 128U, 11U, true, true},
+    {0x9ab6fcd4bab4d869ULL, true, 64U, 64U, 4U, true, true},
+    {0x8da5929531577accULL, true, 64U, 64U, 0U, true, true},
+    {0x22e0866d529a5e02ULL, true, 256U, 128U, 4U, true, true},
+    {0x115846a028a71f0aULL, true, 256U, 64U, 4U, true, true},
+    {0x4a258bb0bc96a8bbULL, true, 128U, 64U, 0U, true, true},
+    {0x36034be5bfdfa094ULL, true, 256U, 128U, 0U, true, true},
+    {0x5855c3577b0aaa46ULL, true, 256U, 32U, 0U, true, true},
+    {0x6bc9f26549cb054bULL, true, 16U, 8U, 11U, true, true},
+    {0x6b21e851fd7e05abULL, true, 128U, 128U, 9U, true, true},
+    {0x63748a9d8c45099eULL, true, 128U, 128U, 9U, true, true},
+    {0xb0e5299b13441dfcULL, true, 128U, 128U, 9U, true, true},
+    {0x7fc4bc6cffb93654ULL, true, 128U, 128U, 9U, true, true},
+    {0x2134d8e34aeca271ULL, true, 128U, 128U, 9U, true, true},
+    {0x9d4be06d8b8c724cULL, true, 32U, 32U, 9U, true, true},
+    {0x894518a9f18fe0fbULL, true, 128U, 128U, 9U, true, true},
+    {0x3a26962361291953ULL, true, 16U, 32U, 9U, true, true},
+    {0x1011c9eff0b8ce30ULL, true, 32U, 32U, 9U, true, true},
+    {0xcbed62b2f03ed157ULL, true, 32U, 64U, 9U, true, true},
+    {0xe6c0fcfb8fedf7e9ULL, true, 32U, 32U, 9U, true, true},
+    {0x83c9bf0261b1211aULL, true, 16U, 64U, 9U, true, true},
+    {0x5481fdbe1e4a128dULL, true, 32U, 32U, 11U, true, true},
+    {0x6e3c61409df9ac13ULL, true, 32U, 32U, 11U, true, true},
+    {0xa7407c0c1f31f5edULL, true, 32U, 256U, 4U, true, true},
+    {0xb48a276bbe9074b6ULL, true, 32U, 256U, 4U, true, true},
+    {0xecf326fa9f0bb6a9ULL, true, 32U, 32U, 9U, true, true},
+    {0xaa89ed9167aebe1cULL, true, 32U, 256U, 4U, true, true},
+    {0xb93e0442b564a484ULL, true, 64U, 64U, 4U, true, true},
     // FileSelect / TitleStart / FileInfo / PauseMenu UI buttons & MessageFont18 sheets
-    {0x5811254e7d4f5210ULL, true, 16U, 64U, 9U},   // MyButtonBasic16x64
-    {0xeb1f90d731a9df27ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0x284c0fe7f456e652ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet 0
-    {0x9b9443ef678860f1ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0x76f30968b9d51da8ULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0xdaddb9eb0edd35beULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0xd20e1b26a9cdd0ffULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0x4120550645efc43fULL, true, 64U, 64U, 11U},  // MessageFont18 sheet
-    {0xc33556383fc39a82ULL, true, 64U, 64U, 9U},   // TitleStart: MyGuideB
-    {0xd2ae87eb27b80ffaULL, true, 64U, 64U, 9U},   // TitleStart: MyStreetPassSettingIcon
+    {0x5811254e7d4f5210ULL, true, 16U, 64U, 9U, true, true},   // MyButtonBasic16x64
+    {0xeb1f90d731a9df27ULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0x284c0fe7f456e652ULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet 0
+    {0x9b9443ef678860f1ULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0x76f30968b9d51da8ULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0xdaddb9eb0edd35beULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0xd20e1b26a9cdd0ffULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0x4120550645efc43fULL, true, 64U, 64U, 11U, true, true},  // MessageFont18 sheet
+    {0xc33556383fc39a82ULL, true, 64U, 64U, 9U, true, true},   // TitleStart: MyGuideB
+    {0xd2ae87eb27b80ffaULL, true, 64U, 64U, 9U, true, true},   // TitleStart: MyStreetPassSettingIcon
     // World Map (CourseSelectFrame / CourseSelectMap / ButtonLuigi / GuideView3D / ButtonItemStock)
-    {0xd38d928bfc5344dfULL, true, 32U, 32U, 4U},   // CourseSelectFrame: MyIconGoldFlag
-    {0x111d3258e1f6f1d2ULL, true, 64U, 64U, 4U},   // CourseSelectMap: MyMapPointBlue
-    {0x68a968a1d7ab0902ULL, true, 64U, 64U, 4U},   // CourseSelectMap node
-    {0x7fc831b513cd1b92ULL, true, 32U, 64U, 9U},   // ButtonLuigi / TitleStart: MyCameraButtonBasic32x64
-    {0xf0e0213def4d97faULL, true, 32U, 32U, 5U},   // GuideView3D: MyGuideViewIcon
-    {0xaaf562a971b86089ULL, true, 64U, 128U, 9U},  // ButtonItemStock: MyItemFrame
+    {0xd38d928bfc5344dfULL, true, 32U, 32U, 4U, true, true},   // CourseSelectFrame: MyIconGoldFlag
+    {0x111d3258e1f6f1d2ULL, true, 64U, 64U, 4U, true, true},   // CourseSelectMap: MyMapPointBlue
+    {0x68a968a1d7ab0902ULL, true, 64U, 64U, 4U, true, true},   // CourseSelectMap node
+    {0x7fc831b513cd1b92ULL, true, 32U, 64U, 9U, true, true},   // ButtonLuigi / TitleStart: MyCameraButtonBasic32x64
+    {0xf0e0213def4d97faULL, true, 32U, 32U, 5U, true, true},   // GuideView3D: MyGuideViewIcon
+    {0xaaf562a971b86089ULL, true, 64U, 128U, 9U, true, true},  // ButtonItemStock: MyItemFrame
     // Binoculars (GameTelescopeArrow)
-    {0x2f59a5d191b3c527ULL, true, 64U, 32U, 9U},   // GameTelescopeArrow: MYTelescopeArrow
+    {0x2f59a5d191b3c527ULL, true, 64U, 32U, 9U, true, true},   // GameTelescopeArrow: MYTelescopeArrow
 }};
 
 static_assert([]() constexpr {
@@ -293,7 +293,8 @@ static_assert([]() constexpr {
     };
     for (size_t i = 0; i < kSm3dlBootPrewarmTextures.size(); ++i) {
         const auto& e = kSm3dlBootPrewarmTextures[i];
-        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U) {
+        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U ||
+            !e.UiTexture || !e.Blocking) {
             return false;
         }
         for (size_t j = i + 1U; j < kSm3dlBootPrewarmTextures.size(); ++j) {
@@ -401,6 +402,8 @@ static_assert([]() constexpr {
     hooks.Settings.TranslateText = &TranslateSm3dlUiText;
     hooks.Cheats = WithSm3dlCoop(MakeSm3dlCheatsProvider());
     hooks.NativeOverlay = MakeSm3dlCoopOverlayProvider();
+    hooks.CutsceneSkip.HiddenUntilPressed = true;
+    hooks.CutsceneSkip.AccentRgba32 = StarboardCtr::kCutsceneSkipAccentWarmGold;
     hooks.DspHaptics = kSm3dlDspHaptics;
     hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;
