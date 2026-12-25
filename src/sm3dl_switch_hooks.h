@@ -211,6 +211,13 @@ static_assert([]() constexpr {
     return true;
 }(), "kSm3dlDspMusicWaveHashes must be strictly sorted ascending");
 
+// First-boot config/ files seeded only when missing so .nro-only OTA
+// upgraders receive SM3DL's calibrated defaults without overwriting user edits.
+// Must match kit/config-defaults/post_tune.
+inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 1> kSm3dlDefaultConfigFiles{{
+    {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.10 bloomth=0.75 gi=0.12\n"},
+}};
+
 [[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
     return IsSm3dlGameplayHapticsSuppressed();
 }
@@ -309,17 +316,10 @@ static_assert([]() constexpr {
     hooks.DspHaptics = kSm3dlDspHaptics;
     hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;
-    [](auto& h) noexcept {
-        if constexpr (requires { h.DefaultPostAoOff; }) {
-            h.DefaultPostAoOff = true;
-        }
-        if constexpr (requires { h.DefaultTitleLogoScale; }) {
-            h.DefaultTitleLogoScale = 0.75F;
-        }
-        if constexpr (requires { h.DefaultIntroCounterScale; }) {
-            h.DefaultIntroCounterScale = 0.80F;
-        }
-    }(hooks);
+    hooks.DefaultPostAoOff = true;
+    hooks.DefaultTitleLogoScale = 0.75F;
+    hooks.DefaultIntroCounterScale = 0.80F;
+    hooks.DefaultConfigFiles = kSm3dlDefaultConfigFiles;
     return hooks;
 }
 

@@ -69,6 +69,7 @@
 //
 // Unknown builds fail signature verification and are left untouched.
 
+#include "starboard_build_signature.h"
 #include "starboard_title_hooks.h"
 
 #include <algorithm>
@@ -602,6 +603,9 @@ class Sm3dlCheats {
             0x0032B5E0U,
         },
     }};
+
+    static_assert(StarboardCtr::ValidateBuildSignatureTable(kKnownBuilds, 1U, false),
+                  "kKnownBuilds signatures must be valid and pairwise distinct");
 
     struct StageInfo {
         bool InCourse = false;
@@ -2106,20 +2110,12 @@ class Sm3dlCheats {
 
     template <typename Memory>
     static const BuildInfo* FindMatchingBuild(Memory& memory) noexcept {
-        for (const auto& build : kKnownBuilds) {
-            bool matched = true;
-            for (const auto& [addr, expected] : build.Words) {
-                uint32_t actual = 0U;
-                if (!ReadU32(memory, addr, actual) || actual != expected) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) {
-                return &build;
-            }
-        }
-        return nullptr;
+        return StarboardCtr::ProbeBuildSignatures(
+                   [&memory](uint32_t addr, uint32_t& out) noexcept {
+                       return ReadU32(memory, addr, out);
+                   },
+                   kKnownBuilds)
+            .Build;
     }
 
     template <typename Memory>
@@ -2598,57 +2594,43 @@ class Sm3dlCheats {
     template <typename Memory>
     void PatchSlotIfMatched(Memory& memory, uint32_t slotAddr, uint32_t origPc, uint32_t hookPc,
                             bool wantHook, bool& patchedFlag) noexcept {
-        uint32_t cur = 0U;
-        if (!ReadU32(memory, slotAddr, cur) || (cur != origPc && cur != hookPc)) {
+        if (!memory.IsMapped(slotAddr, 4U)) {
             patchedFlag = false;
             return;
         }
-        const uint32_t wanted = wantHook ? hookPc : origPc;
-        if (cur != wanted) {
-            if (!WriteHostU32(memory, slotAddr, wanted)) {
-                return;
-            }
-            ++mStats.PatchWrites;
-        }
-        patchedFlag = wantHook;
+        (void)StarboardCtr::SyncVtableSlot(
+            memory, StarboardCtr::VtableSlotSpec{slotAddr, origPc, hookPc}, wantHook,
+            patchedFlag, &mStats.PatchWrites);
     }
 
     template <typename Memory>
     static bool ReadU32(Memory& memory, uint32_t addr, uint32_t& out) noexcept {
-        if (!memory.IsMapped(addr, 4U)) return false;
-        return memory.Read32(addr, &out);
+        return memory.IsMapped(addr, 4U) && memory.Read32(addr, &out);
     }
 
     template <typename Memory>
     static bool WriteHostU32(Memory& memory, uint32_t addr, uint32_t value) noexcept {
-        if (!memory.IsMapped(addr, 4U)) return false;
-        std::array<uint8_t, 4> bytes{};
-        std::memcpy(bytes.data(), &value, sizeof(value));
-        return memory.WriteHostBytes(addr, bytes);
+        return memory.IsMapped(addr, 4U) && StarboardCtr::WriteGuestU32Host(memory, addr, value);
     }
 
     template <typename Memory>
     static bool ReadS32(Memory& memory, uint32_t addr, int32_t& out) noexcept {
         uint32_t raw = 0U;
         if (!ReadU32(memory, addr, raw)) return false;
-        std::memcpy(&out, &raw, sizeof(out));
+        out = std::bit_cast<int32_t>(raw);
         return true;
     }
 
     template <typename Memory>
     static bool WriteS32(Memory& memory, uint32_t addr, int32_t value) noexcept {
-        if (!memory.IsMapped(addr, 4U)) return false;
-        std::array<uint8_t, 4> bytes{};
-        std::memcpy(bytes.data(), &value, sizeof(value));
-        return memory.WriteHostBytes(addr, bytes);
+        return WriteHostU32(memory, addr, std::bit_cast<uint32_t>(value));
     }
 
     template <typename Memory>
     static bool ReadS16(Memory& memory, uint32_t addr, int16_t& out) noexcept {
-        if (!memory.IsMapped(addr, 2U)) return false;
         uint16_t raw = 0U;
-        if (!memory.Read16(addr, &raw)) return false;
-        std::memcpy(&out, &raw, sizeof(out));
+        if (!memory.IsMapped(addr, 2U) || !memory.Read16(addr, &raw)) return false;
+        out = std::bit_cast<int16_t>(raw);
         return true;
     }
 
@@ -2656,7 +2638,7 @@ class Sm3dlCheats {
     static bool WriteS16(Memory& memory, uint32_t addr, int16_t value) noexcept {
         if (!memory.IsMapped(addr, 2U)) return false;
         std::array<uint8_t, 2> bytes{};
-        std::memcpy(bytes.data(), &value, sizeof(value));
+        StarboardCtr::WriteLe16(bytes.data(), std::bit_cast<uint16_t>(value));
         return memory.WriteHostBytes(addr, bytes);
     }
 
