@@ -182,6 +182,18 @@ class Sm3dlCheats {
     static constexpr uint32_t kCoinCollectKillPc = 0xFFFF029CU;
     static constexpr uint32_t kHookAnalogPlayerControlPc = 0xFFFF02A0U;
     static constexpr uint32_t kHookAnalogPostInputPc = 0xFFFF02A4U;
+    static constexpr uint32_t kHookViewCtrlAreaIsInVolumePc = 0xFFFF02A8U;
+
+    // Long-vista course far-clip expansion (applied inside ClippingDirector::execute
+    // -> ViewCtrlArea::update right after CtrWidescreenFrustum has written mFar).
+    // Only expands mFar when CtrWidescreenFrustum + CtrShadowMarginGate already
+    // granted the full >= 13,000-unit course far plane (leaving heavy opening vistas
+    // capped at 6,500 and disabled widescreen_frustum at 2,000 completely untouched).
+    static constexpr uint32_t kClippingDirectorJudgeOffset = 0x04U;
+    static constexpr uint32_t kClippingJudgeFrustumOffset = 0x00U;
+    static constexpr uint32_t kFrustumFarOffset = 0x58U;
+    static constexpr float kMinExpandedFarClip = 12900.0F;
+    static constexpr float kVistaFarClipDistance = 40000.0F;
 
     static constexpr uint32_t kStagePollIntervalTicks = 15U;
     static constexpr uint32_t kStageNameRingSlots = 8U;
@@ -314,6 +326,12 @@ class Sm3dlCheats {
         uint32_t PlayerControlOrigPc = 0U;
         uint32_t AnalogPostInputSlot = 0U;
         uint32_t AnalogPostInputOrigPc = 0U;
+        // AreaObj::vtable[3] (isInVolume) + exact return PCs from ViewCtrlArea::update
+        // and ClippingDirector::execute for long-vista course far-clip expansion.
+        uint32_t AreaObjIsInVolumeSlot = 0U;
+        uint32_t AreaObjIsInVolumeOrigPc = 0U;
+        uint32_t ViewCtrlAreaUpdateRetPc = 0U;
+        uint32_t ClippingDirectorAfterViewCtrlPc = 0U;
     };
 
     static constexpr std::array<BuildInfo, 3> kKnownBuilds{{
@@ -411,6 +429,10 @@ class Sm3dlCheats {
             0x00132704U, // PlayerActor::control
             0x003CF160U, // PlayerActor+0x98 vtable[7] (post-PlayerInput::update)
             0x0032CE0CU, // PlayerActor+0x98 vtable[7] original
+            0x003D7944U, // AreaObj::vtable[3] (isInVolume)
+            0x00337030U, // AreaObj::isInVolume
+            0x001C2B54U, // ViewCtrlArea::update return PC after isInAreaPos
+            0x001DC310U, // ClippingDirector::execute return PC after ViewCtrlArea::update
         },
         // North America v0.3.0 (CTR-P-AREE): code 8 bytes lower, identical globals/vtables.
         {
@@ -506,6 +528,10 @@ class Sm3dlCheats {
             0x001326FCU,
             0x003CF160U,
             0x0032CE04U,
+            0x003D7944U, // AreaObj::vtable[3] (isInVolume)
+            0x00337028U, // AreaObj::isInVolume (USA -8 delta)
+            0x001C2B4CU, // ViewCtrlArea::update return PC after isInAreaPos
+            0x001DC308U, // ClippingDirector::execute return PC after ViewCtrlArea::update
         },
         // Korea v0 (CTR-P-AREK), Taiwan v0 (CTR-P-AREW), and China v0 (CTR-N-JREC).
         {
@@ -601,6 +627,10 @@ class Sm3dlCheats {
             0x00132C7CU,
             0x003CE398U,
             0x0032B5E0U,
+            0U,
+            0U,
+            0U,
+            0U,
         },
     }};
 
@@ -630,6 +660,7 @@ class Sm3dlCheats {
         bool PropellerEquipHookPatched = false;
         bool InvincibleHookPatched = false;
         bool AnalogMovementHookPatched = false;
+        bool ViewCtrlAreaHookPatched = false;
         uint64_t LivesWrites = 0;
         uint64_t TimerWrites = 0;
         uint64_t TimerHideToggles = 0;
@@ -642,6 +673,7 @@ class Sm3dlCheats {
         uint64_t CustomSuperStarFallbacks = 0;
         uint64_t CustomPropellerDrops = 0;
         uint64_t StageTransitions = 0;
+        uint64_t VistaFarClipExpansions = 0;
     };
 
     [[nodiscard]] const Stats& GetStats() const noexcept { return mStats; }
@@ -668,7 +700,7 @@ class Sm3dlCheats {
 
     [[nodiscard]] bool HasPatchedHooks() const noexcept {
         return mStats.StageInitHookPatched || mStats.CoinCollectKillHookPatched ||
-               HasActiveGameplayHooks();
+               mStats.ViewCtrlAreaHookPatched || HasActiveGameplayHooks();
     }
 
     [[nodiscard]] bool HasActiveGameplayHooks() const noexcept {
@@ -709,6 +741,7 @@ class Sm3dlCheats {
         mStats.PropellerEquipHookPatched = false;
         mStats.InvincibleHookPatched = false;
         mStats.AnalogMovementHookPatched = false;
+        mStats.ViewCtrlAreaHookPatched = false;
         mBuild = nullptr;
         mLatchedTimerTicks = 0;
         mActiveReserveItem = 0U;
@@ -749,7 +782,7 @@ class Sm3dlCheats {
     }
 
     [[nodiscard]] bool HandlesPc(uint32_t pc) const noexcept {
-        return pc >= kStageInitPrePc && pc <= kHookAnalogPostInputPc && (pc & 3U) == 0U;
+        return pc >= kStageInitPrePc && pc <= kHookViewCtrlAreaIsInVolumePc && (pc & 3U) == 0U;
     }
 
     template <typename Memory>
@@ -805,7 +838,8 @@ class Sm3dlCheats {
             mIdleStagePollTicks = 0U;
         }
         if (!config.AnyEnabled() && !HasActiveGameplayHooks() && !mTimerRestorePending &&
-            mStats.StageInitHookPatched) {
+            mStats.StageInitHookPatched &&
+            (mBuild->AreaObjIsInVolumeSlot == 0U || mStats.ViewCtrlAreaHookPatched)) {
             if (stagePollDue) {
                 (void)ObserveStageTransition(memory);
             }
@@ -1009,6 +1043,48 @@ class Sm3dlCheats {
             if (nextPc != nullptr) *nextPc = target;
             return true;
         };
+
+        // --- AreaObj::isInVolume (long-vista course far-clip expansion) ---
+        // Vertical/long-vista courses such as ProperaBlockStage rely on ViewCtrlArea
+        // boxes to keep distant platforms (14,000..25,700 units away) visible past
+        // the stock 2,000-unit CPU far plane. Propeller-jumping vertically exits a
+        // ViewCtrlArea box and drops actors back to CtrWidescreenFrustum's 13,000-unit
+        // far plane, popping them out on a single frame. When invoked inside
+        // ClippingDirector::execute -> ViewCtrlArea::update and CtrShadowMarginGate
+        // already granted the full >= 13,000-unit far plane (leaving heavy opening
+        // vistas capped at 6,500 untouched), raise mFrustum->mFar to 40,000 units
+        // right before ClippingActorHolder / ClippingGroupHolder culling.
+        if (pc == kHookViewCtrlAreaIsInVolumePc) {
+            const uint32_t sp = state.r[13];
+            if (state.r[14] == mBuild->ViewCtrlAreaUpdateRetPc &&
+                sp >= 0x00100000U && (sp & 3U) == 0U) {
+                uint32_t clipDirector = 0U;
+                uint32_t callerLr = 0U;
+                if (ReadU32(memory, sp + 0x00U, clipDirector) &&
+                    ReadU32(memory, sp + 0x14U, callerLr) &&
+                    callerLr == mBuild->ClippingDirectorAfterViewCtrlPc &&
+                    IsValidHeapPtr(clipDirector)) {
+                    uint32_t clipJudge = 0U;
+                    uint32_t frustum = 0U;
+                    uint32_t farBits = 0U;
+                    if (ReadU32(memory, clipDirector + kClippingDirectorJudgeOffset, clipJudge) &&
+                        IsValidHeapPtr(clipJudge) &&
+                        ReadU32(memory, clipJudge + kClippingJudgeFrustumOffset, frustum) &&
+                        IsValidHeapPtr(frustum) &&
+                        ReadU32(memory, frustum + kFrustumFarOffset, farBits)) {
+                        const float curFar = std::bit_cast<float>(farBits);
+                        if (std::isfinite(curFar) &&
+                            curFar >= kMinExpandedFarClip &&
+                            curFar < kVistaFarClipDistance) {
+                            (void)memory.Write32(frustum + kFrustumFarOffset,
+                                                 std::bit_cast<uint32_t>(kVistaFarClipDistance));
+                            ++mStats.VistaFarClipExpansions;
+                        }
+                    }
+                }
+            }
+            return branchTo(mBuild->AreaObjIsInVolumeOrigPc);
+        }
 
         // --- CoinCollect::kill (repeat Star Medal HUD pulse notification) ---
         // Pure read-only inspection on Star Medal pickup (<= 3 times per course):
@@ -2538,6 +2614,14 @@ class Sm3dlCheats {
                            kStageInitPrePc, wantStageHook, mStats.StageInitHookPatched);
         PatchSlotIfMatched(memory, mBuild->CoinCollectKillSlot, mBuild->CoinCollectKillOrigPc,
                            kCoinCollectKillPc, wantStageHook, mStats.CoinCollectKillHookPatched);
+        if (mBuild->AreaObjIsInVolumeSlot != 0U) {
+            PatchSlotIfMatched(memory, mBuild->AreaObjIsInVolumeSlot,
+                               mBuild->AreaObjIsInVolumeOrigPc,
+                               kHookViewCtrlAreaIsInVolumePc, wantStageHook,
+                               mStats.ViewCtrlAreaHookPatched);
+        } else {
+            mStats.ViewCtrlAreaHookPatched = false;
+        }
         PatchSlotIfMatched(memory, mBuild->KinokoAppearFromStockSlot, mBuild->KinokoAppearFromStockPc,
                            kReserveDropPrePc, wantDropHook, mStats.ReserveDropHookPatched);
         PatchSlotIfMatched(memory, mBuild->CounterTimeLimitMovementSlot, mBuild->LayoutActorMovementPc,

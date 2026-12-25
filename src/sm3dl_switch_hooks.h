@@ -3,6 +3,7 @@
 // Super Mario 3D Land title hook registration for starboard-ctr.
 
 #include "ctr_title_profile.h"
+#include "sm3dl_boot_romfs.h"
 #include "sm3dl_cheats_entry.h"
 #include "sm3dl_coop_entry.h"
 #include "sm3dl_coop_overlay.h"
@@ -213,9 +214,50 @@ static_assert([]() constexpr {
 
 // First-boot config/ files seeded only when missing so .nro-only OTA
 // upgraders receive SM3DL's calibrated defaults without overwriting user edits.
-// Must match kit/config-defaults/post_tune.
-inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 1> kSm3dlDefaultConfigFiles{{
+// Must match kit/config-defaults/{deko3d_aniso,fxaa,post_ao,post_grade,post_tune}.
+inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefaultConfigFiles{{
+    {"deko3d_aniso", "4\n"},
+    {"fxaa", "0\n"},
+    {"post_ao", "0\n"},
+    {"post_grade", "1\n"},
     {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.10 bloomth=0.75 gi=0.12\n"},
+}};
+
+// Cold-boot TitleStage / UI / FileSelect HD texture-pack seeds (captured from
+// pack_boot_prewarm.txt) so first-boot texture-pack decoding runs during the
+// loading screen instead of stalling on the first visible TitleStage frame.
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 31> kSm3dlBootPrewarmTextures{{
+    {0xc8ea95d872d389efULL, true, 64U, 128U, 11U},
+    {0xb6cbc001f4b0d184ULL, true, 64U, 128U, 11U},
+    {0x0e2ce0da9f407ae6ULL, true, 64U, 128U, 11U},
+    {0x21abcf916bcae8a5ULL, true, 64U, 128U, 11U},
+    {0x9ab6fcd4bab4d869ULL, true, 64U, 64U, 4U},
+    {0x8da5929531577accULL, true, 64U, 64U, 0U},
+    {0x22e0866d529a5e02ULL, true, 256U, 128U, 4U},
+    {0x115846a028a71f0aULL, true, 256U, 64U, 4U},
+    {0x4a258bb0bc96a8bbULL, true, 128U, 64U, 0U},
+    {0x36034be5bfdfa094ULL, true, 256U, 128U, 0U},
+    {0x5855c3577b0aaa46ULL, true, 256U, 32U, 0U},
+    {0x6bc9f26549cb054bULL, true, 16U, 8U, 11U},
+    {0x6b21e851fd7e05abULL, true, 128U, 128U, 9U},
+    {0x63748a9d8c45099eULL, true, 128U, 128U, 9U},
+    {0xb0e5299b13441dfcULL, true, 128U, 128U, 9U},
+    {0x7fc4bc6cffb93654ULL, true, 128U, 128U, 9U},
+    {0x2134d8e34aeca271ULL, true, 128U, 128U, 9U},
+    {0x9d4be06d8b8c724cULL, true, 32U, 32U, 9U},
+    {0x894518a9f18fe0fbULL, true, 128U, 128U, 9U},
+    {0x3a26962361291953ULL, true, 16U, 32U, 9U},
+    {0x1011c9eff0b8ce30ULL, true, 32U, 32U, 9U},
+    {0xcbed62b2f03ed157ULL, true, 32U, 64U, 9U},
+    {0xe6c0fcfb8fedf7e9ULL, true, 32U, 32U, 9U},
+    {0x83c9bf0261b1211aULL, true, 16U, 64U, 9U},
+    {0x5481fdbe1e4a128dULL, true, 32U, 32U, 11U},
+    {0x6e3c61409df9ac13ULL, true, 32U, 32U, 11U},
+    {0xa7407c0c1f31f5edULL, true, 32U, 256U, 4U},
+    {0xb48a276bbe9074b6ULL, true, 32U, 256U, 4U},
+    {0xecf326fa9f0bb6a9ULL, true, 32U, 32U, 9U},
+    {0xaa89ed9167aebe1cULL, true, 32U, 256U, 4U},
+    {0xb93e0442b564a484ULL, true, 64U, 64U, 4U},
 }};
 
 [[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
@@ -319,6 +361,8 @@ inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 1> kSm3dlDefau
     hooks.DefaultPostAoOff = true;
     hooks.DefaultTitleLogoScale = 0.75F;
     hooks.DefaultIntroCounterScale = 0.80F;
+    hooks.BootPrewarmTextures = kSm3dlBootPrewarmTextures;
+    hooks.BuildVirtualRomFsFiles = &BuildSm3dlBootVirtualRomFsFiles;
     hooks.DefaultConfigFiles = kSm3dlDefaultConfigFiles;
     return hooks;
 }

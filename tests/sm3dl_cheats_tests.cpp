@@ -1,3 +1,4 @@
+#include "sm3dl_boot_romfs.h"
 #include "sm3dl_cheats.h"
 
 #include <cstdint>
@@ -168,6 +169,9 @@ struct SyntheticSm3dl {
         Mem.PutU32(build.ItemStockLayoutMovementSlot, build.LayoutActorMovementPc);
         Mem.PutU32(build.PlayerNoDamageIsNoDamageSlot, build.PlayerNoDamageIsNoDamageOrigPc);
         Mem.PutU32(build.CoinCollectKillSlot, build.CoinCollectKillOrigPc);
+        if (build.AreaObjIsInVolumeSlot != 0U) {
+            Mem.PutU32(build.AreaObjIsInVolumeSlot, build.AreaObjIsInVolumeOrigPc);
+        }
         const uint32_t app = 0x08100000U;
         const uint32_t a1 = 0x08200000U;
         const uint32_t a2 = 0x08300000U;
@@ -1901,7 +1905,8 @@ int main() {
                 cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc) &&
                 cheats.HandlesPc(Sm3dlCheats::kHookAnalogPlayerControlPc) &&
                 cheats.HandlesPc(Sm3dlCheats::kHookAnalogPostInputPc) &&
-                !cheats.HandlesPc(Sm3dlCheats::kHookAnalogPostInputPc + 4U) &&
+                cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc) &&
+                !cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc + 4U) &&
                 !cheats.HandlesPc(Sm3dlCheats::kCoinCollectKillPc + 1U) &&
                 sim.Mem.GetU32(info.CoinCollectKillSlot) == Sm3dlCheats::kCoinCollectKillPc,
                 "all-off boot must patch CoinCollectKillSlot without enabling active gameplay hooks");
@@ -2169,6 +2174,186 @@ int main() {
         Require(cheats.ExecuteHook(Sm3dlCheats::kHookAnalogPostInputPc, st, sim.Mem, &next) &&
                 getF32(kInput + 0x10U) == 1.0F && getF32(kInput + 0x18U) == 0.0F,
                 "Disabling AnalogMovement live must restore native 8-way snapping");
+    }
+
+    // 13. Long-vista far-clip expansion via AreaObj::isInVolume (ProperaBlockStage
+    //     Propeller-jump ViewCtrlArea exit pop-out fix) across EUR/JPN (0), USA (1),
+    //     and safe no-op on KOR/TWN/CHN (2).
+    for (size_t build = 0U; build < 3U; ++build) {
+        SyntheticSm3dl sim(build);
+        const auto& info = Sm3dlCheats::kKnownBuilds[build];
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig offCfg{};
+        cheats.Update(sim.Mem, offCfg);
+
+        if (build == 2U) {
+            Require(!cheats.GetStats().ViewCtrlAreaHookPatched &&
+                    info.AreaObjIsInVolumeSlot == 0U,
+                    "KOR/TWN/CHN must skip unverified AreaObj::isInVolume hook safely");
+            continue;
+        }
+
+        Require(cheats.GetStats().ViewCtrlAreaHookPatched &&
+                !cheats.HasActiveGameplayHooks() &&
+                cheats.HandlesPc(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc) &&
+                sim.Mem.GetU32(info.AreaObjIsInVolumeSlot) ==
+                    Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc,
+                "AreaObj::isInVolume hook must arm even when all cheats are off");
+
+        constexpr uint32_t kStack = 0x09900000U;
+        constexpr uint32_t kClipDirector = 0x09901000U;
+        constexpr uint32_t kClipJudge = 0x09901100U;
+        constexpr uint32_t kFrustum = 0x09901200U;
+        sim.Mem.MapRange(kStack, 0x100U);
+        sim.Mem.MapRange(kClipDirector, 0x40U);
+        sim.Mem.MapRange(kClipJudge, 0x40U);
+        sim.Mem.MapRange(kFrustum, 0x80U);
+        sim.Mem.PutU32(kStack + 0x00U, kClipDirector);
+        sim.Mem.PutU32(kStack + 0x14U, info.ClippingDirectorAfterViewCtrlPc);
+        sim.Mem.PutU32(kClipDirector + Sm3dlCheats::kClippingDirectorJudgeOffset, kClipJudge);
+        sim.Mem.PutU32(kClipJudge + Sm3dlCheats::kClippingJudgeFrustumOffset, kFrustum);
+
+        const auto putFar = [&](float v) {
+            sim.Mem.PutU32(kFrustum + Sm3dlCheats::kFrustumFarOffset,
+                           std::bit_cast<uint32_t>(v));
+        };
+        const auto getFar = [&]() {
+            return std::bit_cast<float>(
+                sim.Mem.GetU32(kFrustum + Sm3dlCheats::kFrustumFarOffset));
+        };
+
+        struct FakeState { std::array<uint32_t, 16> r{}; };
+        FakeState st{};
+        st.r[13] = kStack;
+        uint32_t next = 0U;
+
+        // Unrelated AreaObj::isInVolume caller (e.g. CameraArea / WaterArea) must leave mFar untouched.
+        putFar(13000.0F);
+        st.r[14] = 0x001A0000U;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                next == info.AreaObjIsInVolumeOrigPc &&
+                getFar() == 13000.0F &&
+                cheats.GetStats().VistaFarClipExpansions == 0U,
+                "Non-ViewCtrlArea caller must leave mFar untouched and tail-branch to orig");
+
+        // Heavy opening vista cap (6500.0F from CtrShadowMarginGate) must stay capped.
+        putFar(6500.0F);
+        st.r[14] = info.ViewCtrlAreaUpdateRetPc;
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                next == info.AreaObjIsInVolumeOrigPc &&
+                getFar() == 6500.0F &&
+                cheats.GetStats().VistaFarClipExpansions == 0U,
+                "Heavy-vista 6500.0F far plane must stay untouched");
+
+        // Disabled widescreen frustum (stock 2000.0F) must stay untouched.
+        putFar(2000.0F);
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                getFar() == 2000.0F &&
+                cheats.GetStats().VistaFarClipExpansions == 0U,
+                "Stock 2000.0F far plane must stay untouched");
+
+        // Light course vista (13000.0F from CtrWidescreenFrustum) expands cleanly to 40000.0F.
+        putFar(13000.0F);
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                next == info.AreaObjIsInVolumeOrigPc &&
+                getFar() == Sm3dlCheats::kVistaFarClipDistance &&
+                cheats.GetStats().VistaFarClipExpansions == 1U,
+                "Light course 13000.0F far plane must expand to kVistaFarClipDistance");
+
+        // Subsequent ViewCtrlArea checks in the same frame perform no redundant write.
+        Require(cheats.ExecuteHook(Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc, st, sim.Mem, &next) &&
+                getFar() == Sm3dlCheats::kVistaFarClipDistance &&
+                cheats.GetStats().VistaFarClipExpansions == 1U,
+                "Already-expanded mFar must not be rewritten on subsequent ViewCtrlAreas");
+
+        // Savestate restore cleanly re-arms the hook on next Update().
+        cheats.NoteStateRestored();
+        Require(!cheats.GetStats().ViewCtrlAreaHookPatched,
+                "NoteStateRestored must clear ViewCtrlAreaHookPatched");
+        cheats.Update(sim.Mem, offCfg);
+        Require(cheats.GetStats().ViewCtrlAreaHookPatched &&
+                sim.Mem.GetU32(info.AreaObjIsInVolumeSlot) ==
+                    Sm3dlCheats::kHookViewCtrlAreaIsInVolumePc,
+                "Update after NoteStateRestored must re-arm AreaObj::isInVolume hook");
+    }
+
+    // 14. Boot & TitleStage virtual RomFS preload ordering, localized discovery, and caps.
+    {
+        struct FakeRomFile {
+            uint64_t Offset = 0U;
+            std::vector<uint8_t> Bytes;
+        };
+        struct FakeRomCtx {
+            std::unordered_map<std::string, FakeRomFile> Files;
+            std::vector<uint64_t> ReadOffsets;
+        } ctx;
+
+        // Place files out of declaration order so we can assert strict ascending offset sweep.
+        ctx.Files["StageData/TitleStageMap1.szs"] = {0x90000U, {0x59, 0x61, 0x7A, 0x30}};
+        ctx.Files["LayoutData/TitleLogo.szs"] = {0x10000U, {0x11, 0x22, 0x33}};
+        ctx.Files["LayoutData/WipeFadeBlack.szs"] = {0x15000U, {0x66, 0x77}};
+        // Oversized layout album (> 32 KiB, not in explicit boot list) must be skipped.
+        ctx.Files["LayoutData/PhotoOpening.szs"] = {
+            0x18000U, std::vector<uint8_t>(48U * 1024U, 0x55U)};
+        ctx.Files["ObjectData/TitleField.szs"] = {0x40000U, {0xAA, 0xBB}};
+        ctx.Files["LocalizedData/EuEnglish/LayoutData/Font.szs"] = {0x20000U, {0x44, 0x55}};
+        // Oversized localized file (> 128 KiB) must be skipped cleanly.
+        ctx.Files["LocalizedData/EuEnglish/LayoutData/HugeUnused.szs"] = {
+            0x25000U, std::vector<uint8_t>(140U * 1024U, 0x77U)};
+
+        StarboardCtr::TitleRomFsReader reader{};
+        reader.Context = &ctx;
+        reader.LocateFile = [](void* raw, std::string_view path,
+                               uint64_t* outOff, uint64_t* outSz) -> bool {
+            auto* c = static_cast<FakeRomCtx*>(raw);
+            while (!path.empty() && path.front() == '/') path.remove_prefix(1U);
+            const auto it = c->Files.find(std::string(path));
+            if (it == c->Files.end()) return false;
+            *outOff = it->second.Offset;
+            *outSz = it->second.Bytes.size();
+            return true;
+        };
+        reader.ReadRange = [](void* raw, uint64_t absOff,
+                              std::span<uint8_t> dst) -> bool {
+            auto* c = static_cast<FakeRomCtx*>(raw);
+            c->ReadOffsets.push_back(absOff);
+            for (const auto& [k, f] : c->Files) {
+                if (f.Offset == absOff && f.Bytes.size() == dst.size()) {
+                    std::memcpy(dst.data(), f.Bytes.data(), dst.size());
+                    return true;
+                }
+            }
+            return false;
+        };
+        // Mirror CtrLayeredRomFs CollectBaseRomFsPaths: leading '/' on every emitted path.
+        reader.ListFiles = [](void* raw, std::string_view dirPrefix,
+                              std::vector<std::string>& outPaths) {
+            auto* c = static_cast<FakeRomCtx*>(raw);
+            for (const auto& [k, f] : c->Files) {
+                const std::string full = "/" + k;
+                if (dirPrefix.empty() || full.rfind(dirPrefix, 0U) == 0U) {
+                    outPaths.push_back(full);
+                }
+            }
+        };
+
+        std::vector<StarboardCtr::TitleVirtualRomFsFile> outFiles;
+        BuildSm3dlBootVirtualRomFsFiles(reader, outFiles);
+        Require(outFiles.size() == 5U,
+                "Boot RomFS preload must include valid boot/layout/localized files and skip oversized/missing");
+        Require(ctx.ReadOffsets.size() == 5U &&
+                ctx.ReadOffsets[0] == 0x10000U &&
+                ctx.ReadOffsets[1] == 0x15000U &&
+                ctx.ReadOffsets[2] == 0x20000U &&
+                ctx.ReadOffsets[3] == 0x40000U &&
+                ctx.ReadOffsets[4] == 0x90000U,
+                "Boot RomFS preload must sweep base RomFS in strictly ascending byte offset order");
+        Require(outFiles[0].Path == "LayoutData/TitleLogo.szs" &&
+                outFiles[0].StaticData.size() == 3U &&
+                outFiles[1].Path == "LayoutData/WipeFadeBlack.szs" &&
+                outFiles[2].Path == "LocalizedData/EuEnglish/LayoutData/Font.szs" &&
+                outFiles[4].Path == "StageData/TitleStageMap1.szs",
+                "Boot RomFS preload output paths and static payload sizes must match");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

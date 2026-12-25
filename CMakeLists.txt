@@ -7,7 +7,11 @@
 
 cmake_minimum_required(VERSION 3.26.0 FATAL_ERROR)
 
-project(Sm3dlSwitch VERSION 0.4.2 LANGUAGES C CXX)
+project(Sm3dlSwitch VERSION 0.4.3 LANGUAGES C CXX)
+
+# Auto-stamp `<VERSION>-dev.<5sha>` (<= 15 chars for Switch NACP, valid SemVer)
+# unless a release build explicitly passes -DSM3DL_SWITCH_NRO_VERSION=<ver>.
+include("${CMAKE_CURRENT_SOURCE_DIR}/deps/starboard-ctr/CMake/StarboardSwitchVersion.cmake")
 
 # Pin title identity & Switch metadata before loading Starboard CTR.
 set(STARBOARD_TITLE_NAME "Super Mario 3D Land" CACHE STRING "" FORCE)
