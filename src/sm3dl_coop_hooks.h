@@ -21,6 +21,31 @@ namespace sm3dl::coop {
 
 namespace sc = starboard::coop;
 
+// Where the bubbled character's feet go below the bubble's centre (Akokoo rc.9
+// item 5b). The model is placed at BubblePos - seat offset, so the seat offset
+// is the height of the character's visual middle above its feet in the bubble
+// pose. Mario's middle is the torso offset (84 big, 56 small). The tester saw
+// P2 Super Luigi sit slightly low in the sphere with that same value, so Luigi
+// is lifted by `luigiLift` (big) or `luigiMiniLift` (small): a smaller seat
+// offset places the model higher. Only the model placement uses this; touch
+// pops and revive targets keep the torso offset.
+[[nodiscard]] inline float BubbleSeatOffset(float torsoOffset, bool luigi, bool mini, float luigiLift,
+                                            float luigiMiniLift) noexcept {
+    if (!luigi) {
+        return torsoOffset;
+    }
+    const float lift = mini ? luigiMiniLift : luigiLift;
+    // Never move the feet above the bubble's centre, whatever the config says.
+    return std::clamp(torsoOffset - lift, 0.0F, torsoOffset * 2.0F);
+}
+
+// OnPlayerSeStartSe: scope P2's own startSe only when it is not already running
+// inside a P2 scope (P2's own update) and P2 is an active, separate player.
+[[nodiscard]] constexpr bool ShouldScopeP2PlayerSe(bool enabled, bool p2Active, uint32_t scopeDepth,
+                                                   uint32_t scopeTopId, uint32_t p2) noexcept {
+    return enabled && p2Active && p2 != 0U && !(scopeDepth != 0U && scopeTopId == p2);
+}
+
 static_assert(kCoopBuilds[0].LookAtCalcView.Original == kCoopBuilds[0].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[1].LookAtCalcView.Original == kCoopBuilds[1].LookAtCalcViewSub.Original);
 static_assert(kCoopBuilds[2].LookAtCalcView.Original == kCoopBuilds[2].LookAtCalcViewSub.Original);
@@ -62,6 +87,24 @@ enum class P2Character : uint8_t {
     Mario = 2,
 };
 
+// Touch pop test (Akokoo rc.9 item 5). The bubble pops when the jumping
+// partner's torso point (feet + ActorTorsoOffset: 84 big, 56 small) is within
+// `horizontalRadius` of the bubble's centre across the ground plane AND within
+// `verticalReach` of it vertically. Death and Rescue bubbles float centred 190
+// units above the partner's feet (+/-10 of bob), so requiring the torso within
+// `verticalReach` prevents small hops underneath a Death/Rescue bubble from
+// popping it while keeping generous side hits (104 units horizontally).
+[[nodiscard]] inline bool BubbleTouchesTorso(sc::Vec3 bubbleCenter, sc::Vec3 feet, float torsoOffset,
+                                             float horizontalRadius, float verticalReach) noexcept {
+    if (!(horizontalRadius > 0.0F) || !(verticalReach >= 0.0F)) {
+        return false;
+    }
+    const float dx = bubbleCenter.x - feet.x;
+    const float dz = bubbleCenter.z - feet.z;
+    const float dy = bubbleCenter.y - (feet.y + std::max(torsoOffset, 0.0F));
+    return dx * dx + dz * dz <= horizontalRadius * horizontalRadius && std::fabs(dy) <= verticalReach;
+}
+
 struct HookConfig {
     uint32_t PcBase = 0xFFFF0300U;        // co-op synthetic PC range (128 PCs)
     P2Character P2Char = P2Character::AutoPartner; // extensible for future playable models
@@ -85,7 +128,8 @@ struct HookConfig {
     float TouchPopDelaySeconds = 0.85F;   // shortest time before partner jumping into bubble pops it
     float BubbleHoverHeight = 190.0F;     // target Y above partner feet while floating
     float BubbleHoverSideOffset = -142.0F; // lateral offset along camera-right for manual bubble
-    float BubbleTouchRadius = 54.0F;      // partner torso distance to pop the floating bubble
+    float BubbleTouchRadius = 104.0F;     // horizontal reach from the bubble centre to the partner's torso
+    float BubbleTouchVerticalReach = 60.0F; // vertical reach from the bubble centre to the partner's torso
     float BubbleJumpMinRise = 72.0F;      // legacy rise threshold when PlayerProperty velocity is absent
     float BubbleGlideFactor = 0.17F;      // brisk 3D World exponential glide factor toward partner per step
     float BubbleMaxGlideSpeed = 135.0F;   // brisk max world units/step during smooth glide
@@ -132,6 +176,15 @@ struct HookConfig {
     // costs its life). Off: a load only finds Player 2 again.
     bool GuestMirror = true;
     sc::FramingParams Framing = kGameFraming;
+    // Akokoo rc.9 item 5b: Luigi (big / Mini) sits this much higher in the
+    // bubble than Mario (BubbleSeatOffset); model placement only.
+    // Calibrated across both curled manual-bubble and standing join-bubble
+    // Ryujinx captures: 10u (seatOffset=74) keeps Luigi's cap and boots
+    // cleanly centered inside the sphere without clipping the top rim.
+    float LuigiBubbleSeatLift = 10.0F;
+    float LuigiMiniBubbleSeatLift = 6.0F;
+    // Akokoo rc.9 item 6: P2's own player sounds start inside the P2 scope.
+    bool ScopeP2PlayerSe = true;
 };
 
 struct Port1Frame {
@@ -1627,6 +1680,13 @@ class CoopHooks {
         return IsActorMini(m, actor) ? 56.0F : 84.0F;
     }
 
+    template <typename Memory>
+    float ActorBubbleSeatOffset(Memory& m, uint32_t actor) const noexcept {
+        const bool luigi = (actor != 0U && actor == mP2) ? mP2Luigi : (actor != 0U && actor == mP1) ? mP1Luigi : false;
+        return BubbleSeatOffset(ActorTorsoOffset(m, actor), luigi, IsActorMini(m, actor),
+                                mConfig.LuigiBubbleSeatLift, mConfig.LuigiMiniBubbleSeatLift);
+    }
+
     [[nodiscard]] float LeadDuration() const noexcept {
         return mConfig.P1WarpLeadSteps > 0U
                    ? static_cast<float>(mConfig.P1WarpLeadSteps) * mConfig.GameStepSeconds
@@ -2392,12 +2452,23 @@ class CoopHooks {
                 mGoalCommitPending = true;
                 mGoalCommitTimeout = 15U;
                 sc::Vec3 commitPos = mGoalFirstPos;
+                sc::Vec3 poleBase = mGoalFirstPos;
                 if (const uint32_t poleT = TransAddr(m, mGoalPoleObj); poleT != 0U) {
                     const sc::Vec3 polePos = ReadVec(m, poleT);
+                    poleBase = polePos;
                     commitPos.x = polePos.x;
                     commitPos.z = polePos.z;
                 }
                 commitPos.y = mGoalBestY;
+                // Akokoo rc.9 Video 1: hand GoalPole commit to P1 whenever P1 is alive so
+                // CourseScene::NrvGoal celebrates P1 cleanly while P2 stands beside the base
+                // (never stuck clinging to the pole during "STAGE TERMINE !").
+                if (mGoalFirstActor == mP2 && mP1 != 0U && !mP1Bubbled && !IsActorDeadOrMissed(m, mP1)) {
+                    sc::Vec3 p2Celebrate = poleBase;
+                    p2Celebrate.x -= 96.0F;
+                    (void)SetPlayerPos(m, mP2, p2Celebrate, true);
+                    mGoalFirstActor = mP1;
+                }
                 (void)SetPlayerPos(m, mGoalFirstActor, commitPos, true);
                 WritePlayerVelocity(m, mGoalFirstActor, sc::Vec3{0.0F, -1.0F, 0.0F});
             } else {
@@ -2544,7 +2615,7 @@ class CoopHooks {
                         mBubbleRenderPosValid = true;
                         mBubbleAnchorP1Y = p2.y;
                         sc::Vec3 modelPos = mBubbleRenderPos;
-                        modelPos.y -= ActorTorsoOffset(m, mP1);
+                        modelPos.y -= ActorBubbleSeatOffset(m, mP1);
                         SyncActiveModelPos(m, mP1, modelPos);
                         if (const uint32_t mh = Word(m, mP1 + kPlayerModelHolder); mh != 0U) {
                             if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
@@ -2628,12 +2699,10 @@ class CoopHooks {
                     IsStateJump(m, Word(m, mP2 + kPlayerStateObject)) ||
                     (!p2Grounded && p2VelValid && p2Vel.y > 1.0F) ||
                     (!p2VelValid && (p2Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
-                if (p2Jumping) {
-                    sc::Vec3 p2Torso = p2Now;
-                    p2Torso.y += 55.0F;
-                    if (sc::Length(mBubbleRenderPos - p2Torso) <= mConfig.BubbleTouchRadius) {
-                        touchPop = true;
-                    }
+                if (p2Jumping &&
+                    BubbleTouchesTorso(mBubbleRenderPos, p2Now, ActorTorsoOffset(m, mP2),
+                                       mConfig.BubbleTouchRadius, mConfig.BubbleTouchVerticalReach)) {
+                    touchPop = true;
                 }
             }
             const uint32_t p1Pressed =
@@ -2645,7 +2714,7 @@ class CoopHooks {
                 const bool showBubbleModel = InActiveCoursePlayNerve(m) && mBubbleRenderPosValid;
                 if (showBubbleModel) {
                     sc::Vec3 modelPos = mBubbleRenderPos;
-                    modelPos.y -= ActorTorsoOffset(m, mP1);
+                    modelPos.y -= ActorBubbleSeatOffset(m, mP1);
                     SyncActiveModelPos(m, mP1, modelPos);
                     if (mModelHidden || IsActorModelHidden(m, mP1)) {
                         if (const uint32_t mh = Word(m, mP1 + kPlayerModelHolder); mh != 0U) {
@@ -2715,7 +2784,7 @@ class CoopHooks {
                         mBubbleRenderPosValid = true;
                         mBubbleAnchorP1Y = p1.y;
                         sc::Vec3 modelPos = mBubbleRenderPos;
-                        modelPos.y -= ActorTorsoOffset(m, mP2);
+                        modelPos.y -= ActorBubbleSeatOffset(m, mP2);
                         SyncActiveModelPos(m, mP2, modelPos);
                         if (const uint32_t mh = Word(m, mP2 + kPlayerModelHolder); mh != 0U) {
                             if (const uint32_t showFn = Virtual(m, mh, kModelHolderShowSlot); showFn != 0U) {
@@ -2800,12 +2869,10 @@ class CoopHooks {
                     IsStateJump(m, Word(m, mP1 + kPlayerStateObject)) ||
                     (!p1Grounded && p1VelValid && p1Vel.y > 1.0F) ||
                     (!p1VelValid && (p1Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
-                if (p1Jumping) {
-                    sc::Vec3 p1Torso = p1Now;
-                    p1Torso.y += 55.0F;
-                    if (sc::Length(mBubbleRenderPos - p1Torso) <= mConfig.BubbleTouchRadius) {
-                        touchPop = true;
-                    }
+                if (p1Jumping &&
+                    BubbleTouchesTorso(mBubbleRenderPos, p1Now, ActorTorsoOffset(m, mP1),
+                                       mConfig.BubbleTouchRadius, mConfig.BubbleTouchVerticalReach)) {
+                    touchPop = true;
                 }
             }
             const uint32_t pressed = Word(m, mShadow + kCtrlTrigger) & mConfig.ReviveButtons;
@@ -2823,7 +2890,7 @@ class CoopHooks {
                         mBubbleReason = BubbleReason::Rescue;
                     }
                     sc::Vec3 modelPos = mBubbleRenderPos;
-                    modelPos.y -= ActorTorsoOffset(m, mP2);
+                    modelPos.y -= ActorBubbleSeatOffset(m, mP2);
                     SyncActiveModelPos(m, mP2, modelPos);
                     if (mModelHidden || IsActorModelHidden(m, mP2)) {
                         if (const uint32_t mh = Word(m, mP2 + kPlayerModelHolder); mh != 0U) {
@@ -4085,7 +4152,7 @@ class CoopHooks {
     }
 
     template <typename Memory>
-    uint32_t ScopeP2(uint32_t* r, Memory& m, uint32_t original) noexcept {
+    uint32_t ScopeP2(uint32_t* r, Memory& m, uint32_t original, bool swapSaveCharacter = true) noexcept {
         const uint32_t arr = PadArray(m);
         const uint32_t app = App(m);
         const uint32_t holder = Word(m, mBuild->PlayerConstHolderPtr);
@@ -4097,7 +4164,7 @@ class CoopHooks {
                         Word(m, holder + kConstHolderActive)};
         }
         const World p2World{mShadow, mP2, mP2Luigi ? mBuild->LuigiConst : mBuild->MarioConst};
-        return EnterScope(r, m, mP2, p2World, original, false);
+        return EnterScope(r, m, mP2, p2World, original, false, swapSaveCharacter);
     }
 
     struct World {
@@ -4437,6 +4504,34 @@ class CoopHooks {
                     return r[14];
                 }
                 // Second player reached the pole during the grace window!
+                // Akokoo rc.9 Video 1: if P2 arrives while P1 is already on the pole,
+                // keep the highest Y (so P2's top-of-pole 1-UP counts!), place P2 beside
+                // the pole base un-bound, and commit P1 at that winning height so P2
+                // never stays stuck clinging to the pole during Course Clear.
+                if (sender == mP2 && mGoalFirstActor == mP1 && !mP1Bubbled &&
+                    !IsActorDeadOrMissed(m, mP1)) {
+                    const uint32_t sT = TransAddr(m, sender);
+                    const sc::Vec3 sPos = sT != 0U ? ReadVec(m, sT) : mGoalFirstPos;
+                    mGoalBestY = std::max(mGoalBestY, sPos.y);
+                    sc::Vec3 commitPos = mGoalFirstPos;
+                    if (const uint32_t poleT = TransAddr(m, self); poleT != 0U) {
+                        const sc::Vec3 polePos = ReadVec(m, poleT);
+                        commitPos.x = polePos.x;
+                        commitPos.z = polePos.z;
+                        sc::Vec3 p2Base = polePos;
+                        p2Base.x -= 96.0F;
+                        (void)SetPlayerPos(m, mP2, p2Base, true);
+                    }
+                    commitPos.y = mGoalBestY;
+                    (void)SetPlayerPos(m, mP1, commitPos, true);
+                    WritePlayerVelocity(m, mP1, sc::Vec3{0.0F, -1.0F, 0.0F});
+                    mGoalGraceActive = false;
+                    mGoalCommitPending = true;
+                    mGoalCommitTimeout = 15U;
+                    mGoalPoleObj = self;
+                    r[0] = 0U;
+                    return r[14];
+                }
                 if (msgId == kGrabMessageId) {
                     const uint32_t sT = TransAddr(m, sender);
                     sc::Vec3 sPos = sT != 0U ? ReadVec(m, sT) : mGoalFirstPos;
@@ -4479,10 +4574,37 @@ class CoopHooks {
                     r[0] = 0U;
                     return r[14];
                 }
+                if (sender == mP2 && mP1 != 0U && !mP1Bubbled && !IsActorDeadOrMissed(m, mP1)) {
+                    const sc::Vec3 sPos = sT != 0U ? ReadVec(m, sT) : sc::Vec3{};
+                    mGoalPoleObj = self;
+                    mGoalFirstActor = mP1;
+                    mGoalFirstPos = sPos;
+                    mGoalBestY = sPos.y;
+                    mGoalCommitPending = true;
+                    mGoalCommitTimeout = 15U;
+                    sc::Vec3 commitPos = sPos;
+                    if (const uint32_t poleT = TransAddr(m, self); poleT != 0U) {
+                        const sc::Vec3 polePos = ReadVec(m, poleT);
+                        commitPos.x = polePos.x;
+                        commitPos.z = polePos.z;
+                        sc::Vec3 p2Base = polePos;
+                        p2Base.x -= 96.0F;
+                        (void)SetPlayerPos(m, mP2, p2Base, true);
+                    }
+                    commitPos.y = mGoalBestY;
+                    (void)SetPlayerPos(m, mP1, commitPos, true);
+                    WritePlayerVelocity(m, mP1, sc::Vec3{0.0F, -1.0F, 0.0F});
+                    r[0] = 0U;
+                    return r[14];
+                }
                 mGoalPoleObj = self;
                 mGoalCommitted = true;
                 MarkNonWarpBind(sender, self);
             } else if (msgId == kGrabMessageId) {
+                if (mGoalCommitPending && sender != mGoalFirstActor) {
+                    r[0] = 0U;
+                    return r[14];
+                }
                 mGoalCommitPending = false;
                 mGoalCommitted = true;
                 mGoalPoleObj = self;
@@ -4490,7 +4612,8 @@ class CoopHooks {
             }
         }
         if (sender == mP2 && mShadow != 0U && mP2State == P2State::Active && mScope.TopId() != mP2) {
-            return ScopeP2(r, m, original);
+            // Never swap SaveFile::mIsLuigi inside GoalPole so top-left HUD stays P1's character.
+            return ScopeP2(r, m, original, /*swapSaveCharacter=*/false);
         }
         if (sender == mP1 && mScope.TopId() == mP2 && mP1World.Pad != 0U) {
             return EnterScope(r, m, mP1, mP1World, original, true);
@@ -4516,7 +4639,7 @@ class CoopHooks {
             MarkNonWarpBind(mP2, self);
             SyncGlobalPlayer(m);
             if (mScope.TopId() != mP2) {
-                return ScopeP2(r, m, original);
+                return ScopeP2(r, m, original, /*swapSaveCharacter=*/false);
             }
         } else if (binder == Word(m, mP1 + kPlayerBinder)) {
             MarkNonWarpBind(mP1, self);
@@ -4533,6 +4656,16 @@ class CoopHooks {
         }
         if (seKeeper == Word(m, mP2 + kPlayerSeKeeper)) {
             NotePlayerHapticActivity(2U);
+            // Akokoo rc.9 item 6: P1 as Small Mario pitched up P2 Super Luigi's voice.
+            // startSe (EU 0x326C30 / NA 0x326C28) forwards to the active PlayerModel's
+            // sound keeper (holder[+0x2C] model, +8) and any sound code that resolves
+            // the player from the global player sees P1 outside scoped calls. Starting
+            // P2's own sounds inside the P2 scope (global player, pad and PlayerConst =
+            // P2, restored on return) makes every figure read in that call P2's.
+            if (ShouldScopeP2PlayerSe(mConfig.ScopeP2PlayerSe, mP2State == P2State::Active,
+                                      mScope.Depth(), mScope.TopId(), mP2)) {
+                return ScopeP2(r, m, original);
+            }
         } else if (seKeeper == Word(m, mP1 + kPlayerSeKeeper)) {
             NotePlayerHapticActivity(1U);
         }
@@ -4880,7 +5013,7 @@ class CoopHooks {
 
     template <typename Memory>
     uint32_t EnterScope(uint32_t* r, Memory& m, uint32_t owner, const World& w, uint32_t original,
-                        bool forP1) noexcept {
+                        bool forP1, bool swapSaveCharacter = true) noexcept {
         const uint32_t arr = PadArray(m);
         const uint32_t app = App(m);
         const uint32_t holder = Word(m, mBuild->PlayerConstHolderPtr);
@@ -4901,7 +5034,7 @@ class CoopHooks {
         // so both brothers simultaneously use their own authentic animations and voices.
         if (mP1Luigi != mP2Luigi) {
             const bool wantLuigi = forP1 ? mP1Luigi : mP2Luigi;
-            if (mSaveFile != 0U) {
+            if (swapSaveCharacter && mSaveFile != 0U) {
                 uint32_t curFlagWord = 0U;
                 if (Read(m, mSaveFile + kSaveLuigiFlag, &curFlagWord)) {
                     swaps[swapCount++] = {mSaveFile + kSaveLuigiFlag,

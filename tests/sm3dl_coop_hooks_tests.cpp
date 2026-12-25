@@ -2148,8 +2148,8 @@ void TestGameScale(const co::CoopBuild& b) {
           Near(game.ReviveSideOffset, 0.0F) && Near(game.ReviveOffsetY, 24.0F) &&
           game.ReviveGraceSteps >= 8U && game.PlayerRadius >= 40.0F);
     CHECK(Near(game.BubbleHoverHeight, 190.0F) && Near(game.BubbleHoverSideOffset, -142.0F));
-    CHECK(Near(game.BubbleTouchRadius, 54.0F) && Near(game.TouchPopDelaySeconds, 0.85F) &&
-          Near(game.BubbleJumpMinRise, 72.0F));
+    CHECK(Near(game.BubbleTouchRadius, 104.0F) && Near(game.BubbleTouchVerticalReach, 60.0F) &&
+          Near(game.TouchPopDelaySeconds, 0.85F) && Near(game.BubbleJumpMinRise, 72.0F));
     CHECK(Near(game.MaxVerticalSep, 760.0F) && Near(game.SubAreaWarpDistance, 1200.0F) &&
           Near(game.P1WarpLeadSeconds, 3.5F) && Near(game.Framing.OffscreenGraceSeconds, 1.35F));
     CHECK(Near(game.PlayerBounceRadiusXZ, 46.0F));
@@ -2886,7 +2886,7 @@ void TestManualBubbleAndTouchPop(const co::CoopBuild& b) {
     const auto snap = r.H.HudSnapshot();
     CHECK(snap.InCourse && snap.CamValid && snap.BubblePosValid);
     CHECK(snap.BubblePos.y > snap.P1Pos.y + 180.0F);
-    // Jumping straight up at P1's standing spot (142 units away horizontally > 82 touch radius)
+    // Jumping straight up at P1's standing spot (142 units away horizontally > 104 touch radius)
     // does NOT accidentally pop the bubble; jumping toward the bubble DOES touch-pop!
     const sc::Vec3 p1Base = g.Pos(g.P1);
     g.M.SV(g.Trans(g.P1), {p1Base.x, p1Base.y + 95.0F, p1Base.z});
@@ -2899,6 +2899,143 @@ void TestManualBubbleAndTouchPop(const co::CoopBuild& b) {
     CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
     CHECK(r.H.Stats().TouchPops == 1U && r.H.Stats().Revived == 1U);
     CHECK(r.H.HudSnapshot().PopBurstSeq == 1U && Clean(g));
+}
+
+// Akokoo rc.9 item 5: the touch pop takes the partner's torso point (feet +
+// ActorTorsoOffset) within 104 units horizontally and 60 units vertically of
+// the bubble's centre, not one torso point within 54 units in 3D, and not the
+// whole feet-to-head segment (which popped Death/Rescue bubbles on any hop).
+void TestBubbleTouchesTorsoGeometry(const co::CoopBuild& /*b*/) {
+    const sc::Vec3 bubble{0.0F, 190.0F, 0.0F}; // Death/Rescue: centred 190 above the feet
+    // Visible touches the old 54-unit test missed.
+    CHECK(co::BubbleTouchesTorso(bubble, {90.0F, 135.0F, 0.0F}, 84.0F, 104.0F, 60.0F));   // side touch
+    CHECK(co::BubbleTouchesTorso(bubble, {60.0F, 120.0F, 60.0F}, 56.0F, 104.0F, 60.0F));  // small partner, diagonal
+    CHECK(co::BubbleTouchesTorso(bubble, {0.0F, 150.0F, 0.0F}, 84.0F, 104.0F, 60.0F));    // falling onto it
+    CHECK(co::BubbleTouchesTorso(bubble, {0.0F, 110.0F, 0.0F}, 84.0F, 104.0F, 60.0F));    // real jump into it
+    // Standing or hopping under a Death/Rescue bubble never pops it (the segment test did).
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 0.0F, 0.0F}, 84.0F, 104.0F, 60.0F));     // standing, big
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 0.0F, 0.0F}, 56.0F, 104.0F, 60.0F));     // standing, small
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 30.0F, 0.0F}, 84.0F, 104.0F, 60.0F));    // small hop, big
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 50.0F, 0.0F}, 56.0F, 104.0F, 60.0F));    // small hop, small
+    CHECK(!co::BubbleTouchesTorso({0.0F, 180.0F, 0.0F}, {0.0F, 30.0F, 0.0F}, 84.0F, 104.0F, 60.0F)); // bob low
+    // Still no pop from far away, from above, or with no reach.
+    CHECK(!co::BubbleTouchesTorso(bubble, {142.0F, 95.0F, 0.0F}, 84.0F, 104.0F, 60.0F));  // straight jump 142 away
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 300.0F, 0.0F}, 84.0F, 104.0F, 60.0F));   // torso 194 above centre
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 106.0F, 0.0F}, 84.0F, 0.0F, 60.0F));
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 106.0F, 0.0F}, 84.0F, 104.0F, -1.0F));
+    // Negative torso offsets collapse to the feet point.
+    CHECK(co::BubbleTouchesTorso(bubble, {0.0F, 150.0F, 0.0F}, -5.0F, 104.0F, 60.0F));
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 50.0F, 0.0F}, -5.0F, 104.0F, 60.0F));
+}
+
+// Fable review of rc.9 item 5, in the engine: under a Death bubble (centred
+// 190 above the partner's feet) a small hop that counts as a jump does NOT pop
+// it; a real jump that brings the torso to the bubble's centre DOES.
+void TestDeathBubbleSmallHopVersusRealJump(const co::CoopBuild& b) {
+    co::HookConfig cfg = ModelConfig();
+    cfg.BubbleJumpMinRise = 1.0F; // any rise counts as a jump: only the touch geometry decides
+    Rig r(b, cfg);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p2 = r.H.Player2();
+    CHECK(p2 != 0U && r.H.State() == co::P2State::Active);
+    const uint32_t holder = g.M.W(p2 + co::kPlayerStateHolder);
+    const uint32_t noDamage = g.M.W(holder + co::kStateHolderNoDamage);
+    const uint32_t figDir = g.Alloc(8U);
+    const uint32_t recvSensor = g.Alloc(16U);
+    g.M.S(holder + co::kStateHolderFigureDirector, figDir);
+    g.M.S(recvSensor + 4U, 1U);
+    g.M.S(figDir, co::kFigureMini);
+    g.M.S(noDamage + co::kNoDamageTimerOffset, 0U);
+    r.H.SetPlayer2TakesDamage(true);
+    {
+        uint32_t regs[16]{};
+        regs[0] = p2;
+        regs[1] = co::kMsgEnemyAttack;
+        regs[3] = recvSensor;
+        regs[14] = 0x00100500U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kV5Receive), regs, g.M, &next));
+        CHECK(next == 0x00100500U && regs[0] == 0U);
+    }
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Death);
+    g.Frames(40);
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+    const sc::Vec3 base = g.Pos(g.P1);
+    const sc::Vec3 bub = r.H.BubblePos();
+    CHECK(Near(bub.x, base.x, 1.0F) && Near(bub.z, base.z, 1.0F));
+    CHECK(bub.y > base.y + 180.0F && bub.y < base.y + 200.0F);
+    // Small hop (30 units): the old feet-to-head segment reached 198 here and popped it.
+    g.M.SV(g.Trans(g.P1), {base.x, base.y + 30.0F, base.z});
+    g.Frame();
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+    g.M.SV(g.Trans(g.P1), base);
+    g.Frames(2);
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+    // Real jump: the feet rise until the torso is at the bubble's centre.
+    const sc::Vec3 bub2 = r.H.BubblePos();
+    g.M.SV(g.Trans(g.P1), {base.x, bub2.y - 70.0F, base.z});
+    g.Frame();
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
+    CHECK(r.H.Stats().TouchPops == 1U && r.H.Stats().Revived == 1U);
+}
+
+// Akokoo rc.9 item 5, in the engine: a jump that passes 90 units beside the
+// bubble's centre (visibly through its side) pops it; before, it needed to be
+// within 54 units of the torso point.
+void TestTouchPopGenerousSideHit(const co::CoopBuild& b) {
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p2 = r.H.Player2();
+    CHECK(p2 != 0U && r.H.State() == co::P2State::Active);
+    r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F, true, true, true});
+    g.Frame();
+    CHECK(r.H.State() == co::P2State::Hidden);
+    r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+    g.Frames(40);
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+    const sc::Vec3 bub = r.H.BubblePos();
+    g.M.SV(g.Trans(g.P1), {bub.x + 90.0F, bub.y - 55.0F, bub.z});
+    g.Frame();
+    r.H.Update(g.M);
+    CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2));
+    CHECK(r.H.Stats().TouchPops == 1U && r.H.Stats().Revived == 1U && Clean(g));
+}
+
+// Akokoo rc.9 item 5b: Luigi's model sits higher in the bubble than Mario's
+// (calibrated 24u big / 15u Mini from live Ryujinx bubble capture); Mario
+// keeps the torso offset; the feet never rise above the centre.
+void TestBubbleSeatOffsetPerCharacter(const co::CoopBuild&) {
+    const co::HookConfig cfg{};
+    CHECK(co::BubbleSeatOffset(84.0F, false, false, cfg.LuigiBubbleSeatLift, cfg.LuigiMiniBubbleSeatLift) == 84.0F);
+    CHECK(co::BubbleSeatOffset(56.0F, false, true, cfg.LuigiBubbleSeatLift, cfg.LuigiMiniBubbleSeatLift) == 56.0F);
+    CHECK(co::BubbleSeatOffset(84.0F, true, false, cfg.LuigiBubbleSeatLift, cfg.LuigiMiniBubbleSeatLift) == 74.0F);
+    CHECK(co::BubbleSeatOffset(56.0F, true, true, cfg.LuigiBubbleSeatLift, cfg.LuigiMiniBubbleSeatLift) == 50.0F);
+    CHECK(co::BubbleSeatOffset(84.0F, true, false, 500.0F, 0.0F) == 0.0F);
+    CHECK(co::BubbleSeatOffset(84.0F, true, false, -500.0F, 0.0F) == 168.0F);
+    CHECK(co::BubbleSeatOffset(84.0F, true, false, 0.0F, 0.0F) == 84.0F);
+}
+
+// Akokoo rc.9 item 6: P2's startSe enters the P2 scope only when it is not
+// already inside it, P2 is active, and the switch is on.
+void TestScopeP2PlayerSeGate(const co::CoopBuild&) {
+    constexpr uint32_t p2 = 0x20001000U;
+    CHECK(co::HookConfig{}.ScopeP2PlayerSe);
+    CHECK(co::ShouldScopeP2PlayerSe(true, true, 0U, 0U, p2));
+    CHECK(co::ShouldScopeP2PlayerSe(true, true, 1U, 0x20002000U, p2)); // inside P1's scope
+    CHECK(!co::ShouldScopeP2PlayerSe(true, true, 1U, p2, p2));         // P2's own update
+    CHECK(!co::ShouldScopeP2PlayerSe(false, true, 0U, 0U, p2));
+    CHECK(!co::ShouldScopeP2PlayerSe(true, false, 0U, 0U, p2));
+    CHECK(!co::ShouldScopeP2PlayerSe(true, true, 0U, 0U, 0U));
 }
 
 void TestFatalEnemyHitInterceptAndRevive(const co::CoopBuild& b) {
@@ -5835,6 +5972,44 @@ void TestBuild6CoopFixes(const co::CoopBuild& b) {
         CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, pole}) == 1U);
         CHECK(Near(g.Pos(p1).y, 320.0F, 0.1F) && Clean(g));
     }
+    // 3b. Akokoo rc.9 Video 1: P1 grabs first at Y=120, P2 grabs ABOVE at Y=340 ->
+    //     P2 never binds/clings stuck to pole (lands beside pole base), P1 commits at
+    //     P2's winning height Y=340, and SaveFile::mIsLuigi never flips Mario -> Luigi.
+    {
+        co::HookConfig cfg = ModelConfig();
+        cfg.Framing.LeashDistance = 2300.0F;
+        cfg.MaxVerticalSep = 760.0F;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p1Binder = g.SceneAlloc(0x20U);
+        const uint32_t p2Binder = g.SceneAlloc(0x20U);
+        const uint32_t p1Sensor = g.SceneAlloc(0x40U);
+        const uint32_t p2Sensor = g.SceneAlloc(0x40U);
+        g.M.S(p1 + co::kPlayerBinder, p1Binder);
+        g.M.S(p2 + co::kPlayerBinder, p2Binder);
+        g.M.S(p1Sensor + co::kSensorHostActor, p1);
+        g.M.S(p2Sensor + co::kSensorHostActor, p2);
+        const uint32_t pole = g.MakeObject(b.GoalPoleReceiveMsg.Slot);
+        const uint32_t polePose = g.SceneAlloc(0x40U);
+        g.M.S(pole + co::kActorPoseKeeper, polePose);
+        g.M.SV(polePose + co::kPoseTrans, {500.0F, 0.0F, 0.0F});
+        g.M.SV(g.Trans(p1), {500.0F, 120.0F, 0.0F});
+        g.M.SV(g.Trans(p2), {420.0F, 0.0F, 0.0F});
+        // P1 grabs first -> opens grace window.
+        CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, pole}) == 0U);
+        g.Frames(5);
+        // P2 leaps higher (Y=340) -> returns 0 to P2 (never binds), moves P2 beside pole base,
+        // lifts P1 to Y=340, and P1 commits cleanly on the next grab message!
+        g.M.SV(g.Trans(p2), {500.0F, 340.0F, 0.0F});
+        CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p2Sensor, pole}) == 0U);
+        CHECK(Near(g.Pos(p2).x, 404.0F, 0.1F) && Near(g.Pos(p1).y, 340.0F, 0.1F));
+        CHECK(g.CallVirtual(pole, co::kVtReceiveMsg, {co::kGrabMessageId, p1Sensor, pole}) == 1U);
+        CHECK((g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU) == 0U && Clean(g));
+    }
 
     // 4. EU/NA-specific Build 6 hooks: Trampoline mutex + non-warp bind, Rope/TreeA receiveMsg scoping,
     //    Telescope SetCoopMotionOwnerPort, and PlayerSeStartSe persistent P2-only DSP haptic routing.
@@ -6111,6 +6286,9 @@ int main() {
         {"co-op off hands the camera back", TestCoopOffCamera},
         {"load with a scope open", TestLoadWithScopeOpen},
         {"manual bubble and touch-pop", TestManualBubbleAndTouchPop},
+        {"bubble touch geometry (torso window)", TestBubbleTouchesTorsoGeometry},
+        {"death bubble: small hop vs real jump", TestDeathBubbleSmallHopVersusRealJump},
+        {"touch-pop generous side hit", TestTouchPopGenerousSideHit},
         {"fatal enemy hit intercept and revive", TestFatalEnemyHitInterceptAndRevive},
         {"revive grace, blink visibility, and HUD refresh", TestReviveGraceBlinkVisibilityAndHudRefresh},
         {"smooth bubble glide and sub-area snap", TestSmoothBubbleGlideAndSubAreaSnap},
@@ -6142,6 +6320,8 @@ int main() {
          TestBuild6CoopFixes},
         {"Audit safety: null checks, deferred V8 category removal, and teardown pruning",
          TestAuditSafetyNullAndTeardownPruning},
+        {"bubble seat offset per character", TestBubbleSeatOffsetPerCharacter},
+        {"P2 player SE scope gate", TestScopeP2PlayerSeGate},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {

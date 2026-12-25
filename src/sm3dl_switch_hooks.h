@@ -309,6 +309,17 @@ static_assert([]() constexpr {
     hooks.DspHaptics = kSm3dlDspHaptics;
     hooks.IsGameplayHapticsSuppressed = &Sm3dlGameplayHapticsSuppressed;
     hooks.DspMusicWaveHashes = kSm3dlDspMusicWaveHashes;
+    [](auto& h) noexcept {
+        if constexpr (requires { h.DefaultPostAoOff; }) {
+            h.DefaultPostAoOff = true;
+        }
+        if constexpr (requires { h.DefaultTitleLogoScale; }) {
+            h.DefaultTitleLogoScale = 0.75F;
+        }
+        if constexpr (requires { h.DefaultIntroCounterScale; }) {
+            h.DefaultIntroCounterScale = 0.80F;
+        }
+    }(hooks);
     return hooks;
 }
 

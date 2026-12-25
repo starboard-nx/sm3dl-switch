@@ -41,9 +41,15 @@ float TitleOverlayVisualAlpha() noexcept { return 1.0F; }
 std::optional<TitleOverlayPixels> ReadTitleLayoutImage(std::string_view, std::string_view, uint32_t) {
     return std::nullopt;
 }
+#if defined(STARBOARD_CTR_HAS_TITLE_FONT_GLYPH_MATCH_SCALE)
+std::optional<TitleOverlayPixels> ReadTitleFontGlyph(std::string_view, std::string_view, uint32_t, uint32_t, bool) {
+    return std::nullopt;
+}
+#else
 std::optional<TitleOverlayPixels> ReadTitleFontGlyph(std::string_view, std::string_view, uint32_t, uint32_t) {
     return std::nullopt;
 }
+#endif
 void ReleaseTitleLayoutArchive() {}
 
 } // namespace StarboardCtr
@@ -483,39 +489,106 @@ int main() {
         Check(canvas.HasText("?"), "disconnected P2 renders '?' reconnect indicator");
     }
 
-    // 8. HandleCoopOverlayInput reports BottomLeftAvoidWidth = 210.0F across all scenes when
-    //    co-op is enabled so "Player 2 joined" toasts clear the FPS pill and Reserve Item HUD,
-    //    and 0.0F when hidden, blocked, in binoculars scope, or co-op disabled.
+    // 8. Co-op keeps toasts anchored flush bottom-left (BottomLeftAvoidWidth = 0)
+    //    and lifts the bottom-left toast stack cleanly above the in-course Reserve
+    //    Item ring during active gameplay (Akokoo rc.9 item 3 + Fable P2 review).
     {
+        const auto checkAvoidHeight = [](const auto& res, float expected, const char* msg) {
+            if constexpr (requires { res.BottomLeftAvoidHeight; }) {
+                Check(std::fabs(res.BottomLeftAvoidHeight - expected) < 1e-3F, msg);
+            } else {
+                (void)res;
+                (void)expected;
+                (void)msg;
+            }
+        };
         const auto activeSnap = MakeBaseSnapshot();
         StarboardCtr::TitleOverlayInput in{};
         const auto activeRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap);
-        Check(std::fabs(activeRes.BottomLeftAvoidWidth - 210.0F) < 1e-3F,
-              "active course overlay returns BottomLeftAvoidWidth = 210.0F");
+        Check(activeRes.BottomLeftAvoidWidth == 0.0F,
+              "active course overlay anchors toasts flush bottom-left (avoid width 0)");
         Check(std::fabs(activeRes.CourseLivesValueOffsetX - 21.5F) < 1e-3F,
               "active course overlay shifts Lives digits right by 21.5 3DS px for clean [P1][P2] x N spacing");
 
+        const float lift1x = Sm3dlSwitch::Sm3dlCoopToastBottomLeftLift720p(true, 1.0F);
+        const float lift125x = Sm3dlSwitch::Sm3dlCoopToastBottomLeftLift720p(true, 1.25F);
+        const float lift075x = Sm3dlSwitch::Sm3dlCoopToastBottomLeftLift720p(true, 0.75F);
+        Check(lift1x > 140.0F && lift1x < 160.0F,
+              "in-course bottom-left toast lift clears 1.0x Reserve Item ring top (~139 px) cleanly");
+        Check(lift125x > lift1x && lift075x < lift1x && lift075x > 115.0F,
+              "in-course bottom-left toast lift tracks HUD scale monotonically");
+        Check(Sm3dlSwitch::Sm3dlCoopToastBottomLeftLift720p(false, 1.0F) == 0.0F,
+              "no toast lift outside active course gameplay");
+        checkAvoidHeight(activeRes, lift1x, "active course sets BottomLeftAvoidHeight above Reserve Item ring");
+
         auto outCourse = activeSnap;
         outCourse.InCourse = false;
-        Check(std::fabs(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, outCourse).BottomLeftAvoidWidth - 210.0F) < 1e-3F,
-              "enabled co-op outside course (Title/World Map) still clears 210.0F for FPS pill");
+        const auto outRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, outCourse);
+        Check(outRes.BottomLeftAvoidWidth == 0.0F,
+              "enabled co-op outside course (Title/World Map) keeps toasts bottom-left");
+        checkAvoidHeight(outRes, 0.0F, "outside course uses normal bottom-left toast stack (lift 0)");
+
+        auto paused = activeSnap;
+        paused.InPause = true;
+        const auto pauseRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, paused);
+        Check(pauseRes.BottomLeftAvoidWidth == 0.0F, "paused course keeps BottomLeftAvoidWidth 0");
+        checkAvoidHeight(pauseRes, 0.0F, "paused course (Reserve Item ring hidden) keeps toast lift 0");
 
         auto disabled = activeSnap;
         disabled.Enabled = false;
         Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, disabled).BottomLeftAvoidWidth == 0.0F,
-              "disabled co-op clears BottomLeftAvoidWidth");
+              "disabled co-op keeps BottomLeftAvoidWidth 0");
 
         in.HideHud = true;
-        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
-              "HideHud clears BottomLeftAvoidWidth");
+        const auto hideRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap);
+        Check(hideRes.BottomLeftAvoidWidth == 0.0F, "HideHud keeps BottomLeftAvoidWidth 0");
+        checkAvoidHeight(hideRes, 0.0F, "HideHud clears BottomLeftAvoidHeight");
         in.HideHud = false;
         in.Blocked = true;
-        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
-              "Blocked menu clears BottomLeftAvoidWidth");
+        const auto blockedRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap);
+        Check(blockedRes.BottomLeftAvoidWidth == 0.0F, "Blocked menu keeps BottomLeftAvoidWidth 0");
+        checkAvoidHeight(blockedRes, 0.0F, "Blocked menu clears BottomLeftAvoidHeight");
         in.Blocked = false;
         in.ScopeHudHideProgress = 1.0F;
-        Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap).BottomLeftAvoidWidth == 0.0F,
-              "Binoculars scope hide clears BottomLeftAvoidWidth");
+        const auto scopeRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, activeSnap);
+        Check(scopeRes.BottomLeftAvoidWidth == 0.0F, "Binoculars scope keeps BottomLeftAvoidWidth 0");
+        checkAvoidHeight(scopeRes, 0.0F, "Binoculars scope clears BottomLeftAvoidHeight");
+    }
+
+    // 9. World Map 'x N' shift follows P2's measured head (Akokoo rc.9 item 4).
+    {
+        // P1's map icon: 0.70 x 25 upper px = 17.5 px of 240 rows; Luigi's head 0.92 wide.
+        const float frac = 17.5F / 240.0F;
+        const float shift = Sm3dlSwitch::Sm3dlCoopMapLivesValueShift(true, frac, 0.92F, 1.0F);
+        const float head = 17.5F * 0.903F;
+        Check(std::fabs(shift - (head * 0.92F + 1.0F)) < 1e-3F,
+              "map shift = P2 head width + its 1 px gap, so 'x N' keeps the game's gap after Luigi");
+        Check(shift < 21.5F - 4.0F && shift > 21.5F - 7.0F,
+              "map shift closes the excessive gap of the fixed 21.5");
+        Check(std::fabs(Sm3dlSwitch::Sm3dlCoopMapLivesValueShift(true, frac * 1.25F, 0.92F, 1.25F) -
+                        (17.5F * 1.25F * 0.903F * 0.92F + 1.0F) / 1.25F) < 1e-3F,
+              "map shift is divided by the HUD scale the composer multiplies back");
+        Check(Sm3dlSwitch::Sm3dlCoopMapLivesValueShift(false, frac, 0.92F, 1.0F) == 21.5F,
+              "no measured icon keeps 21.5");
+        Check(Sm3dlSwitch::Sm3dlCoopMapLivesValueShift(true, frac, 0.0F, 1.0F) == 21.5F,
+              "head not loaded keeps 21.5");
+        StarboardCtr::TitleOverlayInput in{};
+        in.LivesIconValid = true;
+        in.LivesIconHeightFrac = frac;
+        [](auto& inp) noexcept {
+            if constexpr (requires { inp.HudScale; }) {
+                inp.HudScale = 1.0F;
+            }
+        }(in);
+        auto map = MakeBaseSnapshot();
+        map.InCourse = false;
+        map.InMap = true;
+        Check(std::fabs(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, map, 0.92F).CourseLivesValueOffsetX -
+                        shift) < 1e-3F,
+              "map overlay result uses the measured shift");
+        Check(std::fabs(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, MakeBaseSnapshot(), 0.92F)
+                            .CourseLivesValueOffsetX - 21.5F) < 1e-3F,
+              "course keeps 21.5");
     }
 
     const auto overlayProvider = Sm3dlSwitch::MakeSm3dlCoopOverlayProvider();

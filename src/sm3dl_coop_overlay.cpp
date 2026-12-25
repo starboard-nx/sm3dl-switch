@@ -23,6 +23,7 @@
 
 #include "sm3dl_coop.h"
 #include "starboard_title_hooks.h"
+#include "ctr_single_screen_layout.h"
 
 #include <algorithm>
 #include <array>
@@ -525,7 +526,15 @@ struct CoopOverlayAssets {
             if (cancelled()) {
                 return out;
             }
-            auto marioHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'S', 256U);
+            const auto readMatchedGlyph = [&](uint32_t charCode) {
+#if defined(STARBOARD_CTR_HAS_TITLE_FONT_GLYPH_MATCH_SCALE)
+                return StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", charCode, 256U,
+                                                        /*matchGameSheetScale=*/true);
+#else
+                return StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", charCode, 256U);
+#endif
+            };
+            auto marioHead = readMatchedGlyph('S');
             if (!marioHead.has_value() || marioHead->Width == 0U || marioHead->Height == 0U) {
                 continue;
             }
@@ -533,7 +542,7 @@ struct CoopOverlayAssets {
             out.MarioHeadAspect = static_cast<float>(marioHead->Width) / static_cast<float>(std::max(1U, marioHead->Height));
             out.MarioHead = {std::move(marioHead->Rgba8), marioHead->Width, marioHead->Height};
             if (!cancelled()) {
-                if (auto luigiHead = StarboardCtr::ReadTitleFontGlyph(fontArchive, "PictureFont20.bcfnt", 'T', 256U);
+                if (auto luigiHead = readMatchedGlyph('T');
                     luigiHead.has_value() && luigiHead->Width > 0U && luigiHead->Height > 0U) {
                     StarboardCtr::TrimRgba8AlphaBounds(luigiHead->Rgba8, luigiHead->Width, luigiHead->Height, 12U, 2U);
                     out.LuigiHeadAspect = static_cast<float>(luigiHead->Width) / static_cast<float>(std::max(1U, luigiHead->Height));
@@ -967,7 +976,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
         // including Luigi's taller green cap and boots comfortably inside the rim.
         const float worldR = isSmall ? 104.0F : 136.0F;
         const float rawRadius = WorldRadiusToScreenPx(snap, worldR, proj.Depth, h);
-        baseR = std::clamp(rawRadius, 42.0F * s, 132.0F * s);
+        baseR = std::clamp(rawRadius, 42.0F * s, 152.0F * s);
     }
     // Playful Nintendo soap-bubble squash-and-stretch wobble.
     const float wobble = 0.030F * std::sin(static_cast<float>(seconds) * 4.8F);
@@ -1185,6 +1194,91 @@ void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop:
     }
 }
 
+// P2's partner head beside P1's lives icon: its height on the canvas from P1's
+// measured icon height (fraction of the picture height). In PictureFont20.bcfnt
+// both Mario ('S') and Luigi ('T') occupy 28 painted rows inside a 31-row glyph
+// cell (28 / 31 = 0.9032), so 0.903x matches the native painted head height 1:1
+// on both Course and World Map (Akokoo rc.9 item 4).
+[[nodiscard]] float DualLivesPartnerHeadHeightPx(float livesIconHeightFrac, float canvasHeight) noexcept {
+    const float s = canvasHeight / 720.0F;
+    return std::clamp(livesIconHeightFrac * canvasHeight * 0.903F, 24.0F * s, 76.0F * s);
+}
+
+template <typename InputT>
+[[nodiscard]] float ReadInputHudScale(const InputT& input) noexcept {
+    if constexpr (requires { input.HudScale; }) {
+        return input.HudScale;
+    } else {
+        (void)input;
+        return 1.0F;
+    }
+}
+
+template <typename ResultT>
+void SetBottomLeftAvoidHeightIfSupported(ResultT& res, float height720p) noexcept {
+    if constexpr (requires { res.BottomLeftAvoidHeight; }) {
+        res.BottomLeftAvoidHeight = height720p;
+    } else {
+        (void)res;
+        (void)height720p;
+    }
+}
+
+} // namespace
+
+// How far the World Map's 'x N' moves right while P2's head sits between it and
+// P1's head, in the 3DS pixels the composer multiplies by ClampCtrHudScale
+// (Akokoo rc.9 item 4). The head is drawn 3 px (720p) right of P1's icon, i.e.
+// 1 upper-screen pixel, and is heightPx * aspect wide; moving 'x N' by exactly
+// that keeps the game's own icon-to-'x' gap after Luigi. The fixed 21.5 of the
+// course left about 4 px (17 px at 1080p) too much on the map, where P1's icon
+// is 0.70x the 25 px upper glyph. 21.5 is kept when nothing was measured.
+float Sm3dlCoopMapLivesValueShift(bool iconValid, float livesIconHeightFrac, float headAspect,
+                                  float hudScale) noexcept {
+    constexpr float kFallback = 21.5F;
+    if (!iconValid || !(livesIconHeightFrac > 0.01F) || !(headAspect > 0.0F)) {
+        return kFallback;
+    }
+    // Upper-screen pixels: the canvas is the presented picture, 240 upper rows tall
+    // (a 720-row canvas is 3 canvas px per upper px).
+    const float headHeight = DualLivesPartnerHeadHeightPx(livesIconHeightFrac, 720.0F) / 3.0F;
+    const float aspect = std::clamp(headAspect, 0.55F, 1.8F);
+    const float presentedShift = headHeight * aspect + 1.0F;
+    return presentedShift / Sm3dlNativeGame::ClampCtrHudScale(hudScale);
+}
+
+// Bottom-left status toast vertical lift (logical 720p px) for active course
+// gameplay (Akokoo rc.9 item 3 + Fable P2 review). Keeps toasts flush bottom-left
+// (never shifted 210 px right into the screen) while clearing the in-course
+// Reserve Item ring cleanly: ring bottom margin is 14 3DS px and ring diameter
+// is 2 * 77 * 0.21 * ClampCtrHudScale(hudScale) 3DS px (3 px per 3DS px at 720p),
+// plus 10 px vertical breathing room.
+float Sm3dlCoopToastBottomLeftLift720p(bool inCourseHudVisible, float hudScale) noexcept {
+    if (!inCourseHudVisible) {
+        return 0.0F;
+    }
+    constexpr float kReserveBottomMargin3ds = 14.0F;
+    constexpr float kReserveDiameterAt1x3ds = 2.0F * 77.0F * 0.21F; // 32.34 3DS px
+    constexpr float kClearanceGap720p = 10.0F;
+    const float s = Sm3dlNativeGame::ClampCtrHudScale(hudScale);
+    const float ringTopFromBottom3ds = kReserveBottomMargin3ds + kReserveDiameterAt1x3ds * s;
+    return ringTopFromBottom3ds * 3.0F + kClearanceGap720p;
+}
+
+namespace {
+
+// On the World Map the 'x N' shift follows P2's measured head instead of 21.5.
+[[nodiscard]] TitleOverlayInputResult WithMapLivesValueShift(TitleOverlayInputResult res,
+                                                             const TitleOverlayInput& input,
+                                                             const sm3dl::coop::CoopHudSnapshot& snap,
+                                                             float partnerHeadAspect) noexcept {
+    if (res.CourseLivesValueOffsetX > 0.0F && !snap.InCourse && snap.InMap) {
+        res.CourseLivesValueOffsetX = Sm3dlCoopMapLivesValueShift(
+            input.LivesIconValid, input.LivesIconHeightFrac, partnerHeadAspect, ReadInputHudScale(input));
+    }
+    return res;
+}
+
 // Dual Mario + Luigi faces on the shared Lives HUD ([P1][P2] x N everywhere):
 // Uses the exact runtime-measured screen bounds of P1's rendered face icon on
 // Course, Pause, and World Map so P2's head matches P1's height pixel-for-pixel
@@ -1206,17 +1300,23 @@ void DrawDualLivesPartnerIcon(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
     const uint32_t headTex = snap.P2Luigi ? assets.LuigiHeadTex : assets.MarioHeadTex;
     const float headAspect = std::clamp(snap.P2Luigi ? assets.LuigiHeadAspect : assets.MarioHeadAspect,
                                         0.55F, 1.8F);
-    // 0.96x matches the painted Mario head pixel height 1:1 with zero vertical shift.
-    const float heightPx = std::clamp(rt.LivesIconHeightFrac * canvas.Height() * 0.96F, 24.0F * s, 76.0F * s);
+    // 0.903x matches PictureFont20's 28/31 painted-to-cell ratio 1:1 with zero vertical drift.
+    const float heightPx = DualLivesPartnerHeadHeightPx(rt.LivesIconHeightFrac, canvas.Height());
     const float halfW = heightPx * headAspect * 0.5F;
     const float cx = rt.LivesIconRightFrac * canvas.Width() + halfW + 3.0F * s;
-    const float cy = rt.LivesIconCenterYFrac * canvas.Height() - 96.0F * s * scopeEase;
+    // PictureFont20 cells are 31 rows tall with 2 empty rows above and 1 below
+    // painted heads (center offset +0.5/31); shift up by that fraction so the
+    // cropped partner head matches P1's painted baseline pixel-for-pixel.
+    const float cy = rt.LivesIconCenterYFrac * canvas.Height() - heightPx * (0.5F / 31.0F) -
+                     96.0F * s * scopeEase;
 
     if (headTex != 0U) {
-        const uint32_t shadowTint = ScaleRgba32Alpha(PackRgba32(24, 14, 6, 136), alphaScale);
+        // Match SM3DL's subtle native ShaMario shadow (slightly left-down, never
+        // extending a heavy brown shadow below the chin).
+        const uint32_t shadowTint = ScaleRgba32Alpha(PackRgba32(20, 12, 4, 110), alphaScale);
         const uint32_t faceTint =
             ScaleRgba32Alpha(sameChar ? PackRgba32(190, 228, 255, 255) : 0xFFFFFFFFU, alphaScale);
-        DrawHeadIconByHeight(canvas, headTex, headAspect, cx + 2.0F * s, cy + 2.5F * s, heightPx,
+        DrawHeadIconByHeight(canvas, headTex, headAspect, cx - 1.2F * s, cy + 1.0F * s, heightPx,
                              shadowTint);
         DrawHeadIconByHeight(canvas, headTex, headAspect, cx, cy, heightPx, faceTint);
     } else {
@@ -1326,12 +1426,15 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
     TitleOverlayInputResult res{};
     const float scopeProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
     const float upperFade = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
-    // Keep bottom-left co-op toasts ("Player 2 joined") clear of BOTH SM3DL's bottom-left
-    // Reserve Item ring AND the "60.0 FPS 16.7 ms" performance pill across all scenes.
-    if (!input.HideHud && !input.Blocked && upperFade < 0.99F && scopeProgress < 0.95F &&
-        snap.Enabled) {
-        res.BottomLeftAvoidWidth = 210.0F;
-    }
+    // Co-op toasts ("Player 2 joined", "controller disconnected") always anchor
+    // flush bottom-left (BottomLeftAvoidWidth stays 0, never pushed 210 px right).
+    // During active in-course gameplay where the bottom-left Reserve Item ring
+    // is visible, lift the bottom-left toast stack cleanly above the ring.
+    const bool courseReserveRingVisible =
+        snap.InCourse && !snap.InPause && !input.HideHud && !input.Blocked &&
+        upperFade < 0.99F && scopeProgress < 0.95F;
+    SetBottomLeftAvoidHeightIfSupported(
+        res, Sm3dlCoopToastBottomLeftLift720p(courseReserveRingVisible, ReadInputHudScale(input)));
     // Shift Lives value glyphs ('x N') right by +21.5 3DS px across Course,
     // Pause, and World Map while Player 2 is active so [P1][P2]  x N sit cleanly
     // side by side with crisp Nintendo spacing and zero crowding.
@@ -1358,7 +1461,10 @@ TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) n
     if (snap.Enabled) {
         rt.Assets.EnsureLoaded(/*synchronous=*/false);
     }
-    return ComputeCoopOverlayInputResult(input, snap);
+    const uint32_t headTex = snap.P2Luigi ? rt.Assets.LuigiHeadTex : rt.Assets.MarioHeadTex;
+    const float headAspect =
+        headTex != 0U ? (snap.P2Luigi ? rt.Assets.LuigiHeadAspect : rt.Assets.MarioHeadAspect) : 0.0F;
+    return WithMapLivesValueShift(ComputeCoopOverlayInputResult(input, snap), input, snap, headAspect);
 }
 
 bool IsCoopOverlayVisible() noexcept {
@@ -1432,8 +1538,8 @@ StarboardCtr::TitleNativeOverlayProvider MakeSm3dlCoopOverlayProvider() noexcept
 
 StarboardCtr::TitleOverlayInputResult EvaluateSm3dlCoopOverlayInputForTest(
     const StarboardCtr::TitleOverlayInput& input,
-    const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
-    return ComputeCoopOverlayInputResult(input, snap);
+    const sm3dl::coop::CoopHudSnapshot& snap, float partnerHeadAspect) noexcept {
+    return WithMapLivesValueShift(ComputeCoopOverlayInputResult(input, snap), input, snap, partnerHeadAspect);
 }
 
 void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
