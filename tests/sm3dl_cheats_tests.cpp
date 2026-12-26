@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -2491,6 +2492,407 @@ int main() {
         }
         Require(totalBudgetBytes > 0U && totalBudgetBytes <= kSm3dlBootPreloadMaxTotalBytes,
                 "Boot RomFS preload must strictly enforce the 24 MiB total RAM budget cap");
+
+        // 14b. RAM-tiered preload budget selection across Applet, Lean, Medium, and Full Switch RAM.
+        Require(kSm3dlRomFsPreloadBudgetAppletBytes == 16ULL * 1024ULL * 1024ULL &&
+                kSm3dlRomFsPreloadBudgetLeanBytes == 24ULL * 1024ULL * 1024ULL &&
+                kSm3dlRomFsPreloadBudgetMediumBytes == 48ULL * 1024ULL * 1024ULL &&
+                kSm3dlRomFsPreloadBudgetFullBytes == 128ULL * 1024ULL * 1024ULL,
+                "SM3DL RAM tier RomFS preload budgets must be 16 / 24 / 48 / 128 MiB");
+        Require(SelectSm3dlRomFsPreloadBudgetBytes(440ULL << 20, 380ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetAppletBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(767ULL << 20, 767ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetAppletBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(3285ULL << 20, 400ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetAppletBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(768ULL << 20, 768ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetLeanBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(1407ULL << 20, 1407ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetLeanBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(0U, 0U) ==
+                    kSm3dlRomFsPreloadBudgetLeanBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(1408ULL << 20, 1408ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetMediumBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(3285ULL << 20, 1536ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetMediumBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(2559ULL << 20, 2559ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetMediumBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(2560ULL << 20, 2560ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetFullBytes &&
+                SelectSm3dlRomFsPreloadBudgetBytes(3189ULL << 20, 3159ULL << 20) ==
+                    kSm3dlRomFsPreloadBudgetFullBytes,
+                "SelectSm3dlRomFsPreloadBudgetBytes must honor Applet/Lean/Medium/Full thresholds");
+
+        // Zero budget, null callbacks, and partial read failure handling.
+        {
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> emptyOut;
+            const auto zeroStats = BuildSm3dlBootVirtualRomFsFilesWithBudget(reader, emptyOut, 0U);
+            Require(emptyOut.empty() && zeroStats.FilesLoaded == 0U && zeroStats.BytesLoaded == 0U,
+                    "Zero budget must load 0 virtual RomFS files");
+
+            StarboardCtr::TitleRomFsReader nullReader{};
+            const auto nullStats = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                nullReader, emptyOut, kSm3dlRomFsPreloadBudgetFullBytes);
+            Require(emptyOut.empty() && nullStats.FilesLoaded == 0U,
+                    "Null LocateFile/ReadRange reader must return cleanly with 0 files");
+
+            StarboardCtr::TitleRomFsReader failOneReader = reader;
+            failOneReader.ReadRange = [](void* raw, uint64_t absOff,
+                                         std::span<uint8_t> dst) -> bool {
+                if (absOff == 0x10000U) {
+                    return false;
+                }
+                auto* c = static_cast<FakeRomCtx*>(raw);
+                for (const auto& [k, f] : c->Files) {
+                    if (f.Offset == absOff && f.Bytes.size() == dst.size()) {
+                        std::memcpy(dst.data(), f.Bytes.data(), dst.size());
+                        return true;
+                    }
+                }
+                return false;
+            };
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> partialOut;
+            const auto partialStats = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                failOneReader, partialOut, kSm3dlRomFsPreloadBudgetLeanBytes);
+            Require(partialStats.FilesFailedRead == 1U && partialStats.FilesLoaded == 12U &&
+                    partialOut.size() == 12U,
+                    "Single read failure must increment FilesFailedRead without aborting other files");
+        }
+
+        // Synthetic 4-tier scaling: Applet (16 MiB) keeps BCSAR + core boot; Lean (24 MiB) stops
+        // before Stage 3; Medium (48 MiB) adds Luigi, KoopaSecondStage, bosses & jingles;
+        // Full (128 MiB) catches remaining ObjectData while keeping looping BGM streams streamed.
+        {
+            FakeRomCtx tierCtx;
+            tierCtx.Files["SystemData/CreatorClassNameTable.szs"] = {0x01000U, {0x59, 0x61, 0x7A, 0x30}};
+            tierCtx.Files["StageData/TitleStageMap1.szs"] = {0x02000U, {0x01, 0x02, 0x03, 0x04}};
+            tierCtx.Files["StageData/KoopaSecondStageMap1.szs"] = {0x03000U, {0x11, 0x12, 0x13, 0x14}};
+            tierCtx.Files["ObjectData/Mario.szs"] = {
+                0x04000U, std::vector<uint8_t>(256U * 1024U, 0xAAU)};
+            tierCtx.Files["ObjectData/TitleField.szs"] = {
+                0x05000U, std::vector<uint8_t>(128U * 1024U, 0xABU)};
+            tierCtx.Files["ObjectData/Luigi.szs"] = {
+                0x06000U, std::vector<uint8_t>(256U * 1024U, 0xACU)};
+            tierCtx.Files["ObjectData/KoopaFake.szs"] = {
+                0x07000U, std::vector<uint8_t>(512U * 1024U, 0xADU)};
+            tierCtx.Files["ObjectData/Dossun.szs"] = {
+                0x08000U, std::vector<uint8_t>(256U * 1024U, 0xAEU)};
+            tierCtx.Files["ObjectData/MiscZebra.szs"] = {
+                0x09000U, std::vector<uint8_t>(1900U * 1024U, 0xAFU)};
+            tierCtx.Files["SoundData/RedPepperSound.bcsar"] = {
+                0x0A000U, std::vector<uint8_t>(15U * 1024U * 1024U, 0x5AU)};
+            tierCtx.Files["SoundData/stream/STM_BGM_GOAL_01.bcstm"] = {
+                0x0B000U, std::vector<uint8_t>(64U * 1024U, 0x6AU)};
+            tierCtx.Files["SoundData/stream/STM_BGM_BEACH.bcstm"] = {
+                0x0C000U, std::vector<uint8_t>(64U * 1024U, 0x7AU)};
+            // Large non-core actors fill Medium (48 MiB) so MiscZebra stays Full-only.
+            for (int i = 0; i < 20; ++i) {
+                tierCtx.Files["ObjectData/FortressFiller" + std::to_string(i) + ".szs"] = {
+                    static_cast<uint64_t>(0x10000U + i * 0x1000U),
+                    std::vector<uint8_t>(1800U * 1024U, static_cast<uint8_t>(0x30U + i))};
+            }
+
+            StarboardCtr::TitleRomFsReader tierReader = reader;
+            tierReader.Context = &tierCtx;
+            const auto hasPath = [](const std::vector<StarboardCtr::TitleVirtualRomFsFile>& files,
+                                    std::string_view p) {
+                for (const auto& vf : files) {
+                    if (vf.Path == p) return true;
+                }
+                return false;
+            };
+
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> appletOut;
+            const auto appletSt = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                tierReader, appletOut, kSm3dlRomFsPreloadBudgetAppletBytes);
+            Require(appletSt.BytesLoaded <= kSm3dlRomFsPreloadBudgetAppletBytes &&
+                    hasPath(appletOut, "SystemData/CreatorClassNameTable.szs") &&
+                    hasPath(appletOut, "SoundData/RedPepperSound.bcsar") &&
+                    !hasPath(appletOut, "ObjectData/Luigi.szs") &&
+                    !hasPath(appletOut, "SoundData/stream/STM_BGM_BEACH.bcstm"),
+                    "Applet 16 MiB tier must retain core boot + BCSAR and stay strictly <= 16 MiB");
+
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> leanOut;
+            const auto leanSt = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                tierReader, leanOut, kSm3dlRomFsPreloadBudgetLeanBytes);
+            Require(leanSt.BytesLoaded <= kSm3dlRomFsPreloadBudgetLeanBytes &&
+                    hasPath(leanOut, "ObjectData/TitleField.szs") &&
+                    !hasPath(leanOut, "ObjectData/Luigi.szs") &&
+                    !hasPath(leanOut, "ObjectData/KoopaFake.szs") &&
+                    !hasPath(leanOut, "StageData/KoopaSecondStageMap1.szs") &&
+                    !hasPath(leanOut, "SoundData/stream/STM_BGM_GOAL_01.bcstm"),
+                    "Lean 24 MiB tier must stay strictly scoped before Stage 3");
+
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> medOut;
+            const auto medSt = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                tierReader, medOut, kSm3dlRomFsPreloadBudgetMediumBytes);
+            Require(medSt.BytesLoaded <= kSm3dlRomFsPreloadBudgetMediumBytes &&
+                    hasPath(medOut, "ObjectData/Luigi.szs") &&
+                    hasPath(medOut, "ObjectData/KoopaFake.szs") &&
+                    hasPath(medOut, "ObjectData/Dossun.szs") &&
+                    hasPath(medOut, "StageData/KoopaSecondStageMap1.szs") &&
+                    !hasPath(medOut, "ObjectData/MiscZebra.szs") &&
+                    !hasPath(medOut, "SoundData/stream/STM_BGM_BEACH.bcstm"),
+                    "Medium 48 MiB tier must preload Luigi, Koopa/Dossun, and StageData while capping <= 48 MiB");
+
+            tierCtx.ReadOffsets.clear();
+            std::vector<StarboardCtr::TitleVirtualRomFsFile> fullOut;
+            const auto fullSt = BuildSm3dlBootVirtualRomFsFilesWithBudget(
+                tierReader, fullOut, kSm3dlRomFsPreloadBudgetFullBytes);
+            Require(fullSt.BytesLoaded <= kSm3dlRomFsPreloadBudgetFullBytes &&
+                    fullSt.FilesFailedRead == 0U &&
+                    hasPath(fullOut, "ObjectData/MiscZebra.szs") &&
+                    hasPath(fullOut, "SoundData/stream/STM_BGM_GOAL_01.bcstm") &&
+                    !hasPath(fullOut, "SoundData/stream/STM_BGM_BEACH.bcstm"),
+                    "Full 128 MiB tier must preload all remaining ObjectData + short jingles and keep looping BGM streamed");
+            for (const auto& vf : fullOut) {
+                const auto it = tierCtx.Files.find(vf.Path);
+                Require(it != tierCtx.Files.end() &&
+                        vf.VirtualSize == it->second.Bytes.size() &&
+                        vf.StaticData == it->second.Bytes,
+                        "Virtual RomFS files must preserve exact unmodified VirtualSize and StaticData");
+            }
+            for (size_t i = 1U; i < tierCtx.ReadOffsets.size(); ++i) {
+                Require(tierCtx.ReadOffsets[i - 1U] < tierCtx.ReadOffsets[i],
+                        "Full-tier preload must sweep RomFS in strictly ascending byte-offset order");
+            }
+        }
+
+        // 14c. Optional real romfs.bin verification (enabled when SM3DL_TEST_ROMFS_PATH is set):
+        //      parses the 3DS IVFC Level-3 RomFS directory tree, validates every explicit path
+        //      and prefix against real non-empty files, and exercises all 4 RAM tiers.
+        if (const char* romfsEnv = std::getenv("SM3DL_TEST_ROMFS_PATH");
+            romfsEnv != nullptr && romfsEnv[0] != '\0') {
+            std::ifstream f(romfsEnv, std::ios::binary);
+            Require(f.good(), "SM3DL_TEST_ROMFS_PATH must open cleanly when set");
+            if (f.good()) {
+                auto readLe32 = [](const uint8_t* p) noexcept -> uint32_t {
+                    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) |
+                           (static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
+                };
+                auto readLe64 = [&](const uint8_t* p) noexcept -> uint64_t {
+                    return static_cast<uint64_t>(readLe32(p)) |
+                           (static_cast<uint64_t>(readLe32(p + 4U)) << 32U);
+                };
+                uint8_t magic[4]{};
+                f.read(reinterpret_cast<char*>(magic), 4);
+                const uint64_t l3Base =
+                    (magic[0] == 'I' && magic[1] == 'V' && magic[2] == 'F' && magic[3] == 'C')
+                        ? 0x1000ULL
+                        : 0ULL;
+                uint8_t hdr[0x28]{};
+                f.seekg(static_cast<std::streamoff>(l3Base));
+                f.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
+                const uint32_t hdrLen = readLe32(hdr + 0x00U);
+                const uint32_t dirMetaOff = readLe32(hdr + 0x0CU);
+                const uint32_t dirMetaLen = readLe32(hdr + 0x10U);
+                const uint32_t fileMetaOff = readLe32(hdr + 0x1CU);
+                const uint32_t fileMetaLen = readLe32(hdr + 0x20U);
+                const uint32_t dataOff = readLe32(hdr + 0x24U);
+                Require(hdrLen == 0x28U && dirMetaLen > 0U && fileMetaLen > 0U,
+                        "Real SM3DL romfs.bin must have a valid Level-3 RomFS header");
+
+                std::vector<uint8_t> dirMeta(dirMetaLen);
+                std::vector<uint8_t> fileMeta(fileMetaLen);
+                f.seekg(static_cast<std::streamoff>(l3Base + dirMetaOff));
+                f.read(reinterpret_cast<char*>(dirMeta.data()), static_cast<std::streamsize>(dirMetaLen));
+                f.seekg(static_cast<std::streamoff>(l3Base + fileMetaOff));
+                f.read(reinterpret_cast<char*>(fileMeta.data()), static_cast<std::streamsize>(fileMetaLen));
+
+                struct RealRomFsIndex {
+                    std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> Extents;
+                    std::vector<uint64_t> ReadOffsets;
+                    bool VerifyRealBytes = false;
+                    std::ifstream* Stream = nullptr;
+                } realIdx;
+                realIdx.Stream = &f;
+
+                constexpr uint32_t kInvalidOff = 0xFFFFFFFFU;
+                auto walk = [&](auto& self, uint32_t off, const std::string& prefix) -> void {
+                    if (off + 24U > dirMeta.size()) return;
+                    const uint32_t childDir = readLe32(dirMeta.data() + off + 8U);
+                    const uint32_t childFile = readLe32(dirMeta.data() + off + 12U);
+                    const uint32_t nameLen = readLe32(dirMeta.data() + off + 20U);
+                    std::string name;
+                    for (uint32_t i = 0U; i + 1U < nameLen && off + 24U + i + 1U < dirMeta.size(); i += 2U) {
+                        name.push_back(static_cast<char>(dirMeta[off + 24U + i]));
+                    }
+                    const std::string cur = name.empty()
+                                                ? prefix
+                                                : (prefix.empty() ? name : (prefix + "/" + name));
+                    uint32_t foff = childFile;
+                    while (foff != kInvalidOff && foff + 32U <= fileMeta.size()) {
+                        const uint32_t fsib = readLe32(fileMeta.data() + foff + 4U);
+                        const uint64_t fdataOff = readLe64(fileMeta.data() + foff + 8U);
+                        const uint64_t fdataSz = readLe64(fileMeta.data() + foff + 16U);
+                        const uint32_t fnameLen = readLe32(fileMeta.data() + foff + 28U);
+                        std::string fname;
+                        for (uint32_t i = 0U; i + 1U < fnameLen && foff + 32U + i + 1U < fileMeta.size(); i += 2U) {
+                            fname.push_back(static_cast<char>(fileMeta[foff + 32U + i]));
+                        }
+                        const std::string fpath = cur.empty() ? fname : (cur + "/" + fname);
+                        realIdx.Extents.emplace(fpath, std::make_pair(l3Base + dataOff + fdataOff, fdataSz));
+                        foff = fsib;
+                    }
+                    uint32_t doff = childDir;
+                    while (doff != kInvalidOff && doff + 24U <= dirMeta.size()) {
+                        self(self, doff, cur);
+                        doff = readLe32(dirMeta.data() + doff + 4U);
+                    }
+                };
+                walk(walk, 0U, "");
+
+                const auto checkRealList = [&](const auto& list, const char* label) {
+                    for (std::string_view p : list) {
+                        const auto it = realIdx.Extents.find(std::string(p));
+                        if (it == realIdx.Extents.end() || it->second.second == 0U) {
+                            std::fprintf(stderr, "MISSING in real romfs.bin (%s): %.*s\n",
+                                         label, static_cast<int>(p.size()), p.data());
+                            ++gFailures;
+                        }
+                    }
+                };
+                checkRealList(kSm3dlAppletCoreRomFsPaths, "kSm3dlAppletCoreRomFsPaths");
+                checkRealList(kSm3dlTitleActorRomFsPaths, "kSm3dlTitleActorRomFsPaths");
+                checkRealList(kSm3dlBootPreloadLargeRomFsPaths, "kSm3dlBootPreloadLargeRomFsPaths");
+                checkRealList(kSm3dlBootPreloadSoundArchivePaths, "kSm3dlBootPreloadSoundArchivePaths");
+                checkRealList(kSm3dlBootPreloadCommonGameplayPaths, "kSm3dlBootPreloadCommonGameplayPaths");
+                checkRealList(kSm3dlCoopAndAnimRomFsPaths, "kSm3dlCoopAndAnimRomFsPaths");
+                checkRealList(kSm3dlExtraJingleStreamPaths, "kSm3dlExtraJingleStreamPaths");
+
+                for (std::string_view pref : kSm3dlHotObjectPrefixes) {
+                    const std::string_view relPref = pref.substr(1U);
+                    size_t hits = 0U;
+                    for (const auto& [path, ext] : realIdx.Extents) {
+                        if (path.starts_with(relPref) && ext.second > 0U) {
+                            ++hits;
+                        }
+                    }
+                    Require(hits > 0U, "Every SM3DL hot object prefix must match real non-empty files in romfs.bin");
+                }
+
+                size_t totalNonStreamFiles = 0U;
+                for (const auto& [path, ext] : realIdx.Extents) {
+                    if (!path.starts_with("SoundData/stream/") && ext.second > 0U) {
+                        ++totalNonStreamFiles;
+                    }
+                }
+
+                StarboardCtr::TitleRomFsReader realReader{};
+                realReader.Context = &realIdx;
+                realReader.LocateFile = [](void* raw, std::string_view path,
+                                           uint64_t* outOff, uint64_t* outSz) -> bool {
+                    auto* self = static_cast<RealRomFsIndex*>(raw);
+                    while (!path.empty() && path.front() == '/') path.remove_prefix(1U);
+                    const auto it = self->Extents.find(std::string(path));
+                    if (it == self->Extents.end()) return false;
+                    if (outOff != nullptr) *outOff = it->second.first;
+                    if (outSz != nullptr) *outSz = it->second.second;
+                    return true;
+                };
+                realReader.ReadRange = [](void* raw, uint64_t absOff,
+                                          std::span<uint8_t> dst) -> bool {
+                    auto* self = static_cast<RealRomFsIndex*>(raw);
+                    self->ReadOffsets.push_back(absOff);
+                    if (self->VerifyRealBytes) {
+                        self->Stream->seekg(static_cast<std::streamoff>(absOff));
+                        self->Stream->read(reinterpret_cast<char*>(dst.data()),
+                                           static_cast<std::streamsize>(dst.size()));
+                        return self->Stream->good();
+                    }
+                    return true;
+                };
+                realReader.ListFiles = [](void* raw, std::string_view dirPrefix,
+                                          std::vector<std::string>& outPaths) {
+                    auto* self = static_cast<RealRomFsIndex*>(raw);
+                    for (const auto& [path, ext] : self->Extents) {
+                        (void)ext;
+                        std::string full = "/" + path;
+                        if (dirPrefix.empty() || full.starts_with(dirPrefix)) {
+                            outPaths.push_back(std::move(full));
+                        }
+                    }
+                };
+
+                const std::array<uint64_t, 4U> tiers{{
+                    kSm3dlRomFsPreloadBudgetAppletBytes,
+                    kSm3dlRomFsPreloadBudgetLeanBytes,
+                    kSm3dlRomFsPreloadBudgetMediumBytes,
+                    kSm3dlRomFsPreloadBudgetFullBytes,
+                }};
+                const std::array<const char*, 4U> tierNames{{"Applet", "Lean", "Medium", "Full"}};
+                size_t prevLoaded = 0U;
+                uint64_t prevBytes = 0U;
+                for (size_t t = 0U; t < tiers.size(); ++t) {
+                    realIdx.ReadOffsets.clear();
+                    realIdx.VerifyRealBytes = (t == 0U);
+                    std::vector<StarboardCtr::TitleVirtualRomFsFile> out;
+                    const auto st = BuildSm3dlBootVirtualRomFsFilesWithBudget(realReader, out, tiers[t]);
+                    std::printf("SM3DL_REAL_ROMFS[%s]: files=%zu bytes=%llu (%.3f MiB / %.0f MiB) skipped=%zu\n",
+                                tierNames[t], st.FilesLoaded,
+                                static_cast<unsigned long long>(st.BytesLoaded),
+                                static_cast<double>(st.BytesLoaded) / (1024.0 * 1024.0),
+                                static_cast<double>(tiers[t]) / (1024.0 * 1024.0),
+                                st.FilesSkippedBudget);
+                    Require(st.FilesLoaded > prevLoaded && st.BytesLoaded > prevBytes &&
+                            st.BytesLoaded <= tiers[t] && st.FilesFailedRead == 0U,
+                            "Real SM3DL romfs.bin preload must scale monotonically within every RAM tier cap");
+                    for (size_t i = 1U; i < realIdx.ReadOffsets.size(); ++i) {
+                        Require(realIdx.ReadOffsets[i - 1U] < realIdx.ReadOffsets[i],
+                                "Real SM3DL romfs.bin preload must sweep strictly ascending byte offsets");
+                    }
+                    std::unordered_set<std::string_view> loadedSet;
+                    loadedSet.reserve(out.size() * 2U);
+                    for (const auto& vf : out) {
+                        loadedSet.insert(vf.Path);
+                    }
+                    if (t == 0U) {
+                        bool sawCsarMagic = false;
+                        bool sawTitleYaz0 = false;
+                        for (const auto& vf : out) {
+                            if (vf.Path == "SoundData/RedPepperSound.bcsar" &&
+                                vf.StaticData.size() >= 4U &&
+                                vf.StaticData[0] == 'C' && vf.StaticData[1] == 'S' &&
+                                vf.StaticData[2] == 'A' && vf.StaticData[3] == 'R') {
+                                sawCsarMagic = true;
+                            }
+                            if (vf.Path == "StageData/TitleStageMap1.szs" &&
+                                vf.StaticData.size() >= 4U &&
+                                vf.StaticData[0] == 'Y' && vf.StaticData[1] == 'a' &&
+                                vf.StaticData[2] == 'z' && vf.StaticData[3] == '0') {
+                                sawTitleYaz0 = true;
+                            }
+                        }
+                        Require(sawCsarMagic && sawTitleYaz0,
+                                "Real romfs.bin Applet preload must read valid CSAR and Yaz0 payloads");
+                    } else if (t == 1U) {
+                        Require(st.FilesLoaded == 222U &&
+                                st.BytesLoaded > 22ULL * 1024ULL * 1024ULL &&
+                                st.BytesLoaded < 23ULL * 1024ULL * 1024ULL,
+                                "Real romfs.bin Lean 24 MiB tier must preserve exact 222-file ~22.67 MiB set");
+                    } else if (t == 2U) {
+                        Require(loadedSet.contains("ObjectData/Luigi.szs") &&
+                                loadedSet.contains("ObjectData/KoopaFake.szs") &&
+                                loadedSet.contains("ObjectData/Dossun.szs") &&
+                                loadedSet.contains("StageData/KoopaSecondStageMap1.szs") &&
+                                !loadedSet.contains("SoundData/stream/STM_BGM_BEACH.bcstm"),
+                                "Real romfs.bin Medium 48 MiB tier must cover Luigi, KoopaSecondStage, bosses, and skip looping BGM");
+                    } else if (t == 3U) {
+                        size_t nonStreamLoaded = 0U;
+                        for (const auto& vf : out) {
+                            if (!vf.Path.starts_with("SoundData/stream/")) {
+                                ++nonStreamLoaded;
+                            }
+                        }
+                        Require(nonStreamLoaded == totalNonStreamFiles &&
+                                !loadedSet.contains("SoundData/stream/STM_BGM_BEACH.bcstm"),
+                                "Real romfs.bin Full 128 MiB tier must cover 100% of all non-stream files and leave looping BGM streamed");
+                    }
+                    prevLoaded = st.FilesLoaded;
+                    prevBytes = st.BytesLoaded;
+                }
+            }
+        }
     }
 
     // 15. Boot prewarm HD texture seeds: unique hashes, valid PICA formats/dims,
@@ -2536,6 +2938,54 @@ int main() {
                 seenHashes.contains(0xe789aed640a8496aULL) && // 5-Castle Lava001_dif
                 seenHashes.contains(0x87617ea9a9a6bcadULL),   // WorldMap BasicFloor001_dif
                 "Boot prewarm seeds must cover TitleLogo, FileSelect, WorldMap, Binoculars, TitleStage 3D, and Castle/Boss/Enemy textures");
+    }
+
+    // 16. SyncRuntimeHooks dirty-mask skip (zero redundant vtable reads in steady state)
+    //     and word-accelerated ReadGuestCString across aligned, unaligned, and page-edge strings.
+    {
+        SyntheticSm3dl sim(0U);
+        const auto& info = Sm3dlCheats::kKnownBuilds[0];
+        Sm3dlCheats cheats;
+        Sm3dlCheatConfig cfg{};
+        cfg.Invincible = true;
+        cheats.Update(sim.Mem, cfg);
+        Require(sim.Mem.GetU32(info.PlayerNoDamageIsNoDamageSlot) ==
+                    Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "Invincible hook armed before steady-state read check");
+
+        // Steady-state Update with unchanged hook desired mask must skip all mapped vtable slot reads.
+        const uint64_t readsBefore = sim.Mem.Reads;
+        const uint64_t writesBefore = sim.Mem.Writes;
+        cheats.Update(sim.Mem, cfg);
+        const uint64_t steadyReads = sim.Mem.Reads - readsBefore;
+        // Changing a hook-driving setting triggers SyncRuntimeHooks, reading all 12 mapped vtable slots.
+        Sm3dlCheatConfig toggleCfg = cfg;
+        toggleCfg.HideTimer = true;
+        const uint64_t readsBeforeToggle = sim.Mem.Reads;
+        cheats.Update(sim.Mem, toggleCfg);
+        const uint64_t toggleReads = sim.Mem.Reads - readsBeforeToggle;
+        Require(sim.Mem.Writes >= writesBefore && steadyReads <= 15U &&
+                    toggleReads >= steadyReads + 12U,
+                "Steady-state SyncRuntimeHooks must skip redundant vtable reads via dirty-mask");
+        cheats.Update(sim.Mem, cfg);
+
+        // NoteStateRestored must invalidate dirty-mask so a stale vtable slot is immediately repaired.
+        sim.Mem.PutU32(info.PlayerNoDamageIsNoDamageSlot, info.PlayerNoDamageIsNoDamageOrigPc);
+        cheats.NoteStateRestored();
+        cheats.Update(sim.Mem, cfg);
+        Require(sim.Mem.GetU32(info.PlayerNoDamageIsNoDamageSlot) ==
+                    Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "NoteStateRestored must re-arm SyncRuntimeHooks dirty-mask");
+
+        // Word-accelerated ReadGuestCString: unaligned +1/+2/+3 and right up to an unmapped page boundary.
+        constexpr uint32_t kEdgeBase = 0x09A00FF8U;
+        sim.Mem.MapRange(kEdgeBase, 8U); // 0x09A00FF8..0x09A00FFF mapped; 0x09A01000 unmapped!
+        sim.Mem.PutCString(kEdgeBase + 1U, "Bowser"); // 7 bytes including NUL at +1..+7 (ends exactly at 0x09A00FFF)
+        sim.Mem.PutU32(sim.SceneState + 0x20U, kEdgeBase + 1U);
+        sim.Mem.PutS32(sim.SceneState + 0x24U, 25);
+        Require(cheats.ObserveStageTransition(sim.Mem) &&
+                std::string_view(cheats.GetLastStageInfo().StageName.data()) == "Bowser",
+                "ReadGuestCString must safely read unaligned strings terminating at an unmapped page edge");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

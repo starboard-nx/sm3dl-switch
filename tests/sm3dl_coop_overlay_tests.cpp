@@ -91,6 +91,7 @@ struct RecordedCanvas final : StarboardCtr::TitleOverlayCanvas {
     std::vector<TextDraw> Texts;
     std::vector<CircleDraw> Circles;
     std::vector<ImageDraw> Images;
+    std::vector<char> DrawOrder; // 'I' = Image, 'T' = Text
     int RectCount = 0;
     int TriCount = 0;
 
@@ -98,6 +99,7 @@ struct RecordedCanvas final : StarboardCtr::TitleOverlayCanvas {
         Texts.clear();
         Circles.clear();
         Images.clear();
+        DrawOrder.clear();
         RectCount = 0;
         TriCount = 0;
     }
@@ -118,10 +120,12 @@ struct RecordedCanvas final : StarboardCtr::TitleOverlayCanvas {
     void Text(StarboardCtr::TitleOverlayFont, float, float x, float y, uint32_t colour,
               std::string_view text, float) override {
         Texts.push_back({std::string(text), x, y, colour});
+        DrawOrder.push_back('T');
     }
     void Image(uint32_t texture, const StarboardCtr::TitleOverlayRect& rect,
                float, float, float, float, uint32_t) override {
         Images.push_back({texture, rect});
+        DrawOrder.push_back('I');
     }
     void ButtonGlyph(uint32_t, float, float, float, float) override {}
     void ScreenRegion(const StarboardCtr::TitleOverlayScreenRegion&) override {}
@@ -196,6 +200,17 @@ int main() {
         Check(canvas.HasText("L") && canvas.HasText("+") && canvas.HasText("R") && canvas.HasText("P2"),
               "Mario+Luigi Join Pill renders L + R P2");
         Check(canvas.HasGreenCircle(), "Mario+Luigi Join Pill uses Luigi green ring");
+        // Both shoulder-cap Image() calls must batch BEFORE the L / + / R / P2 Text() pass
+        // so the font atlas is never broken mid-pill by texture bind switches.
+        size_t lastImagePos = 0U;
+        size_t firstTextPos = canvas.DrawOrder.size();
+        for (size_t i = 0U; i < canvas.DrawOrder.size(); ++i) {
+            if (canvas.DrawOrder[i] == 'I') lastImagePos = i;
+            if (canvas.DrawOrder[i] == 'T' && firstTextPos == canvas.DrawOrder.size()) firstTextPos = i;
+        }
+        Check(canvas.Images.size() >= 2U && firstTextPos < canvas.DrawOrder.size() &&
+                  lastImagePos < firstTextPos,
+              "Join Pill batches shoulder-cap images before all L/+/R/P2 text labels (zero font-atlas split)");
     }
 
     // 3. Join Pill for Luigi P1 + Mario P2 reverse pairing (red Mario ring).
@@ -601,8 +616,9 @@ int main() {
     Check(titleHooks.CutsceneSkip.HiddenUntilPressed &&
               titleHooks.CutsceneSkip.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentWarmGold &&
               titleHooks.BootPrewarmTextures.size() == Sm3dlSwitch::kSm3dlBootPrewarmTextures.size() &&
-              titleHooks.BootPrewarmTextures.size() == 160U,
-          "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, and 160 boot prewarm seeds");
+              titleHooks.BootPrewarmTextures.size() == 160U &&
+              titleHooks.BuildVirtualRomFsFiles == &Sm3dlSwitch::BuildSm3dlBootVirtualRomFsFiles,
+          "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, 160 boot prewarm seeds, and BuildSm3dlBootVirtualRomFsFiles");
 
     if (gFailures == 0) {
         std::printf("sm3dl_coop_overlay_tests: %d checks, 0 failures\n", gChecks);

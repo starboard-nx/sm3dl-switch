@@ -455,16 +455,20 @@ void TestVisualFrameCommittedSync() {
     CHECK(midDelayed.CamValid && near(midDelayed.CamEye.x, 150.0F) && near(midDelayed.P1Pos.x, 150.0F));
     const auto endDelayed = Sm3dlCoopReadHudSnapshot(1.0F);
     CHECK(near(endDelayed.CamEye.x, 200.0F) && near(endDelayed.P1Pos.x, 200.0F));
+    const auto fastActive = Sm3dlCoopReadHudFastFlags();
+    CHECK(fastActive.Enabled && fastActive.InCourse && fastActive.CamValid && !fastActive.InPause);
 
     // Direct (non-delayed) mode returns Latest (300) immediately at any alpha!
     Sm3dlCoopOnVisualFrameCommitted(false);
     const auto direct = Sm3dlCoopReadHudSnapshot(0.25F);
     CHECK(near(direct.CamEye.x, 300.0F) && near(direct.P1Pos.x, 300.0F));
 
-    // Clean up back to idle.
+    // Clean up back to idle and verify lock-free fast flags clear cleanly.
     Sm3dlCoopNoteStateRestored();
     CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 0));
     Sm3dlCoopUpdate(g.View());
+    const auto fastOff = Sm3dlCoopReadHudFastFlags();
+    CHECK(!fastOff.Enabled && !fastOff.InCourse && !fastOff.InMap);
 }
 
 } // namespace

@@ -57,45 +57,72 @@ struct ProjectedPoint {
     float DirY = 0.0F;
 };
 
-[[nodiscard]] ProjectedPoint ProjectWorldPoint(const sm3dl::coop::CoopHudSnapshot& snap,
-                                               starboard::coop::Vec3 worldPos,
-                                               float screenW, float screenH,
-                                               float marginPx) noexcept {
-    ProjectedPoint out{};
+struct CameraProjection {
+    bool Valid = false;
+    starboard::coop::Vec3 Eye{};
+    starboard::coop::Vec3 XAxis{1.0F, 0.0F, 0.0F};
+    starboard::coop::Vec3 YAxis{0.0F, 1.0F, 0.0F};
+    starboard::coop::Vec3 ZAxis{0.0F, 0.0F, 1.0F};
+    float ScreenW = 0.0F;
+    float ScreenH = 0.0F;
+    float InvTanHalfX = 1.0F;
+    float InvTanHalfY = 1.0F;
+    float HalfScreenHOverTanHalfY = 1.0F;
+};
+
+[[nodiscard]] CameraProjection MakeCameraProjection(const sm3dl::coop::CoopHudSnapshot& snap,
+                                                    float screenW, float screenH) noexcept {
+    CameraProjection cam{};
     if (!snap.CamValid || screenW <= 1.0F || screenH <= 1.0F) {
-        return out;
+        return cam;
     }
     namespace sc = starboard::coop;
     const auto safeNorm = [](sc::Vec3 v, sc::Vec3 fallback) noexcept -> sc::Vec3 {
         const float len = sc::Length(v);
         return len > 1e-5F ? (v * (1.0F / len)) : fallback;
     };
-    const sc::Vec3 zAxis = safeNorm(snap.CamEye - snap.CamTarget, sc::Vec3{0.0F, 0.0F, 1.0F});
+    cam.Valid = true;
+    cam.Eye = snap.CamEye;
+    cam.ZAxis = safeNorm(snap.CamEye - snap.CamTarget, sc::Vec3{0.0F, 0.0F, 1.0F});
     const sc::Vec3 upRef = safeNorm(snap.CamUp, sc::Vec3{0.0F, 1.0F, 0.0F});
-    const sc::Vec3 xAxis = safeNorm(sc::Cross(upRef, zAxis), sc::Vec3{1.0F, 0.0F, 0.0F});
-    const sc::Vec3 yAxis = sc::Cross(zAxis, xAxis);
-
-    const sc::Vec3 d = worldPos - snap.CamEye;
-    const float vx = sc::Dot(d, xAxis);
-    const float vy = sc::Dot(d, yAxis);
-    const float vz = -sc::Dot(d, zAxis);
-
+    cam.XAxis = safeNorm(sc::Cross(upRef, cam.ZAxis), sc::Vec3{1.0F, 0.0F, 0.0F});
+    cam.YAxis = sc::Cross(cam.ZAxis, cam.XAxis);
+    cam.ScreenW = screenW;
+    cam.ScreenH = screenH;
     const float fovY = std::clamp(snap.CamFovY, 0.25F, 2.0F);
-    const float aspect = screenW / screenH;
     const float tanHalfY = std::tan(fovY * 0.5F);
-    const float tanHalfX = tanHalfY * aspect;
+    const float tanHalfX = tanHalfY * (screenW / screenH);
+    cam.InvTanHalfY = 1.0F / tanHalfY;
+    cam.InvTanHalfX = 1.0F / tanHalfX;
+    cam.HalfScreenHOverTanHalfY = (screenH * 0.5F) * cam.InvTanHalfY;
+    return cam;
+}
+
+[[nodiscard]] ProjectedPoint ProjectWorldPoint(const CameraProjection& cam,
+                                               starboard::coop::Vec3 worldPos,
+                                               float marginPx) noexcept {
+    ProjectedPoint out{};
+    if (!cam.Valid) {
+        return out;
+    }
+    namespace sc = starboard::coop;
+    const sc::Vec3 d = worldPos - cam.Eye;
+    const float vx = sc::Dot(d, cam.XAxis);
+    const float vy = sc::Dot(d, cam.YAxis);
+    const float vz = -sc::Dot(d, cam.ZAxis);
 
     out.Depth = vz;
     if (vz > 5.0F) {
         out.InFront = true;
-        const float ndcX = vx / (vz * tanHalfX);
-        const float ndcY = vy / (vz * tanHalfY);
-        out.X = (ndcX * 0.5F + 0.5F) * screenW;
-        out.Y = (0.5F - ndcY * 0.5F) * screenH;
-        out.OnScreen = out.X >= marginPx && out.X <= (screenW - marginPx) &&
-                       out.Y >= marginPx && out.Y <= (screenH - marginPx);
-        out.DirX = out.X - screenW * 0.5F;
-        out.DirY = out.Y - screenH * 0.5F;
+        const float invDepth = 1.0F / vz;
+        const float ndcX = vx * invDepth * cam.InvTanHalfX;
+        const float ndcY = vy * invDepth * cam.InvTanHalfY;
+        out.X = (ndcX * 0.5F + 0.5F) * cam.ScreenW;
+        out.Y = (0.5F - ndcY * 0.5F) * cam.ScreenH;
+        out.OnScreen = out.X >= marginPx && out.X <= (cam.ScreenW - marginPx) &&
+                       out.Y >= marginPx && out.Y <= (cam.ScreenH - marginPx);
+        out.DirX = out.X - cam.ScreenW * 0.5F;
+        out.DirY = out.Y - cam.ScreenH * 0.5F;
     } else {
         out.InFront = false;
         out.OnScreen = false;
@@ -104,8 +131,9 @@ struct ProjectedPoint {
     }
     const float dirLen = std::sqrt(out.DirX * out.DirX + out.DirY * out.DirY);
     if (dirLen > 1e-4F) {
-        out.DirX /= dirLen;
-        out.DirY /= dirLen;
+        const float invDirLen = 1.0F / dirLen;
+        out.DirX *= invDirLen;
+        out.DirY *= invDirLen;
     } else {
         out.DirX = 0.0F;
         out.DirY = 1.0F;
@@ -113,14 +141,12 @@ struct ProjectedPoint {
     return out;
 }
 
-[[nodiscard]] float WorldRadiusToScreenPx(const sm3dl::coop::CoopHudSnapshot& snap,
-                                          float worldRadius, float depth, float screenH) noexcept {
-    if (depth <= 10.0F) {
-        return 56.0F * (screenH / 720.0F);
+[[nodiscard]] float WorldRadiusToScreenPx(const CameraProjection& cam,
+                                          float worldRadius, float depth) noexcept {
+    if (depth <= 10.0F || !cam.Valid) {
+        return 56.0F * (cam.ScreenH / 720.0F);
     }
-    const float fovY = std::clamp(snap.CamFovY, 0.25F, 2.0F);
-    const float tanHalfY = std::tan(fovY * 0.5F);
-    return (worldRadius / (depth * tanHalfY)) * (screenH * 0.5F);
+    return (worldRadius / depth) * cam.HalfScreenHOverTanHalfY;
 }
 
 [[nodiscard]] inline float Smoothstep(float e0, float e1, float x) noexcept {
@@ -871,11 +897,11 @@ void DrawNintendoButtonCap(TitleOverlayCanvas& canvas, float cx, float cy, float
                         0xFFFFFFFFU, glyph, s, alphaScale);
 }
 
-// Authentic angled Nintendo Switch/3DS shoulder button cap ([L] / [R]) rendered from
-// supersampled SDF art with crisp white MarioFont32 lettering.
-void DrawNintendoShoulderTab(TitleOverlayCanvas& canvas, const CoopOverlayAssets& assets,
-                             float cx, float cy, float w, float h, bool rightSide,
-                             std::string_view label, float s, float alphaScale = 1.0F) noexcept {
+// Authentic angled Nintendo Switch/3DS shoulder button cap silhouette ([L] / [R])
+// without text so callers can emit both cap textures before a single batched text pass.
+void DrawNintendoShoulderCapBackground(TitleOverlayCanvas& canvas, const CoopOverlayAssets& assets,
+                                       float cx, float cy, float w, float h, bool rightSide,
+                                       float s, float alphaScale = 1.0F) noexcept {
     const uint32_t tex = rightSide ? assets.CapRTex : assets.CapLTex;
     if (tex != 0U) {
         const float drawW = w * 1.32F;
@@ -890,6 +916,10 @@ void DrawNintendoShoulderTab(TitleOverlayCanvas& canvas, const CoopOverlayAssets
                         ScaleRgba32Alpha(PackRgba32(255, 255, 255, 242), alphaScale), r + 1.8F * s);
         canvas.FillRect(TitleOverlayRect{x, y, w, h}, ScaleRgba32Alpha(PackRgba32(46, 48, 56, 255), alphaScale), r);
     }
+}
+
+void DrawNintendoShoulderCapLabel(TitleOverlayCanvas& canvas, float cx, float cy, float h,
+                                  std::string_view label, float s, float alphaScale = 1.0F) noexcept {
     const float fsz = h * 0.78F;
     const auto m = canvas.MeasureText(TitleOverlayFont::Title, fsz, label);
     DrawChunkyMarioText(canvas, fsz, cx - m.W * 0.5F, cy - m.H * 0.5F - 0.6F * s,
@@ -920,7 +950,8 @@ void DrawOverheadPlayerPin(TitleOverlayCanvas& canvas,
 }
 
 void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
-                      const CoopOverlayAssets& assets, double seconds, float s) noexcept {
+                      const CameraProjection& cam, const CoopOverlayAssets& assets,
+                      double seconds, float s) noexcept {
     const uint8_t bubbled =
         snap.BubbledPlayer != 0U
             ? snap.BubbledPlayer
@@ -929,7 +960,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
                 snap.Reason != sm3dl::coop::BubbleReason::Waiting)
                    ? 2U
                    : 0U);
-    if (bubbled == 0U || !snap.BubblePosValid || !snap.CamValid) {
+    if (bubbled == 0U || !snap.BubblePosValid || !cam.Valid) {
         return;
     }
     const bool isLuigi = (bubbled == 1U) ? snap.P1Luigi : snap.P2Luigi;
@@ -943,7 +974,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
     // Generous visibility margin (-64*s) when the real 3D bubbled character is rendered
     // so a partially-visible 3D player near any border never gets covered by a 2D indicator.
     const float visMargin = snap.BubbleHas3DModel ? (-64.0F * s) : 0.0F;
-    const auto proj = ProjectWorldPoint(snap, bubbleCenter, w, h, visMargin);
+    const auto proj = ProjectWorldPoint(cam, bubbleCenter, visMargin);
 
     float bx = proj.X;
     float by = proj.Y;
@@ -975,7 +1006,7 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
         // Super Mario 3D World-proportioned 3D soap bubble: wraps the full 3D character
         // including Luigi's taller green cap and boots comfortably inside the rim.
         const float worldR = isSmall ? 104.0F : 136.0F;
-        const float rawRadius = WorldRadiusToScreenPx(snap, worldR, proj.Depth, h);
+        const float rawRadius = WorldRadiusToScreenPx(cam, worldR, proj.Depth);
         baseR = std::clamp(rawRadius, 42.0F * s, 152.0F * s);
     }
     // Playful Nintendo soap-bubble squash-and-stretch wobble.
@@ -1018,7 +1049,8 @@ void DrawSoapBubble3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnap
 }
 
 void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
-                    CoopOverlayRuntime& rt, double seconds, float s) noexcept {
+                    const CameraProjection& cam, CoopOverlayRuntime& rt,
+                    double seconds, float s) noexcept {
     if (snap.PopBurstSeq != rt.LastPopSeq) {
         rt.LastPopSeq = snap.PopBurstSeq;
         if (snap.PopBurstSeq != 0U) {
@@ -1028,17 +1060,17 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
     }
     const double elapsed = seconds - rt.PopBurstStartSec;
     constexpr double kDuration = 0.38;
-    if (elapsed < 0.0 || elapsed > kDuration || !snap.CamValid) {
+    if (elapsed < 0.0 || elapsed > kDuration || !cam.Valid) {
         return;
     }
     const float t = static_cast<float>(elapsed / kDuration);
     const starboard::coop::Vec3 burstCenter = rt.PopBurstPos;
-    const auto proj = ProjectWorldPoint(snap, burstCenter, canvas.Width(), canvas.Height(), 0.0F);
+    const auto proj = ProjectWorldPoint(cam, burstCenter, 0.0F);
     if (!proj.InFront) {
         return;
     }
     const float worldR = snap.P2IsSmall ? 104.0F : 136.0F;
-    const float baseR = std::clamp(WorldRadiusToScreenPx(snap, worldR, proj.Depth, canvas.Height()), 42.0F * s, 132.0F * s);
+    const float baseR = std::clamp(WorldRadiusToScreenPx(cam, worldR, proj.Depth), 42.0F * s, 132.0F * s);
     const float ringR = baseR * (0.95F + t * 0.95F);
     const uint8_t alpha = static_cast<uint8_t>((1.0F - t) * (1.0F - t) * 235.0F);
     canvas.StrokeCircle(proj.X, proj.Y, ringR, PackRgba32(220, 252, 255, alpha), (3.8F - 2.2F * t) * s);
@@ -1053,9 +1085,9 @@ void DrawPopBurst3D(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapsh
 }
 
 void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop::CoopHudSnapshot& snap,
-                                  CoopOverlayRuntime& rt, const CoopOverlayAssets& assets,
-                                  double seconds, float s) noexcept {
-    if (!snap.HudInPlay || !snap.CamValid) {
+                                  const CameraProjection& cam, CoopOverlayRuntime& rt,
+                                  const CoopOverlayAssets& assets, double seconds, float s) noexcept {
+    if (!snap.HudInPlay || !cam.Valid) {
         rt.P1OffscreenFrames = 0U;
         rt.P2OffscreenFrames = 0U;
         return;
@@ -1144,8 +1176,8 @@ void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop:
     p1Head.y += snap.P1IsSmall ? 132.0F : 168.0F;
     auto p1Body = snap.P1Pos;
     p1Body.y += snap.P1IsSmall ? 48.0F : 66.0F;
-    const auto p1HeadProj = ProjectWorldPoint(snap, p1Head, w, h, offMargin);
-    const auto p1BodyProj = ProjectWorldPoint(snap, p1Body, w, h, offMargin);
+    const auto p1HeadProj = ProjectWorldPoint(cam, p1Head, offMargin);
+    const auto p1BodyProj = ProjectWorldPoint(cam, p1Body, offMargin);
     const bool p1OnScreen = (p1HeadProj.InFront && p1HeadProj.OnScreen) ||
                             (p1BodyProj.InFront && p1BodyProj.OnScreen);
     if (p1OnScreen) {
@@ -1171,8 +1203,8 @@ void DrawPlayerMarkersOrOffscreen(TitleOverlayCanvas& canvas, const sm3dl::coop:
     p2Head.y += snap.P2IsSmall ? 132.0F : 168.0F;
     auto p2Body = snap.P2Pos;
     p2Body.y += snap.P2IsSmall ? 48.0F : 66.0F;
-    const auto p2HeadProj = ProjectWorldPoint(snap, p2Head, w, h, offMargin);
-    const auto p2BodyProj = ProjectWorldPoint(snap, p2Body, w, h, offMargin);
+    const auto p2HeadProj = ProjectWorldPoint(cam, p2Head, offMargin);
+    const auto p2BodyProj = ProjectWorldPoint(cam, p2Body, offMargin);
     const bool p2OnScreen = (p2HeadProj.InFront && p2HeadProj.OnScreen) ||
                             (p2BodyProj.InFront && p2BodyProj.OnScreen);
     if (p2OnScreen) {
@@ -1368,18 +1400,23 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
         DrawNintendoCharacterRing(canvas, mx, yMid + headBob, medR, snap.P2Luigi, sameChar, assets, false, s,
                                   alphaScale);
 
-        // Angled Switch/3DS [L] + [R] shoulder caps with chunky outlined '+' between them.
+        // Angled Switch/3DS [L] + [R] shoulder caps: emit both cap quads first, then
+        // all 4 MarioFont32 glyphs ('L', '+', 'R', 'P2') in one contiguous font-atlas
+        // batch to eliminate mid-pill texture-bind splits.
         const float tabW = 30.0F * s;
         const float tabH = 25.0F * s;
         const float lx = mx + medR + 28.0F * s;
         const float plusX = lx + tabW * 0.5F + 11.5F * s;
         const float rx = plusX + 11.5F * s + tabW * 0.5F;
-        DrawNintendoShoulderTab(canvas, assets, lx, yMid, tabW, tabH, false, "L", s, alphaScale);
+        DrawNintendoShoulderCapBackground(canvas, assets, lx, yMid, tabW, tabH, false, s, alphaScale);
+        DrawNintendoShoulderCapBackground(canvas, assets, rx, yMid, tabW, tabH, true, s, alphaScale);
+
+        DrawNintendoShoulderCapLabel(canvas, lx, yMid, tabH, "L", s, alphaScale);
         const float plusSz = 23.0F * s;
         const auto mPlus = canvas.MeasureText(TitleOverlayFont::Title, plusSz, "+");
         DrawChunkyMarioText(canvas, plusSz, plusX - mPlus.W * 0.5F, yMid - mPlus.H * 0.5F - 0.6F * s,
                             PackRgba32(72, 42, 16, 255), "+", s, alphaScale);
-        DrawNintendoShoulderTab(canvas, assets, rx, yMid, tabW, tabH, true, "R", s, alphaScale);
+        DrawNintendoShoulderCapLabel(canvas, rx, yMid, tabH, "R", s, alphaScale);
 
         // Crisp native-outlined 'P2' centered with balanced right-edge margin.
         const uint32_t p2Fill = sameChar
@@ -1412,17 +1449,20 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
     }
 }
 
-[[nodiscard]] bool ShouldDrawCourseOverlay(const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+template <typename SnapT>
+[[nodiscard]] bool ShouldDrawCourseOverlay(const SnapT& snap) noexcept {
     return snap.Enabled && snap.InCourse && snap.HudInPlay && snap.CamValid;
 }
 
-[[nodiscard]] bool ShouldDrawDualLivesOnly(const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+template <typename SnapT>
+[[nodiscard]] bool ShouldDrawDualLivesOnly(const SnapT& snap) noexcept {
     return snap.Enabled && snap.Port1Joined && snap.Port1Connected && !snap.SitsOut &&
            ((snap.InCourse && snap.InPause) || (!snap.InCourse && snap.InMap));
 }
 
+template <typename SnapT>
 [[nodiscard]] TitleOverlayInputResult ComputeCoopOverlayInputResult(
-    const TitleOverlayInput& input, const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    const TitleOverlayInput& input, const SnapT& snap) noexcept {
     TitleOverlayInputResult res{};
     const float scopeProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
     const float upperFade = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
@@ -1445,6 +1485,17 @@ void DrawAttentionCornerBadge(TitleOverlayCanvas& canvas, const sm3dl::coop::Coo
     return res;
 }
 
+template <typename SnapT>
+[[nodiscard]] TitleOverlayInputResult WithMapLivesValueShiftTemplated(
+    TitleOverlayInputResult res, const TitleOverlayInput& input,
+    const SnapT& snap, float partnerHeadAspect) noexcept {
+    if (res.CourseLivesValueOffsetX > 0.0F && !snap.InCourse && snap.InMap) {
+        res.CourseLivesValueOffsetX = Sm3dlCoopMapLivesValueShift(
+            input.LivesIconValid, input.LivesIconHeightFrac, partnerHeadAspect, ReadInputHudScale(input));
+    }
+    return res;
+}
+
 TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) noexcept {
     auto& rt = Overlay();
     rt.HideHud = input.HideHud;
@@ -1455,16 +1506,17 @@ TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) n
     rt.LivesIconRightFrac = input.LivesIconRightFrac;
     rt.LivesIconCenterYFrac = input.LivesIconCenterYFrac;
     rt.LivesIconHeightFrac = input.LivesIconHeightFrac;
+    // Lock-free atomic read: avoids locking HudLock & copying 220B CoopHudSnapshot every frame.
+    const auto flags = Sm3dlCoopReadHudFastFlags();
     // Start background decoding early while on Title/World Map so sprites are
     // already staged before entering a course (zero live-frame hitch).
-    const auto snap = Sm3dlCoopReadHudSnapshot(1.0F);
-    if (snap.Enabled) {
+    if (flags.Enabled) {
         rt.Assets.EnsureLoaded(/*synchronous=*/false);
     }
-    const uint32_t headTex = snap.P2Luigi ? rt.Assets.LuigiHeadTex : rt.Assets.MarioHeadTex;
+    const uint32_t headTex = flags.P2Luigi ? rt.Assets.LuigiHeadTex : rt.Assets.MarioHeadTex;
     const float headAspect =
-        headTex != 0U ? (snap.P2Luigi ? rt.Assets.LuigiHeadAspect : rt.Assets.MarioHeadAspect) : 0.0F;
-    return WithMapLivesValueShift(ComputeCoopOverlayInputResult(input, snap), input, snap, headAspect);
+        headTex != 0U ? (flags.P2Luigi ? rt.Assets.LuigiHeadAspect : rt.Assets.MarioHeadAspect) : 0.0F;
+    return WithMapLivesValueShiftTemplated(ComputeCoopOverlayInputResult(input, flags), input, flags, headAspect);
 }
 
 bool IsCoopOverlayVisible() noexcept {
@@ -1472,13 +1524,19 @@ bool IsCoopOverlayVisible() noexcept {
     if (rt.HideHud || rt.Blocked || rt.UpperFadeAlpha >= 0.99F) {
         return false;
     }
-    const auto snap = Sm3dlCoopReadHudSnapshot(StarboardCtr::TitleOverlayVisualAlpha());
-    return ShouldDrawCourseOverlay(snap) || ShouldDrawDualLivesOnly(snap);
+    const auto flags = Sm3dlCoopReadHudFastFlags();
+    return ShouldDrawCourseOverlay(flags) || ShouldDrawDualLivesOnly(flags);
 }
 
 void DrawCoopOverlay(TitleOverlayCanvas& canvas, double seconds) noexcept {
     auto& rt = Overlay();
     if (rt.HideHud || rt.Blocked || rt.UpperFadeAlpha >= 0.99F) {
+        return;
+    }
+    const auto flags = Sm3dlCoopReadHudFastFlags();
+    if (!ShouldDrawCourseOverlay(flags) && !ShouldDrawDualLivesOnly(flags)) {
+        rt.P1OffscreenFrames = 0U;
+        rt.P2OffscreenFrames = 0U;
         return;
     }
     const auto snap = Sm3dlCoopReadHudSnapshot(StarboardCtr::TitleOverlayVisualAlpha());
@@ -1500,12 +1558,15 @@ void DrawCoopOverlay(TitleOverlayCanvas& canvas, double seconds) noexcept {
         return;
     }
 
+    // Precompute 3D camera projection basis ONCE per frame for bubble, pop burst, and pins.
+    const CameraProjection cam = MakeCameraProjection(snap, canvas.Width(), canvas.Height());
+
     // 1. 3D-projected volumetric Fresnel soap bubble & pop sparkle burst.
-    DrawSoapBubble3D(canvas, snap, rt.Assets, seconds, s);
-    DrawPopBurst3D(canvas, snap, rt, seconds, s);
+    DrawSoapBubble3D(canvas, snap, cam, rt.Assets, seconds, s);
+    DrawPopBurst3D(canvas, snap, cam, rt, seconds, s);
 
     // 2. Unified glossy Nintendo overhead pins ('P1' / 'P2') or clamped off-screen medallion.
-    DrawPlayerMarkersOrOffscreen(canvas, snap, rt, rt.Assets, seconds, s);
+    DrawPlayerMarkersOrOffscreen(canvas, snap, cam, rt, rt.Assets, seconds, s);
 
     // 3. Top-left dual Mario + Luigi Lives HUD partner face and bottom-right corner badge.
     // Smoothly fade out in lockstep with binoculars/scope entry and white screen transitions
@@ -1561,9 +1622,10 @@ void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
         DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, 1.0F);
         return;
     }
-    DrawSoapBubble3D(canvas, snap, rt.Assets, seconds, s);
-    DrawPopBurst3D(canvas, snap, rt, seconds, s);
-    DrawPlayerMarkersOrOffscreen(canvas, snap, rt, rt.Assets, seconds, s);
+    const CameraProjection cam = MakeCameraProjection(snap, canvas.Width(), canvas.Height());
+    DrawSoapBubble3D(canvas, snap, cam, rt.Assets, seconds, s);
+    DrawPopBurst3D(canvas, snap, cam, rt, seconds, s);
+    DrawPlayerMarkersOrOffscreen(canvas, snap, cam, rt, rt.Assets, seconds, s);
     DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, 1.0F);
     DrawAttentionCornerBadge(canvas, snap, rt.Assets, seconds, s);
 }

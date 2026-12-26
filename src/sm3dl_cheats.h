@@ -785,6 +785,7 @@ class Sm3dlCheats {
         mInItemStockSync = false;
         mIdleStagePollTicks = 0U;
         mStagePollPending = false;
+        mLastHookWantMask = 0xFFFFFFFFU;
         mLastStageInCourse = false;
         mLastStageCourseIndex = -1;
         mLastStageName = {};
@@ -2264,7 +2265,47 @@ class Sm3dlCheats {
         if (!IsValidStringPtr(addr)) {
             return;
         }
-        for (size_t i = 0U; i + 1U < N; ++i) {
+        size_t i = 0U;
+        // Read leading unaligned bytes (if any), then 4-byte aligned words via ReadU32
+        // so per-frame stage polling does 4x fewer guest memory lookups.
+        while (i + 1U < N && ((addr + static_cast<uint32_t>(i)) & 3U) != 0U) {
+            uint8_t byte = 0U;
+            if (!ReadU8(memory, addr + static_cast<uint32_t>(i), byte)) {
+                out = {};
+                return;
+            }
+            if (byte == 0U) {
+                out[i] = '\0';
+                return;
+            }
+            if (byte < 0x20U || byte > 0x7EU) {
+                out = {};
+                return;
+            }
+            out[i] = static_cast<char>(byte);
+            ++i;
+        }
+        while (i + 4U < N) {
+            const uint32_t wordAddr = addr + static_cast<uint32_t>(i);
+            uint32_t word = 0U;
+            if (!ReadU32(memory, wordAddr, word)) {
+                break; // fall back to byte reads near end of mapped region
+            }
+            for (uint32_t lane = 0U; lane < 4U; ++lane) {
+                const uint8_t byte = static_cast<uint8_t>((word >> (lane * 8U)) & 0xFFU);
+                if (byte == 0U) {
+                    out[i + lane] = '\0';
+                    return;
+                }
+                if (byte < 0x20U || byte > 0x7EU) {
+                    out = {};
+                    return;
+                }
+                out[i + lane] = static_cast<char>(byte);
+            }
+            i += 4U;
+        }
+        for (; i + 1U < N; ++i) {
             uint8_t byte = 0U;
             if (!ReadU8(memory, addr + static_cast<uint32_t>(i), byte)) {
                 out = {};
@@ -2651,6 +2692,38 @@ class Sm3dlCheats {
             (reserveItem == kReservePropellerBox || mLatchedCustomReserveItem == kReservePropellerBox ||
              HasInFlightPropeller() || hasWaitingProp);
 
+        // Dirty-gate: once every desired vtable slot matches its current patched state
+        // (and no option/stage latch changed), skip all 17 guest RAM vtable reads per frame.
+        const uint32_t wantMask =
+            (wantStageHook ? (1U << 0U) : 0U) |
+            (wantDropHook ? (1U << 1U) : 0U) |
+            (wantTimerHook ? (1U << 2U) : 0U) |
+            (wantStageResultHook ? (1U << 3U) : 0U) |
+            (wantItemStockHook ? (1U << 4U) : 0U) |
+            (wantPropEquipHook ? (1U << 5U) : 0U) |
+            (alwaysShowCoins ? (1U << 6U) : 0U) |
+            (invincible ? (1U << 7U) : 0U) |
+            (analogMovement ? (1U << 8U) : 0U);
+        const bool allSatisfied =
+            mLastHookWantMask == wantMask &&
+            mStats.StageInitHookPatched == wantStageHook &&
+            mStats.CoinCollectKillHookPatched == wantStageHook &&
+            (mBuild->AreaObjIsInVolumeSlot == 0U || mStats.ViewCtrlAreaHookPatched == wantStageHook) &&
+            mStats.ReserveDropHookPatched == wantDropHook &&
+            mStats.TimerLayoutHookPatched == wantTimerHook &&
+            mStats.StageResultHookPatched == wantStageResultHook &&
+            mStats.ItemStockLayoutHookPatched == wantItemStockHook &&
+            mStats.PropellerEquipHookPatched == wantPropEquipHook &&
+            mStats.CoinCounterHookPatched == alwaysShowCoins &&
+            mStats.InvincibleHookPatched == invincible &&
+            mStats.AnalogMovementHookPatched == analogMovement;
+        if (allSatisfied) {
+            if (!analogMovement) {
+                mPendingAnalogPlayer = 0U;
+            }
+            return;
+        }
+
         PatchSlotIfMatched(memory, mBuild->PartsMakeActorDeadSlot, mBuild->PartsMakeActorDeadPc,
                            kStageInitPrePc, wantStageHook, mStats.StageInitHookPatched);
         PatchSlotIfMatched(memory, mBuild->CoinCollectKillSlot, mBuild->CoinCollectKillOrigPc,
@@ -2714,6 +2787,7 @@ class Sm3dlCheats {
         if (!analogMovement) {
             mPendingAnalogPlayer = 0U;
         }
+        mLastHookWantMask = wantMask;
     }
 
     template <typename Memory>
@@ -2886,6 +2960,7 @@ class Sm3dlCheats {
     std::array<uint32_t, kBlockPropellerPoolCount> mStagePropellerVelPtr{};
     uint32_t mIdleStagePollTicks = 0U;
     bool mStagePollPending = false;
+    uint32_t mLastHookWantMask = 0xFFFFFFFFU;
     bool mLastStageInCourse = false;
     int32_t mLastStageCourseIndex = -1;
     std::array<char, 64> mLastStageName{};

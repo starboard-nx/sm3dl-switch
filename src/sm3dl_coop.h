@@ -28,6 +28,24 @@ inline constexpr std::array<StarboardCtr::TitleCheatRowSpec, 2> kSm3dlCoopRows{{
      "Assist option: No damage protects Player 2 from enemy hits", kSm3dlCoopP2DamageOptions, "Controls"},
 }};
 
+// Lightweight lock-free HUD status flags read by IsCoopOverlayVisible() and
+// HandleCoopOverlayInput() every host frame without acquiring HudLock or
+// copying/interpolating 3D world vectors.
+struct Sm3dlCoopHudFastFlags {
+    bool Enabled = false;
+    bool InCourse = false;
+    bool HudInPlay = false;
+    bool CamValid = false;
+    bool InPause = false;
+    bool InMap = false;
+    bool Port1Joined = false;
+    bool Port1Connected = false;
+    bool SitsOut = false;
+    bool P2Luigi = true;
+};
+
+[[nodiscard]] Sm3dlCoopHudFastFlags Sm3dlCoopReadHudFastFlags() noexcept;
+
 // Thread-safe HUD snapshot read by the host 3D World overlay every frame.
 // When 60 FPS visual interpolation is active (`visualAlpha` in 0..1), smoothly
 // blends camera and 3D actor/bubble positions between the previous and current

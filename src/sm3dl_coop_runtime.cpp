@@ -28,11 +28,33 @@ struct Sm3dlCoopRuntimeState {
     sm3dl::coop::CoopHudSnapshot LatestHudSnapshot{};
     sm3dl::coop::CoopHudSnapshot VisPrevHudSnapshot{};
     sm3dl::coop::CoopHudSnapshot VisCurrHudSnapshot{};
+    uint64_t LastPublishedHudSeq = 0U;
     bool DelayedPipeline = false;
     bool HasVisCurr = false;
+    std::atomic<uint32_t> HudFastFlagsBits{1U << 9U}; // P2Luigi=true default
     std::atomic<uint8_t> ModeMarker{0U};
     std::atomic<uint8_t> PortsAsked{0xFFU};  // what SetCoopExtraPorts last got
 };
+
+inline uint32_t PackHudFastFlags(const sm3dl::coop::CoopHudSnapshot& snap) noexcept {
+    uint32_t bits = 0U;
+    if (snap.Enabled) bits |= (1U << 0U);
+    if (snap.InCourse) bits |= (1U << 1U);
+    if (snap.HudInPlay) bits |= (1U << 2U);
+    if (snap.CamValid) bits |= (1U << 3U);
+    if (snap.InPause) bits |= (1U << 4U);
+    if (snap.InMap) bits |= (1U << 5U);
+    if (snap.Port1Joined) bits |= (1U << 6U);
+    if (snap.Port1Connected) bits |= (1U << 7U);
+    if (snap.SitsOut) bits |= (1U << 8U);
+    if (snap.P2Luigi) bits |= (1U << 9U);
+    return bits;
+}
+
+inline void PublishHudFastFlagsLocked(Sm3dlCoopRuntimeState& s) noexcept {
+    const auto& active = (s.DelayedPipeline && s.HasVisCurr) ? s.VisCurrHudSnapshot : s.LatestHudSnapshot;
+    s.HudFastFlagsBits.store(PackHudFastFlags(active), std::memory_order_relaxed);
+}
 
 // Controller 2 is Player 2's only while co-op can run. On a game build the
 // engine has no addresses for (Korea, Taiwan, China) the setting stays
@@ -162,24 +184,45 @@ void Sm3dlCoopOnVisualFrameCommitted(bool delayedPipeline) noexcept {
     auto& s = CoopState();
     const std::lock_guard<std::mutex> lock(s.HudLock);
     s.DelayedPipeline = delayedPipeline;
-    const auto eng = s.Engine.HudSnapshot();
+    const auto& eng = s.Engine.HudSnapshot();
     const auto& fresh =
         (eng.FrameSeq >= s.LatestHudSnapshot.FrameSeq) ? eng : s.LatestHudSnapshot;
-    s.LatestHudSnapshot = fresh;
-    if (!fresh.InCourse) {
+    if (&fresh != &s.LatestHudSnapshot) {
+        s.LatestHudSnapshot = fresh;
+    }
+    s.LastPublishedHudSeq = s.LatestHudSnapshot.FrameSeq;
+    if (!s.LatestHudSnapshot.InCourse) {
         s.VisPrevHudSnapshot = {};
         s.VisCurrHudSnapshot = {};
         s.HasVisCurr = false;
+        PublishHudFastFlagsLocked(s);
         return;
     }
     if (!s.HasVisCurr) {
         s.VisPrevHudSnapshot = {};
-        s.VisCurrHudSnapshot = fresh;
+        s.VisCurrHudSnapshot = s.LatestHudSnapshot;
         s.HasVisCurr = true;
-    } else if (fresh.FrameSeq != s.VisCurrHudSnapshot.FrameSeq) {
+    } else if (s.LatestHudSnapshot.FrameSeq != s.VisCurrHudSnapshot.FrameSeq) {
         s.VisPrevHudSnapshot = s.VisCurrHudSnapshot;
-        s.VisCurrHudSnapshot = fresh;
+        s.VisCurrHudSnapshot = s.LatestHudSnapshot;
     }
+    PublishHudFastFlagsLocked(s);
+}
+
+Sm3dlCoopHudFastFlags Sm3dlCoopReadHudFastFlags() noexcept {
+    const uint32_t bits = CoopState().HudFastFlagsBits.load(std::memory_order_relaxed);
+    Sm3dlCoopHudFastFlags out{};
+    out.Enabled = (bits & (1U << 0U)) != 0U;
+    out.InCourse = (bits & (1U << 1U)) != 0U;
+    out.HudInPlay = (bits & (1U << 2U)) != 0U;
+    out.CamValid = (bits & (1U << 3U)) != 0U;
+    out.InPause = (bits & (1U << 4U)) != 0U;
+    out.InMap = (bits & (1U << 5U)) != 0U;
+    out.Port1Joined = (bits & (1U << 6U)) != 0U;
+    out.Port1Connected = (bits & (1U << 7U)) != 0U;
+    out.SitsOut = (bits & (1U << 8U)) != 0U;
+    out.P2Luigi = (bits & (1U << 9U)) != 0U;
+    return out;
 }
 
 sm3dl::coop::CoopHudSnapshot Sm3dlCoopReadHudSnapshot(float visualAlpha) noexcept {
@@ -254,16 +297,18 @@ void Sm3dlCoopUpdate(const StarboardCtr::TitleCheatMemory& memory) noexcept {
     auto mem = memory;
     s.Engine.Update(mem);
     SyncCoopExtraPorts(s);
-    {
+    const auto& next = s.Engine.HudSnapshot();
+    if (next.FrameSeq != s.LastPublishedHudSeq || !next.InCourse) {
         const std::lock_guard<std::mutex> lock(s.HudLock);
-        const auto next = s.Engine.HudSnapshot();
         s.LatestHudSnapshot = next;
+        s.LastPublishedHudSeq = next.FrameSeq;
         if (!next.InCourse) {
             s.VisPrevHudSnapshot = {};
             s.VisCurrHudSnapshot = {};
             s.HasVisCurr = false;
         }
         UpdateCoopModeMarker(s, CoopCanRun(s), next);
+        PublishHudFastFlagsLocked(s);
     }
     if (CheckCoopProbeEnabled(s)) {
         const auto sample = s.Probe.Sample(mem, s.Engine);
@@ -283,6 +328,8 @@ void Sm3dlCoopNoteStateRestored() noexcept {
     s.VisPrevHudSnapshot = {};
     s.VisCurrHudSnapshot = {};
     s.HasVisCurr = false;
+    s.LastPublishedHudSeq = 0U;
+    PublishHudFastFlagsLocked(s);
 }
 
 size_t Sm3dlCoopSaveStateBlob(uint8_t* out, size_t capacity) noexcept {
@@ -313,6 +360,8 @@ void Sm3dlCoopNoteStateRestoredWithBlob(const uint8_t* data, size_t size) noexce
     s.VisPrevHudSnapshot = {};
     s.VisCurrHudSnapshot = {};
     s.HasVisCurr = false;
+    s.LastPublishedHudSeq = 0U;
+    PublishHudFastFlagsLocked(s);
 }
 
 bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept {
@@ -330,7 +379,9 @@ bool Sm3dlCoopOnSettingChanged(std::string_view key, int valueIndex) noexcept {
             if (s.HasVisCurr) {
                 s.VisCurrHudSnapshot.Enabled = canRun;
             }
+            s.LastPublishedHudSeq = 0U;
             UpdateCoopModeMarker(s, canRun, s.LatestHudSnapshot);
+            PublishHudFastFlagsLocked(s);
         }
         return true;
     }

@@ -493,6 +493,8 @@ class CoopHooks {
 
     void SetEnabled(bool enabled) noexcept {
         mEnabled = enabled;
+        mMirrorDirty = true;
+        mHudSnapFromV6Frame = 0xFFFFFFFFU;
         if (!enabled) {
             StarboardCtr::SetCoopMotionOwnerPort(0U);
         }
@@ -573,8 +575,19 @@ class CoopHooks {
             ProcessRestore(memory);
         }
         ApplyInstallPolicy(memory);
-        WriteMirror(memory);
-        RefreshHudSnapshot(memory);
+        if (mMirrorDirty || !mMirrorWritten) {
+            WriteMirror(memory);
+        }
+        const bool v6Fresh =
+            mP2 != 0U && mP1 != 0U && mHudSnapFromV6Frame == mFrameNo &&
+            mHudSnapEnabled == mEnabled && mHudSnapPort1Present == mPort1.Present &&
+            mHudSnapPort1Joined == mPort1.Joined && mHudSnapPort1Connected == mPort1.Connected &&
+            mHudSnapP2State == mP2State && mHudSnapP1Bubbled == mP1Bubbled &&
+            mHudSnapModelHidden == mModelHidden &&
+            mHudSnapBubbleReason == mBubbleReason && mHudSnapPopSeq == mPopBurstSeq;
+        if (!v6Fresh) {
+            RefreshHudSnapshot(memory);
+        }
     }
 
     void NoteStateRestored(const PersistBlock* saved) noexcept {
@@ -657,119 +670,210 @@ class CoopHooks {
                 return false;
             }
         }
-        if (next != 0U) {
-            // handled above
-        } else if (index >= kMapAppear && index <= kMapV3AfterHide) {
-            next = OnMapAppear(index, r, memory);
-            if (next == 0U && mMapV3.Active()) {
-                next = AbortMapV3(r, memory);
-            }
-        } else if (index >= kMapMove && index <= kMapTickAfterUpdate) {
-            next = OnMapMove(index, r, memory);
-            if (next == 0U && mMapTick.Active()) {
-                ++mStats.ChainFaults;
-                next = FinishMapTick(r);
-            }
-        } else if (index == kMapDtor || index == kMapDtorAfterRemoveCategory) {
-            next = OnMapDtor(index, r, memory);
-            if (next == 0U && mMapDtor.Active()) {
-                ++mStats.ChainFaults;
-                (void)mMapDtor.Finish(r, true);
-                PruneMapCategoryIfNeeded(memory);
-                ResetMap();
-                next = mBuild->CourseSelectDtor.Original;
-            }
-        } else if (index == kClimbPole || index == kClimbRope || index == kClimbTreeA ||
-                   index == kClimbTreeAChild || index == kClimbTreeACalcAnim) {
-            next = OnClimbMove(index, r, memory);
-        } else if (index == kClimbRopeRecv || index == kClimbPoleRecv || index == kClimbTreeARecv) {
-            next = OnClimbReceiveMsg(index, r, memory);
-        } else if (index == kTelescopeMove || index == kTelescopeCalcAnim) {
-            next = OnTelescope(index, r, memory);
-        } else if (index == kTelescopeRecv) {
-            next = OnTelescopeReceiveMsg(r, memory);
-        } else if (index == kTrampolineMove || index == kTrampolineControl) {
-            next = OnTrampolineMoveOrControl(index, r, memory);
-        } else if (index == kTrampolineRecv) {
-            next = OnTrampolineReceiveMsg(r, memory);
-        } else if (index == kBlockNoteMove) {
-            next = OnBlockNoteMove(r, memory);
-        } else if (index == kBlockNoteRecv) {
-            next = OnBlockNoteReceiveMsg(r, memory);
-        } else if (index == kGoalPoleMove) {
-            next = OnGoalPoleMove(r, memory);
-        } else if (index == kGoalPoleRecv) {
-            next = OnGoalPoleReceiveMsg(r, memory);
-        } else if (index == kPlayerSeStartSe) {
-            next = OnPlayerSeStartSe(r, memory);
-        } else if (index == kRailMoveMove || index == kKeyMoveMove) {
-            next = OnTriggeredPlatformMove(index, r, memory);
-        } else if (index == kSwingLiftRecv || index == kBoneCoasterRecv) {
-            next = OnFloorTriggeredPlatformReceiveMsg(index, r, memory);
-        } else if (index == kV2AfterP1Sample) {
-            next = OnV2AfterP1Sample(r, memory);
-        } else if (index == kStateIsJump) {
-            next = OnStateIsJump(r, memory);
-        } else if (index == kVoiceLuigiApply || index == kVoiceMarioApply) {
-            next = OnVoiceApply(index, r, memory);
-        } else if (index == kKillerGenMove) {
-            next = OnKillerGeneratorMove(r, memory);
-        } else if (index == kDokanMove || index == kDokanWorldWarpMove ||
-                   index == kWarpCubeMove || index == kWarpDoorMove) {
-            next = OnWarpMove(index, r, memory);
-        } else if (index == kDokanReceiveMsg || index == kDokanWorldWarpReceiveMsg ||
-                   index == kWarpCubeReceiveMsg || index == kWarpDoorReceiveMsg) {
-            next = OnWarpReceiveMsg(index, r, memory);
-        } else if (index == kItemStockNrvWait || index == kItemStockNrvWaitPost) {
-            next = OnItemStockWait(index, r, memory);
-        } else if (index == kV3AfterSeSystem || index == kV3AfterSoundGroup ||
-                   index == kV3AfterSoundGroup2 || index == kV3AfterSoundGroup3) {
-            next = OnV3(index, r, memory);
-            if (next == 0U && mV3.Active()) {
-                next = AbortV3(r, memory);
-            }
-        } else if (index == kTickAfterHolder || index == kTickAfterSaveFile ||
-                   index == kTickAfterSeSystem || index == kTickAfterColliderReset ||
-                   index == kTickAfterWipeoutDec || index == kTickAfterDelayedSquishSe) {
-            next = OnTick(index, r, memory);
-            if (next == 0U && mTick.Active()) {
-                ++mStats.ChainFaults;
-                next = FinishTick(r, memory);
-            }
-        } else if (index >= kV7First && index < kV7End) {
-            next = OnGrab(index - kV7First, r, memory);
-        } else if (index == kV1) {
-            next = OnV1(r, memory);
-        } else if (index == kV2) {
-            next = OnV2(r, memory);
-        } else if (index <= kV3AfterHideModel) {
-            next = OnV3(index, r, memory);
-            if (next == 0U && mV3.Active()) {
-                next = AbortV3(r, memory);
-            }
-        } else if (index <= kScopePost) {
-            next = OnScope(index, r, memory);
-        } else if (index <= kTickAfterRefreshLives) {
-            next = OnTick(index, r, memory);
-            if (next == 0U && mTick.Active()) {
-                ++mStats.ChainFaults;
-                next = FinishTick(r, memory);
-            }
-        } else if (index == kV6) {
-            next = OnV6(r, memory);
-        } else if (index == kV8 || index == kV8AfterRemoveCategory) {
-            next = OnV8(index, r, memory);
-            if (next == 0U && mV8.Active()) {
-                ++mStats.ChainFaults;
-                (void)mV8.Finish(r, true);
-                PruneSceneCategoryIfNeeded(memory);
-                if (mTick.Active() || mV3.Active()) {
-                    mEndPending = true;
-                    ++mStats.SceneEndDeferred;
-                } else {
-                    EndScene(memory, true);
-                }
-                next = mBuild->StageSceneDelete.Original;
+        if (next == 0U) {
+            switch (index) {
+                case kV1:
+                    next = OnV1(r, memory);
+                    break;
+                case kV2:
+                    next = OnV2(r, memory);
+                    break;
+                case kV2AfterP1Sample:
+                    next = OnV2AfterP1Sample(r, memory);
+                    break;
+                case kV3:
+                case kV3AfterP1:
+                case kV3AfterAlloc:
+                case kV3AfterShadow:
+                case kV3AfterCtor:
+                case kV3AfterHolder:
+                case kV3AfterSave:
+                case kV3AfterCategory:
+                case kV3AfterBlock:
+                case kV3AfterP2:
+                case kV3AfterHide:
+                case kV3AfterHideModel:
+                case kV3AfterSeSystem:
+                case kV3AfterSoundGroup:
+                case kV3AfterSoundGroup2:
+                case kV3AfterSoundGroup3:
+                    next = OnV3(index, r, memory);
+                    if (next == 0U && mV3.Active()) {
+                        next = AbortV3(r, memory);
+                    }
+                    break;
+                case kV4:
+                case kV5Attack:
+                case kV5Receive:
+                case kScopePost:
+                    next = OnScope(index, r, memory);
+                    break;
+                case kTickAfterShadow:
+                case kTickAfterPitFallSe:
+                case kTickAfterSquishSe:
+                case kTickAfterSquishAnim:
+                case kTickAfterArea:
+                case kTickAfterP1Area:
+                case kTickAfterDead:
+                case kTickAfterHide:
+                case kTickAfterHideModel:
+                case kTickAfterShowModelOnHide:
+                case kTickAfterBubbleEnterSe:
+                case kTickAfterAlive:
+                case kTickAfterShowModel:
+                case kTickAfterBubblePopSe:
+                case kTickAfterBubblePopVoice:
+                case kTickAfterShowBubbleModel:
+                case kTickAfterHideBubbleModel:
+                case kTickAfterLives:
+                case kTickAfterDec:
+                case kTickAfterRefreshLives:
+                case kTickAfterHolder:
+                case kTickAfterSaveFile:
+                case kTickAfterSeSystem:
+                case kTickAfterColliderReset:
+                case kTickAfterWipeoutDec:
+                case kTickAfterDelayedSquishSe:
+                    next = OnTick(index, r, memory);
+                    if (next == 0U && mTick.Active()) {
+                        ++mStats.ChainFaults;
+                        next = FinishTick(r, memory);
+                    }
+                    break;
+                case kV6:
+                    next = OnV6(r, memory);
+                    break;
+                case kV8:
+                case kV8AfterRemoveCategory:
+                    next = OnV8(index, r, memory);
+                    if (next == 0U && mV8.Active()) {
+                        ++mStats.ChainFaults;
+                        (void)mV8.Finish(r, true);
+                        PruneSceneCategoryIfNeeded(memory);
+                        if (mTick.Active() || mV3.Active()) {
+                            mEndPending = true;
+                            ++mStats.SceneEndDeferred;
+                        } else {
+                            EndScene(memory, true);
+                        }
+                        next = mBuild->StageSceneDelete.Original;
+                    }
+                    break;
+                case kMapAppear:
+                case kMapV3AfterP1Appear:
+                case kMapV3AfterAlloc:
+                case kMapV3AfterCtor:
+                case kMapV3AfterHolder:
+                case kMapV3AfterSave:
+                case kMapV3AfterCategory:
+                case kMapV3AfterInit:
+                case kMapV3AfterHide:
+                    next = OnMapAppear(index, r, memory);
+                    if (next == 0U && mMapV3.Active()) {
+                        next = AbortMapV3(r, memory);
+                    }
+                    break;
+                case kMapMove:
+                case kMapTickAfterToggleVis:
+                case kMapTickAfterSetNerve:
+                case kMapTickAfterUpdate:
+                    next = OnMapMove(index, r, memory);
+                    if (next == 0U && mMapTick.Active()) {
+                        ++mStats.ChainFaults;
+                        next = FinishMapTick(r);
+                    }
+                    break;
+                case kMapDtor:
+                case kMapDtorAfterRemoveCategory:
+                    next = OnMapDtor(index, r, memory);
+                    if (next == 0U && mMapDtor.Active()) {
+                        ++mStats.ChainFaults;
+                        (void)mMapDtor.Finish(r, true);
+                        PruneMapCategoryIfNeeded(memory);
+                        ResetMap();
+                        next = mBuild->CourseSelectDtor.Original;
+                    }
+                    break;
+                case kClimbPole:
+                case kClimbRope:
+                case kClimbTreeA:
+                case kClimbTreeAChild:
+                case kClimbTreeACalcAnim:
+                    next = OnClimbMove(index, r, memory);
+                    break;
+                case kClimbRopeRecv:
+                case kClimbPoleRecv:
+                case kClimbTreeARecv:
+                    next = OnClimbReceiveMsg(index, r, memory);
+                    break;
+                case kTelescopeMove:
+                case kTelescopeCalcAnim:
+                    next = OnTelescope(index, r, memory);
+                    break;
+                case kTelescopeRecv:
+                    next = OnTelescopeReceiveMsg(r, memory);
+                    break;
+                case kTrampolineMove:
+                case kTrampolineControl:
+                    next = OnTrampolineMoveOrControl(index, r, memory);
+                    break;
+                case kTrampolineRecv:
+                    next = OnTrampolineReceiveMsg(r, memory);
+                    break;
+                case kBlockNoteMove:
+                    next = OnBlockNoteMove(r, memory);
+                    break;
+                case kBlockNoteRecv:
+                    next = OnBlockNoteReceiveMsg(r, memory);
+                    break;
+                case kGoalPoleMove:
+                    next = OnGoalPoleMove(r, memory);
+                    break;
+                case kGoalPoleRecv:
+                    next = OnGoalPoleReceiveMsg(r, memory);
+                    break;
+                case kPlayerSeStartSe:
+                    next = OnPlayerSeStartSe(r, memory);
+                    break;
+                case kRailMoveMove:
+                case kKeyMoveMove:
+                    next = OnTriggeredPlatformMove(index, r, memory);
+                    break;
+                case kSwingLiftRecv:
+                case kBoneCoasterRecv:
+                    next = OnFloorTriggeredPlatformReceiveMsg(index, r, memory);
+                    break;
+                case kStateIsJump:
+                    next = OnStateIsJump(r, memory);
+                    break;
+                case kVoiceLuigiApply:
+                case kVoiceMarioApply:
+                    next = OnVoiceApply(index, r, memory);
+                    break;
+                case kKillerGenMove:
+                    next = OnKillerGeneratorMove(r, memory);
+                    break;
+                case kDokanMove:
+                case kDokanWorldWarpMove:
+                case kWarpCubeMove:
+                case kWarpDoorMove:
+                    next = OnWarpMove(index, r, memory);
+                    break;
+                case kDokanReceiveMsg:
+                case kDokanWorldWarpReceiveMsg:
+                case kWarpCubeReceiveMsg:
+                case kWarpDoorReceiveMsg:
+                    next = OnWarpReceiveMsg(index, r, memory);
+                    break;
+                case kItemStockNrvWait:
+                case kItemStockNrvWaitPost:
+                    next = OnItemStockWait(index, r, memory);
+                    break;
+                default:
+                    if (index >= kV7First && index < kV7End) {
+                        next = OnGrab(index - kV7First, r, memory);
+                    }
+                    break;
             }
         }
         *nextPc = next;
@@ -1020,6 +1124,7 @@ class CoopHooks {
         }
         mMirrorWords = words;
         mMirrorWritten = true;
+        mMirrorDirty = false;
     }
 
     template <typename Memory>
@@ -1145,19 +1250,32 @@ class CoopHooks {
                              (mP2State == P2State::Hidden && Live() && !mSitsOut &&
                               snap.HiddenSeconds >= mConfig.ReviveDelaySeconds));
         if (snap.InCourse && CourseAlive(m)) {
-            snap.InPlay = InPlay(m);
-            snap.HudInPlay = HudInPlay(m);
-            snap.InPause = (CurrentSceneNerve(m) == mBuild->CourseNervePlay + 0x10U);
-            if (const uint32_t t1 = TransAddr(m, mP1); t1 != 0U) {
-                snap.P1Pos = ReadVec(m, t1);
-                snap.P1PosValid = true;
+            const uint32_t nerve = CurrentSceneNerve(m);
+            const uint32_t play = mBuild->CourseNervePlay;
+            const bool inActivePlayNerve = (nerve == play || nerve == play + 4U || nerve == play + 8U);
+            snap.InPlay = (nerve == play);
+            snap.InPause = (nerve == play + 0x10U);
+            if (mCourseIntroHudSteps == 0U && inActivePlayNerve) {
+                const bool leadDead = mP1Bubbled ? IsActorDeadOrMissed(m, mP2)
+                                                 : IsActorDeadOrMissed(m, mP1);
+                snap.HudInPlay = !leadDead;
             }
-            if (const uint32_t t2 = TransAddr(m, mP2); t2 != 0U) {
-                snap.P2Pos = ReadVec(m, t2);
-                snap.P2PosValid = true;
+            const bool needP2Visuals = (mP2State == P2State::Active || snap.BubbledPlayer == 2U);
+            const bool needP1Visuals = (mP2State == P2State::Active || mP1Bubbled);
+            if (needP1Visuals) {
+                if (const uint32_t t1 = TransAddr(m, mP1); t1 != 0U) {
+                    snap.P1Pos = ReadVec(m, t1);
+                    snap.P1PosValid = true;
+                }
+                snap.P1IsSmall = IsActorMini(m, mP1);
             }
-            snap.P1IsSmall = IsActorMini(m, mP1);
-            snap.P2IsSmall = IsPlayer2Mini(m);
+            if (needP2Visuals) {
+                if (const uint32_t t2 = TransAddr(m, mP2); t2 != 0U) {
+                    snap.P2Pos = ReadVec(m, t2);
+                    snap.P2PosValid = true;
+                }
+                snap.P2IsSmall = IsPlayer2Mini(m);
+            }
             if (mPitRespawnPending) {
                 snap.BubbleHas3DModel = false;
             } else if (mP1Bubbled) {
@@ -1181,6 +1299,15 @@ class CoopHooks {
         snap.StepSeq = mStats.Ticks;
         snap.FrameSeq = ++mHudSeq;
         mHudSnapshot = snap;
+        mHudSnapEnabled = mEnabled;
+        mHudSnapPort1Present = mPort1.Present;
+        mHudSnapPort1Joined = mPort1.Joined;
+        mHudSnapPort1Connected = mPort1.Connected;
+        mHudSnapP2State = mP2State;
+        mHudSnapP1Bubbled = mP1Bubbled;
+        mHudSnapModelHidden = mModelHidden;
+        mHudSnapBubbleReason = mBubbleReason;
+        mHudSnapPopSeq = mPopBurstSeq;
     }
 
     [[nodiscard]] uint32_t EntryOriginal(uint32_t index) const noexcept {
@@ -1352,7 +1479,9 @@ class CoopHooks {
         mV2PauseCtrl = 0U;
         mNonWarpBindObj = {};
         mTrampolineOwners = {};
+        mActiveTrampolineOwnerCount = 0U;
         mTriggeredPlatforms = {};
+        mTriggeredPlatformWaitingCount = 0U;
         mFloorTriggeredPlatforms = {};
         mGoalPoleObj = 0U;
         mGoalFirstActor = 0U;
@@ -1432,6 +1561,9 @@ class CoopHooks {
         mP1World = {};
         mMirrorOk = false;
         mMirrorWritten = false;
+        mMirrorDirty = true;
+        mShadowCleared = false;
+        mHudSnapFromV6Frame = 0xFFFFFFFFU;
         mCamera.Reset();
         mTickFrame = mFrameNo - 1U;
     }
@@ -1807,11 +1939,19 @@ class CoopHooks {
         }
         (void)TakePendingEnd(m);
         ++mFrameNo;
-        for (auto& e : mTrampolineOwners) {
-            if (e.Ttl > 0U && --e.Ttl == 0U) {
-                e.Obj = 0U;
-                e.Owner = 0U;
+        if (mActiveTrampolineOwnerCount > 0U) {
+            uint8_t aliveOwners = 0U;
+            for (auto& e : mTrampolineOwners) {
+                if (e.Ttl > 0U) {
+                    if (--e.Ttl == 0U) {
+                        e.Obj = 0U;
+                        e.Owner = 0U;
+                    } else {
+                        ++aliveOwners;
+                    }
+                }
             }
+            mActiveTrampolineOwnerCount = aliveOwners;
         }
         if (mStepHapticActivity == 0U) {
             if (mDspHapticHoldSteps > 0U) {
@@ -1881,6 +2021,7 @@ class CoopHooks {
         for (uint32_t a = kCtrlClearBegin; ok && a <= kCtrlClearEnd; a += 4U) {
             ok = m.Write32(self + a, 0U);
         }
+        mShadowCleared = ok && !Live() && in.GameBits == 0U && in.StickX == 0.0F && in.StickY == 0.0F;
         return r[14];
     }
 
@@ -1923,6 +2064,37 @@ class CoopHooks {
         if (mShadow == 0U || mTick.Active() || (!mEnabled && !p2Out)) {
             return forP2 ? ScopeP2(r, m, original) : original;
         }
+        // Fast-path idle waiting tick when co-op is enabled but P2 has not joined
+        // (hidden/waiting, zeroed shadow pad, no pending death/warp/goal/post-load work):
+        // avoids a full GuestCallChain roundtrip + CtrlUpdate(mShadow) + ~35 guest RAM reads
+        // on every frame of single-player gameplay with coop_enabled=1.
+        if (!forP2 && !Live() && mP2 != 0U && mP1 != 0U && mP2State == P2State::Hidden &&
+            mModelHidden && mBubbleReason == BubbleReason::Waiting && mShadowCleared &&
+            !mP1Bubbled && !mPitRespawnPending && !mDied && !mChargePending && !mWantBubble &&
+            !mWantP1Bubble && !mSitsOut && !mGoalGraceActive && !mGoalCommitPending &&
+            mActiveWarpObj == 0U && !mGlobalPlayerSwappedToP2 && mPendingBounceVictimActor == 0U &&
+            StarboardCtr::CoopReserveItemRequester() != 2U &&
+            (mSaveFile != 0U || mSaveFileAsked || mP1Luigi == mP2Luigi) &&
+            (mSeSystem != 0U || mSeSystemAsked || mP1Luigi == mP2Luigi)) {
+            ++mStats.Ticks;
+            mTickFrame = mFrameNo;
+            if (mCourseIntroHudSteps > 0U && InPlay(m)) {
+                --mCourseIntroHudSteps;
+                mHudSnapFromV6Frame = 0xFFFFFFFFU;
+            }
+            if (mWarpCooldownSteps > 0U) {
+                --mWarpCooldownSteps;
+            }
+            ++mHiddenFrames;
+            mPrevManualBubbleChord = false;
+            mPrevP1ManualBubbleChord = false;
+            // Keep the guest mirror current while crossing ReviveDelaySeconds, then stop
+            // dirtying guest RAM on every idle frame until state changes.
+            if (mHiddenFrames <= 60U) {
+                mMirrorDirty = true;
+            }
+            return original;
+        }
         if (!mTick.Begin(r, r[14], 64U)) {
             ++mStats.ChainFaults;
             return forP2 ? ScopeP2(r, m, original) : original;
@@ -1933,6 +2105,8 @@ class CoopHooks {
         if (forP2) {
             ++mStats.TicksFromP2;
         }
+        mMirrorDirty = true;
+        mHudSnapFromV6Frame = 0xFFFFFFFFU;
         const uint32_t a[] = {mShadow};
         return Call(mTick, r, mBuild->CtrlUpdate.Original, kTickAfterShadow, a);
     }
@@ -3931,10 +4105,12 @@ class CoopHooks {
     uint32_t CompleteV3Hide(uint32_t* r, Memory& m) noexcept {
         mP2State = P2State::Hidden;
         mModelHidden = true;
+        mShadowCleared = true;
         mBubbleReason = BubbleReason::Waiting;
         mNeedsInitialOffset = false;
         mHiddenFrames = 0U;
         ++mStats.Hidden;
+        mMirrorDirty = true;
         WriteMirror(m);
         return mV3.Finish(r, false);
     }
@@ -4304,12 +4480,15 @@ class CoopHooks {
             return original;
         }
         const uint32_t binder = Word(m, self + kTelescopeBinder);
-        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
         if (binder != 0U) {
+            const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
             mActiveTelescope = self;
             if (p2Binder != 0U && binder == p2Binder) {
                 MarkNonWarpBind(mP2, self);
                 StarboardCtr::SetCoopMotionOwnerPort(1U);
+                if (mP2State == P2State::Active && mScope.TopId() != mP2) {
+                    return ScopeP2(r, m, original);
+                }
             } else {
                 MarkNonWarpBind(mP1, self);
                 StarboardCtr::SetCoopMotionOwnerPort(0U);
@@ -4317,11 +4496,6 @@ class CoopHooks {
         } else if (mActiveTelescope == self) {
             mActiveTelescope = 0U;
             StarboardCtr::SetCoopMotionOwnerPort(0U);
-        }
-        if (mP2State == P2State::Active && binder != 0U && mScope.TopId() != mP2) {
-            if (p2Binder != 0U && binder == p2Binder) {
-                return ScopeP2(r, m, original);
-            }
         }
         return original;
     }
@@ -4376,6 +4550,9 @@ class CoopHooks {
         std::size_t freeSlot = mTrampolineOwners.size();
         for (std::size_t i = 0U; i < mTrampolineOwners.size(); ++i) {
             if (mTrampolineOwners[i].Obj == obj) {
+                if (mTrampolineOwners[i].Ttl == 0U && ttl > 0U) {
+                    ++mActiveTrampolineOwnerCount;
+                }
                 mTrampolineOwners[i].Owner = owner;
                 mTrampolineOwners[i].Ttl = ttl;
                 return;
@@ -4385,6 +4562,9 @@ class CoopHooks {
             }
         }
         const std::size_t slot = freeSlot < mTrampolineOwners.size() ? freeSlot : 0U;
+        if (mTrampolineOwners[slot].Ttl == 0U && ttl > 0U) {
+            ++mActiveTrampolineOwnerCount;
+        }
         mTrampolineOwners[slot] = {obj, owner, ttl};
     }
 
@@ -4418,7 +4598,8 @@ class CoopHooks {
         const uint32_t standByNerve =
             index == kRailMoveMove ? mBuild->RailMoveNrvStandBy : mBuild->KeyMoveNrvStandBy;
         const uint32_t self = r[0];
-        if (self == 0U || standByNerve == 0U) {
+        if (self == 0U || standByNerve == 0U ||
+            (mTriggeredPlatformWaitingCount == 0U && !BothPlayersAliveAndUnbubbled(m))) {
             return original;
         }
         const uint32_t keeper = Word(m, self + kActorNerveKeeper);
@@ -4466,6 +4647,10 @@ class CoopHooks {
                 if (targetNerve != 0U) {
                     (void)m.Write32(keeper + kKeeperNextNerve, targetNerve);
                 }
+                entry->WaitingForBoth = false;
+                if (mTriggeredPlatformWaitingCount > 0U) {
+                    --mTriggeredPlatformWaitingCount;
+                }
                 entry->Actor = 0U;
                 return original;
             }
@@ -4497,6 +4682,10 @@ class CoopHooks {
                     if (sibKeeper != 0U && sib.TriggeredNerve != 0U) {
                         (void)m.Write32(sibKeeper + kKeeperNextNerve, sib.TriggeredNerve);
                     }
+                    sib.WaitingForBoth = false;
+                    if (mTriggeredPlatformWaitingCount > 0U) {
+                        --mTriggeredPlatformWaitingCount;
+                    }
                     sib.Actor = 0U;
                 }
             }
@@ -4508,12 +4697,20 @@ class CoopHooks {
             return original;
         }
         if (!BothPlayersAliveAndUnbubbled(m)) {
+            if (entry->WaitingForBoth && mTriggeredPlatformWaitingCount > 0U) {
+                --mTriggeredPlatformWaitingCount;
+            }
+            entry->WaitingForBoth = false;
             entry->Actor = 0U;
             return original;
         }
         const uint32_t p1Trans = TransAddr(m, mP1);
         const uint32_t p2Trans = TransAddr(m, mP2);
         if (p1Trans == 0U || p2Trans == 0U) {
+            if (entry->WaitingForBoth && mTriggeredPlatformWaitingCount > 0U) {
+                --mTriggeredPlatformWaitingCount;
+            }
+            entry->WaitingForBoth = false;
             entry->Actor = 0U;
             return original;
         }
@@ -4531,13 +4728,20 @@ class CoopHooks {
         }
         if ((!p1On && !p2On && !entry->WaitingForBoth) || (p1On && p2On)) {
             // Distant trigger (neither player on platform) or both players already aboard.
+            if (entry->WaitingForBoth && mTriggeredPlatformWaitingCount > 0U) {
+                --mTriggeredPlatformWaitingCount;
+            }
+            entry->WaitingForBoth = false;
             entry->Actor = 0U;
             return original;
         }
         // Exactly one player stepped on: hold in StandBy until both are aboard or one bubbles.
         const uint32_t triggeredNerve =
             (nextNerve != 0U && nextNerve != standByNerve) ? nextNerve : curNerve;
-        entry->WaitingForBoth = true;
+        if (!entry->WaitingForBoth) {
+            entry->WaitingForBoth = true;
+            ++mTriggeredPlatformWaitingCount;
+        }
         if (entry->TriggeredNerve == 0U && triggeredNerve != standByNerve) {
             entry->TriggeredNerve = triggeredNerve;
         }
@@ -4648,23 +4852,23 @@ class CoopHooks {
             return original;
         }
         const uint32_t curBinder = Word(m, self + kTrampolineBinder);
-        const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
-        const uint32_t p1Binder = Word(m, mP1 + kPlayerBinder);
         if (curBinder != 0U) {
+            const uint32_t p2Binder = Word(m, mP2 + kPlayerBinder);
             if (p2Binder != 0U && curBinder == p2Binder && mP2State == P2State::Active) {
                 MarkNonWarpBind(mP2, self);
                 SetTrampolineOwner(self, mP2, 6U);
                 if (mScope.TopId() != mP2) {
                     return ScopeP2(r, m, original);
                 }
-            } else if (p1Binder != 0U && curBinder == p1Binder) {
+            } else if (curBinder == Word(m, mP1 + kPlayerBinder)) {
                 MarkNonWarpBind(mP1, self);
                 SetTrampolineOwner(self, mP1, 6U);
             }
             return original;
         }
-        if (Word(m, self + kTrampolineTouchTimer) != 0U && FindTrampolineOwner(self) == mP2 &&
-            mP2State == P2State::Active && mScope.TopId() != mP2) {
+        if (mActiveTrampolineOwnerCount > 0U && mP2State == P2State::Active &&
+            mScope.TopId() != mP2 && Word(m, self + kTrampolineTouchTimer) != 0U &&
+            FindTrampolineOwner(self) == mP2) {
             return ScopeP2(r, m, original);
         }
         return original;
@@ -4899,7 +5103,9 @@ class CoopHooks {
     uint32_t OnPlayerSeStartSe(uint32_t* r, Memory& m) noexcept {
         const uint32_t original = mBuild->PlayerSeStartSe.Original;
         const uint32_t seKeeper = r[0];
-        if (mP1 == 0U || mP2 == 0U || seKeeper == 0U) {
+        if (mP1 == 0U || mP2 == 0U || seKeeper == 0U ||
+            (mP2State == P2State::Hidden && mModelHidden && !mP1Bubbled &&
+             mBubbleReason == BubbleReason::Waiting && mScope.Depth() == 0U)) {
             return original;
         }
         if (seKeeper == Word(m, mP2 + kPlayerSeKeeper)) {
@@ -5028,6 +5234,8 @@ class CoopHooks {
         const uint32_t original = index == kVoiceLuigiApply ? mBuild->LuigiVoiceApply.Original
                                                             : mBuild->MarioVoiceApply.Original;
         if (mP1 == 0U || mP2 == 0U || mP1Luigi == mP2Luigi || mBuild->SeRequestVt == 0U ||
+            (mP2State == P2State::Hidden && mModelHidden && !mP1Bubbled &&
+             mBubbleReason == BubbleReason::Waiting && mScope.Depth() == 0U) ||
             !IsAlignedPtr(r[1]) || r[1] < kSeRequestPlayParamOff) {
             return original;
         }
@@ -5038,14 +5246,26 @@ class CoopHooks {
         if (emitter == 0U) {
             return original;
         }
-        RefreshActorEmitters(m, mP2, mP2Emitters);
-        RefreshActorEmitters(m, mP1, mP1Emitters);
         bool wantLuigi = false;
-        if (CacheHasEmitter(mP2Emitters, emitter)) {
+        bool matched = false;
+        if (mP2Emitters.Valid && mP2Emitters.Actor == mP2 && CacheHasEmitter(mP2Emitters, emitter)) {
             wantLuigi = mP2Luigi;
-        } else if (CacheHasEmitter(mP1Emitters, emitter)) {
+            matched = true;
+        } else if (mP1Emitters.Valid && mP1Emitters.Actor == mP1 && CacheHasEmitter(mP1Emitters, emitter)) {
             wantLuigi = mP1Luigi;
+            matched = true;
         } else {
+            RefreshActorEmitters(m, mP2, mP2Emitters);
+            RefreshActorEmitters(m, mP1, mP1Emitters);
+            if (CacheHasEmitter(mP2Emitters, emitter)) {
+                wantLuigi = mP2Luigi;
+                matched = true;
+            } else if (CacheHasEmitter(mP1Emitters, emitter)) {
+                wantLuigi = mP1Luigi;
+                matched = true;
+            }
+        }
+        if (!matched) {
             return original;
         }
         if (wantLuigi) {
@@ -5666,6 +5886,7 @@ class CoopHooks {
                 return original;
             }
             mCamPaired = true;
+            mMirrorDirty = true;
             (void)WriteVec(m, cam + kLookAtPos, result.Pose.Eye);
             (void)WriteVec(m, cam + kLookAtAt, result.Pose.Target);
             // SM3DW equal P1/P2 bring-along on warp jump (> 400u) or bind exit (> 350u),
@@ -5738,6 +5959,7 @@ class CoopHooks {
             // BEFORE PresentVisualFrame fires OnVisualFrameCommitted, eliminating 1-step 30 Hz lag!
             if (CourseAlive(m)) {
                 RefreshHudSnapshot(m);
+                mHudSnapFromV6Frame = mFrameNo;
             }
         }
         return original;
@@ -5749,16 +5971,18 @@ class CoopHooks {
         if (i >= mBuild->GrabFilter.size()) {
             return 0U;
         }
-        const bool fromP2 =
-            mP2 != 0U &&
-            (mScope.TopId() == mP2 ||
-             (IsAlignedPtr(r[2]) && Word(m, r[2] + kSensorHostActor) == mP2));
         const uint32_t msgId = r[1];
         const bool isFilteredMsg =
             msgId == kGrabAskMessageId || msgId == kGrabMessageId ||
             msgId == kMsgPlayerDokanAsk || msgId == kMsgPlayerFloorTouch ||
             msgId == kMsgPlayerWallTouch;
-        if (fromP2 && isFilteredMsg) {
+        if (!isFilteredMsg || mP2 == 0U) {
+            return mBuild->GrabFilter[i].Original;
+        }
+        const bool fromP2 =
+            mScope.TopId() == mP2 ||
+            (IsAlignedPtr(r[2]) && Word(m, r[2] + kSensorHostActor) == mP2);
+        if (fromP2) {
             ++mStats.GrabsFiltered;
             r[0] = 0U;
             return r[14];
@@ -6399,6 +6623,7 @@ class CoopHooks {
         uint8_t Ttl = 0U;
     };
     std::array<TrampolineOwnerEntry, 8> mTrampolineOwners{};
+    uint8_t mActiveTrampolineOwnerCount = 0U;
     struct TriggeredPlatformEntry {
         uint32_t Actor = 0U;
         uint32_t StandByNerve = 0U;
@@ -6407,6 +6632,7 @@ class CoopHooks {
         bool WaitingForBoth = false;
     };
     std::array<TriggeredPlatformEntry, 16> mTriggeredPlatforms{};
+    uint8_t mTriggeredPlatformWaitingCount = 0U;
     struct FloorTriggeredPlatformEntry {
         uint32_t Actor = 0U;
         uint64_t P1TouchTick = 0U;
@@ -6453,6 +6679,8 @@ class CoopHooks {
     uint32_t mBubbleActor = 0U;
     bool mMirrorOk = false;      // Player 2's allocation has room for the guest copy
     bool mMirrorWritten = false; // mMirrorWords is what the guest copy holds
+    bool mMirrorDirty = true;    // mirror write needed on next Update()
+    bool mShadowCleared = false; // mShadow holds all-zero idle input
     std::array<uint32_t, kP2MirrorWords> mMirrorWords{};
     bool mWantBubble = false;
     bool mWantWarp = false;
@@ -6477,6 +6705,16 @@ class CoopHooks {
     uint32_t mPopBurstSeq = 0U;
     sc::Vec3 mPopBurstPos{};
     uint64_t mHudSeq = 0U;
+    uint32_t mHudSnapFromV6Frame = 0xFFFFFFFFU;
+    bool mHudSnapEnabled = false;
+    bool mHudSnapPort1Present = false;
+    bool mHudSnapPort1Joined = false;
+    bool mHudSnapPort1Connected = false;
+    P2State mHudSnapP2State = P2State::None;
+    bool mHudSnapP1Bubbled = false;
+    bool mHudSnapModelHidden = false;
+    BubbleReason mHudSnapBubbleReason = BubbleReason::None;
+    uint32_t mHudSnapPopSeq = 0U;
     CoopHudSnapshot mHudSnapshot{};
 };
 

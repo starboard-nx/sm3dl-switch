@@ -116,6 +116,7 @@ class GuestMemory {
         mRegions.push_back({kSceneHeapBase, std::vector<uint8_t>(kSceneHeapSize)});
     }
     bool Read32(uint32_t a, uint32_t* out) noexcept {
+        ++ReadCount;
         NotePoison(a);
         const uint8_t* p = At(a);
         if (p == nullptr) {
@@ -127,6 +128,7 @@ class GuestMemory {
     }
     // Guest writes: the read-only segment refuses them, as in the game.
     bool Write32(uint32_t a, uint32_t v) noexcept {
+        ++GuestWriteCount;
         NotePoison(a);
         if (a >= kRodataBegin && a < kRodataEnd) {
             ++RodataGuestWrites;
@@ -206,6 +208,8 @@ class GuestMemory {
     uint64_t RodataGuestWrites = 0;
     uint64_t HostWrites = 0;
     uint64_t PoisonTouches = 0;
+    uint64_t ReadCount = 0;
+    uint64_t GuestWriteCount = 0;
 
   private:
     void NotePoison(uint32_t a) noexcept {
@@ -6351,6 +6355,120 @@ void TestTriggeredPlatformsWaitForBothPlayers(const co::CoopBuild& b) {
     CHECK(sendSwingFloorTouch(p1Sensor) == b.SwingLiftReceiveMsg.Original);
 }
 
+// Per-frame performance fast-paths when coop_enabled=1 with P2 idle/unjoined
+// (real-Switch KoopaSecondStage bottleneck) and active P2 emitter/platform hot paths.
+void TestPerfFastPaths(const co::CoopBuild& b) {
+    // 1. Idle unjoined P2 fast-path: skips GuestCallChain + CtrlUpdate(mShadow), stops
+    //    dirtying guest mirror RAM after hiddenFrames > 60, still counts ticks & clears
+    //    CourseIntroHudSteps, and wakes immediately when P2 joins!
+    {
+        co::HookConfig cfg = ModelConfig();
+        cfg.CourseIntroHudDelaySteps = 5U;
+        Rig r(b, cfg);
+        Guest& g = r.G;
+        r.H.SetPort1({0U, 0.0F, 0.0F, false, false, false});
+        uint64_t shadowCtrlUpdates = 0U;
+        const uint32_t origCtrlUpdate = b.CtrlUpdate.Original;
+        g.Def(origCtrlUpdate, [&] {
+            const uint32_t ctrl = g.Cpu[0];
+            if (ctrl == r.H.Shadow()) {
+                ++shadowCtrlUpdates;
+            }
+            const uint32_t prev = g.M.W(ctrl + co::kCtrlHold);
+            g.CallVirtual(ctrl, co::kVtCtrlSample, {});
+            const uint32_t hold = g.M.W(ctrl + co::kCtrlHold);
+            g.M.S(ctrl + co::kCtrlTrigger, hold & ~prev);
+            g.M.S(ctrl + co::kCtrlRelease, prev & ~hold);
+            return 0U;
+        });
+
+        g.CreateCourse();
+        // Run 65 idle frames: intro delay clears, shadow pad clears once, then fast-path takes over.
+        g.Frames(65);
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.HudSnapshot().HudInPlay);
+        const uint64_t shadowBefore = shadowCtrlUpdates;
+        const uint64_t ticksBefore = r.H.Stats().Ticks;
+        const uint64_t mirrorWritesBefore = g.M.GuestWriteCount;
+        g.Frames(10);
+        CHECK(shadowCtrlUpdates == shadowBefore && r.H.Stats().Ticks == ticksBefore + 10U);
+        // Zero guest writes during idle Update() after mHiddenFrames > 60 (mirror stops dirtying).
+        const uint64_t writesBeforeUpdate = g.M.GuestWriteCount;
+        r.H.Update(g.M);
+        CHECK(g.M.GuestWriteCount == writesBeforeUpdate && mirrorWritesBefore <= g.M.GuestWriteCount);
+
+        // Triggered platform hook must perform ZERO guest reads while P2 is idle/unjoined
+        // and no platform is held waiting.
+        if (b.RailMoveMove.Slot != 0U) {
+            const uint32_t lift = g.Alloc(0x80U);
+            uint32_t regs[16]{};
+            regs[0] = lift;
+            regs[14] = 0x00100500U;
+            uint32_t next = 0U;
+            const uint64_t readsBefore = g.M.ReadCount;
+            CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kRailMoveMove), regs, g.M, &next) &&
+                  next == b.RailMoveMove.Original && g.M.ReadCount == readsBefore);
+        }
+
+        // P2 joins on controller 2 -> immediately exits idle fast-path and pops in!
+        r.H.SetPort1({0x1U, 0.0F, 0.0F, true, true, true});
+        g.Frames(2);
+        CHECK(r.H.State() == co::P2State::Active && shadowCtrlUpdates > shadowBefore && Clean(g));
+    }
+
+    // 2. Cached player voice emitter hit path performs zero extra ModelHolder/ActiveIndex reads
+    //    once warmed, while still refreshing immediately on a mid-frame active-model change.
+    if (b.MarioVoiceApply.Slot != 0U && b.SeRequestVt != 0U) {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        auto makeSeKeeper = [&](uint32_t emitter) {
+            const uint32_t seKeeper = g.SceneAlloc(0x20U);
+            const uint32_t eh = g.SceneAlloc(0x10U);
+            const uint32_t arr = g.SceneAlloc(0x10U);
+            const uint32_t wrapper = g.SceneAlloc(0x10U);
+            g.M.S(wrapper, emitter);
+            g.M.S(arr, wrapper);
+            g.M.S(eh, 1U);
+            g.M.S(eh + 0x08U, arr);
+            g.M.S(seKeeper + co::kSeKeeperEmitterHolder, eh);
+            return seKeeper;
+        };
+        const uint32_t mh1 = g.SceneAlloc(0x40U);
+        const uint32_t mh2 = g.SceneAlloc(0x40U);
+        const uint32_t mdl1 = g.SceneAlloc(0x60U);
+        const uint32_t mdl2 = g.SceneAlloc(0x60U);
+        const uint32_t eP1 = g.SceneAlloc(0x10U);
+        const uint32_t eP2 = g.SceneAlloc(0x10U);
+        g.M.S(mdl1 + co::kActorSeKeeper, makeSeKeeper(eP1));
+        g.M.S(mdl2 + co::kActorSeKeeper, makeSeKeeper(eP2));
+        g.M.S(mh1 + co::kModelHolderArray, mdl1);
+        g.M.S(mh2 + co::kModelHolderArray, mdl2);
+        g.M.S(p1 + co::kPlayerModelHolder, mh1);
+        g.M.S(p2 + co::kPlayerModelHolder, mh2);
+
+        const uint32_t marioTblObj = g.SceneAlloc(0x10U);
+        g.M.S(marioTblObj, b.MarioVoiceApply.Slot - 0x08U);
+        const uint32_t req = g.SceneAlloc(0x40U);
+        g.M.S(req, b.SeRequestVt);
+        g.M.S(req + co::kSeRequestEmitterOff, eP2);
+
+        // First call populates cache; second call hits cache with only 2 reads (vtable + emitter)!
+        g.CallVirtual(marioTblObj, 0x08U, {req + co::kSeRequestPlayParamOff});
+        const uint64_t readsBeforeHit = g.M.ReadCount;
+        uint32_t regs[16]{};
+        regs[0] = marioTblObj;
+        regs[1] = req + co::kSeRequestPlayParamOff;
+        regs[14] = 0x00100700U;
+        uint32_t next = 0U;
+        CHECK(r.H.ExecuteHook(r.H.Pc(co::CoopHooks::kVoiceMarioApply), regs, g.M, &next) &&
+              next == b.LuigiVoiceApply.Original && (g.M.ReadCount - readsBeforeHit) == 2U &&
+              Clean(g));
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -6440,6 +6558,7 @@ int main() {
         {"bubble seat offset per character", TestBubbleSeatOffsetPerCharacter},
         {"P2 player SE scope gate", TestScopeP2PlayerSeGate},
         {"triggered platforms wait for both players", TestTriggeredPlatformsWaitForBothPlayers},
+        {"per-frame idle and hot-hook fast paths", TestPerfFastPaths},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {
