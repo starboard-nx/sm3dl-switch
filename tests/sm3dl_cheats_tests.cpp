@@ -2344,8 +2344,15 @@ int main() {
                 "Update after NoteStateRestored must re-arm hook with cleared sticky ViewCtrlAreas");
     }
 
-    // 14. Boot & TitleStage virtual RomFS preload ordering, localized discovery, and caps.
+    // 14. Boot & TitleStage virtual RomFS preload ordering, expanded layout/localized/sound
+    //     discovery, stream exclusion, and per-file / total budget safety.
     {
+        Require(kSm3dlBootPreloadMaxLayoutFileBytes == 256U * 1024U &&
+                kSm3dlBootPreloadMaxLocalizedFileBytes == 512U * 1024U &&
+                kSm3dlBootPreloadMaxSoundArchiveBytes == 16U * 1024U * 1024U &&
+                kSm3dlBootPreloadMaxTotalBytes == 24U * 1024U * 1024U,
+                "Boot RomFS preload limits must cover 256 KiB layouts, 512 KiB localized fonts, 16 MiB BCSAR, and 24 MiB total cap");
+
         struct FakeRomFile {
             uint64_t Offset = 0U;
             std::vector<uint8_t> Bytes;
@@ -2359,14 +2366,28 @@ int main() {
         ctx.Files["StageData/TitleStageMap1.szs"] = {0x90000U, {0x59, 0x61, 0x7A, 0x30}};
         ctx.Files["LayoutData/TitleLogo.szs"] = {0x10000U, {0x11, 0x22, 0x33}};
         ctx.Files["LayoutData/WipeFadeBlack.szs"] = {0x15000U, {0x66, 0x77}};
-        // Oversized layout album (> 32 KiB, not in explicit boot list) must be skipped.
+        // 100 KiB Photo layout (<= 256 KiB cap) must now be preloaded.
         ctx.Files["LayoutData/PhotoOpening.szs"] = {
-            0x18000U, std::vector<uint8_t>(48U * 1024U, 0x55U)};
+            0x18000U, std::vector<uint8_t>(100U * 1024U, 0x55U)};
+        // Oversized layout (> 256 KiB) must still be skipped cleanly.
+        ctx.Files["LayoutData/HugeLayout.szs"] = {
+            0x1A000U, std::vector<uint8_t>(300U * 1024U, 0x66U)};
         ctx.Files["ObjectData/TitleField.szs"] = {0x40000U, {0xAA, 0xBB}};
-        ctx.Files["LocalizedData/EuEnglish/LayoutData/Font.szs"] = {0x20000U, {0x44, 0x55}};
-        // Oversized localized file (> 128 KiB) must be skipped cleanly.
-        ctx.Files["LocalizedData/EuEnglish/LayoutData/HugeUnused.szs"] = {
-            0x25000U, std::vector<uint8_t>(140U * 1024U, 0x77U)};
+        ctx.Files["ObjectData/BlockBrick.szs"] = {0x42000U, {0xCC, 0xDD}};
+        // 300 KiB CJK font (<= 512 KiB localized cap) must be preloaded.
+        ctx.Files["LocalizedData/JpJapanese/LayoutData/Font.szs"] = {
+            0x20000U, std::vector<uint8_t>(300U * 1024U, 0x44U)};
+        // Oversized localized file (> 512 KiB) must be skipped cleanly.
+        ctx.Files["LocalizedData/JpJapanese/LayoutData/HugeUnused.szs"] = {
+            0x25000U, std::vector<uint8_t>(600U * 1024U, 0x77U)};
+        // SoundData archive (<= 16 MiB) and explicit boot/menu streams must be preloaded,
+        // while arbitrary SoundData/stream/*.bcstm music tracks must NOT be auto-preloaded.
+        ctx.Files["SoundData/RedPepperSound.bcsar"] = {
+            0xB0000U, std::vector<uint8_t>(4U * 1024U, 0x33U)};
+        ctx.Files["SoundData/stream/StmDummy.bcstm"] = {
+            0xC0000U, std::vector<uint8_t>(2U * 1024U, 0x22U)};
+        ctx.Files["SoundData/stream/STM_BGM_BEACH.bcstm"] = {
+            0xD0000U, std::vector<uint8_t>(8U * 1024U, 0x11U)};
 
         StarboardCtr::TitleRomFsReader reader{};
         reader.Context = &ctx;
@@ -2406,46 +2427,93 @@ int main() {
 
         std::vector<StarboardCtr::TitleVirtualRomFsFile> outFiles;
         BuildSm3dlBootVirtualRomFsFiles(reader, outFiles);
-        Require(outFiles.size() == 5U,
-                "Boot RomFS preload must include valid boot/layout/localized files and skip oversized/missing");
-        Require(ctx.ReadOffsets.size() == 5U &&
+        Require(outFiles.size() == 9U,
+                "Boot RomFS preload must include valid boot/title/layout/localized/sound files and skip oversized or non-boot streams");
+        Require(ctx.ReadOffsets.size() == 9U &&
                 ctx.ReadOffsets[0] == 0x10000U &&
                 ctx.ReadOffsets[1] == 0x15000U &&
-                ctx.ReadOffsets[2] == 0x20000U &&
-                ctx.ReadOffsets[3] == 0x40000U &&
-                ctx.ReadOffsets[4] == 0x90000U,
+                ctx.ReadOffsets[2] == 0x18000U &&
+                ctx.ReadOffsets[3] == 0x20000U &&
+                ctx.ReadOffsets[4] == 0x40000U &&
+                ctx.ReadOffsets[5] == 0x42000U &&
+                ctx.ReadOffsets[6] == 0x90000U &&
+                ctx.ReadOffsets[7] == 0xB0000U &&
+                ctx.ReadOffsets[8] == 0xC0000U,
                 "Boot RomFS preload must sweep base RomFS in strictly ascending byte offset order");
         Require(outFiles[0].Path == "LayoutData/TitleLogo.szs" &&
-                outFiles[0].StaticData.size() == 3U &&
-                outFiles[1].Path == "LayoutData/WipeFadeBlack.szs" &&
-                outFiles[2].Path == "LocalizedData/EuEnglish/LayoutData/Font.szs" &&
-                outFiles[4].Path == "StageData/TitleStageMap1.szs",
+                outFiles[2].Path == "LayoutData/PhotoOpening.szs" &&
+                outFiles[2].StaticData.size() == 100U * 1024U &&
+                outFiles[3].Path == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
+                outFiles[3].StaticData.size() == 300U * 1024U &&
+                outFiles[5].Path == "ObjectData/BlockBrick.szs" &&
+                outFiles[6].Path == "StageData/TitleStageMap1.szs" &&
+                outFiles[7].Path == "SoundData/RedPepperSound.bcsar" &&
+                outFiles[8].Path == "SoundData/stream/StmDummy.bcstm",
                 "Boot RomFS preload output paths and static payload sizes must match");
+
+        // Total RAM budget guard: even with a 15 MiB BCSAR + large layouts, total preloaded
+        // bytes must never exceed kSm3dlBootPreloadMaxTotalBytes (24 MiB).
+        FakeRomCtx budgetCtx;
+        budgetCtx.Files["SoundData/RedPepperSound.bcsar"] = {
+            0x200000U, std::vector<uint8_t>(15U * 1024U * 1024U, 0x11U)};
+        budgetCtx.Files["ObjectData/MarioAnimation.szs"] = {
+            0x100000U, std::vector<uint8_t>(2U * 1024U * 1024U, 0x22U)};
+        budgetCtx.Files["ObjectData/MarioAnimationDemo.szs"] = {
+            0x180000U, std::vector<uint8_t>(2U * 1024U * 1024U, 0x33U)};
+        for (int i = 0; i < 40; ++i) {
+            budgetCtx.Files["LayoutData/ExtraLayout" + std::to_string(i) + ".szs"] = {
+                static_cast<uint64_t>(0x10000U + i * 0x1000U),
+                std::vector<uint8_t>(250U * 1024U, 0x44U)};
+        }
+        StarboardCtr::TitleRomFsReader budgetReader = reader;
+        budgetReader.Context = &budgetCtx;
+        std::vector<StarboardCtr::TitleVirtualRomFsFile> budgetOut;
+        BuildSm3dlBootVirtualRomFsFiles(budgetReader, budgetOut);
+        uint64_t totalBudgetBytes = 0U;
+        for (const auto& vf : budgetOut) {
+            totalBudgetBytes += vf.StaticData.size();
+        }
+        Require(totalBudgetBytes > 0U && totalBudgetBytes <= kSm3dlBootPreloadMaxTotalBytes,
+                "Boot RomFS preload must strictly enforce the 24 MiB total RAM budget cap");
     }
 
     // 15. Boot prewarm HD texture seeds: unique hashes, valid PICA formats/dims,
-    //     within 64-entry blocking budget, and covers FileSelect / WorldMap / Binoculars.
+    //     55 blocking UI seeds (<= 64 cap) followed by 33 non-blocking TitleStage
+    //     world/character seeds (<= 160 total cap).
     {
-        Require(kSm3dlBootPrewarmTextures.size() == 48U &&
-                kSm3dlBootPrewarmTextures.size() <= 64U,
-                "kSm3dlBootPrewarmTextures must fit within 64-entry blocking boot budget");
+        Require(kSm3dlBlockingBootPrewarmCount == 55U &&
+                kSm3dlBlockingBootPrewarmCount <= 64U &&
+                kSm3dlBootPrewarmTextures.size() == 88U &&
+                kSm3dlBootPrewarmTextures.size() <= 160U,
+                "kSm3dlBootPrewarmTextures must fit 55 blocking UI seeds (<= 64) + 33 background world seeds (<= 160)");
         std::unordered_set<uint64_t> seenHashes;
-        for (const auto& seed : kSm3dlBootPrewarmTextures) {
+        for (size_t i = 0U; i < kSm3dlBootPrewarmTextures.size(); ++i) {
+            const auto& seed = kSm3dlBootPrewarmTextures[i];
             const bool pow2W = seed.Width != 0U && (seed.Width & (seed.Width - 1U)) == 0U;
             const bool pow2H = seed.Height != 0U && (seed.Height & (seed.Height - 1U)) == 0U;
+            const bool expectBlockingUi = i < kSm3dlBlockingBootPrewarmCount;
             Require(seed.Hash != 0ULL && seed.UseNewHash && pow2W && pow2H &&
                     seed.Width <= 1024U && seed.Height <= 1024U && seed.NativeFormat <= 13U &&
-                    seed.UiTexture && seed.Blocking,
-                    "Every boot prewarm seed must have valid non-zero hash, pow2 dims, PICA format, and UiTexture+Blocking flags");
+                    seed.UiTexture == expectBlockingUi && seed.Blocking == expectBlockingUi,
+                    "Boot prewarm seeds must place blocking UI seeds first and non-blocking world seeds second");
             Require(seenHashes.insert(seed.Hash).second,
                     "kSm3dlBootPrewarmTextures must not contain duplicate hashes");
         }
         Require(seenHashes.contains(0x5811254e7d4f5210ULL) && // FileSelect / TitleStart MyButtonBasic16x64
+                seenHashes.contains(0x984577c6a535afafULL) && // TitleLogo MyTitleDepth1
+                seenHashes.contains(0x417005c674ff86f8ULL) && // TitleLogo MyTitleShadow
                 seenHashes.contains(0xd38d928bfc5344dfULL) && // WorldMap MyIconGoldFlag
                 seenHashes.contains(0x111d3258e1f6f1d2ULL) && // WorldMap MyMapPointBlue
                 seenHashes.contains(0xaaf562a971b86089ULL) && // ButtonItemStock MyItemFrame
-                seenHashes.contains(0x2f59a5d191b3c527ULL),   // Binoculars MYTelescopeArrow
-                "Boot prewarm seeds must include FileSelect, WorldMap, and Binoculars UI textures");
+                seenHashes.contains(0x2f59a5d191b3c527ULL) && // Binoculars MYTelescopeArrow
+                seenHashes.contains(0x660f89d824a98f25ULL) && // TitleStage HedgeLeefBasicNoPattern
+                seenHashes.contains(0x1f7a3a26dcb0ebe4ULL) && // TitleStage SoilLayerB_LC_dif
+                seenHashes.contains(0x21f90eb3b034368cULL) && // TitleStage FieldWalk_dif
+                seenHashes.contains(0xce649e4b5c3c795cULL) && // TitleStage BlockBrick001_dif.0
+                seenHashes.contains(0x694b11fe5b5d7c01ULL) && // TitleStage MarioBody_dif
+                seenHashes.contains(0x72af8d125f5845d3ULL) && // TitleStage MarioHead_dif
+                seenHashes.contains(0x3374fc3edefb9be4ULL),   // TitleStage sky001_dif
+                "Boot prewarm seeds must cover TitleLogo, FileSelect, WorldMap, Binoculars, and TitleStage 3D scene/Mario textures");
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

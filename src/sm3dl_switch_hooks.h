@@ -225,11 +225,15 @@ inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefau
 
 // Cold-boot TitleStage / FileSelect / WorldMap / Binoculars HD texture-pack
 // seeds (captured from pack_boot_prewarm.txt and verified against RomFS
-// LayoutData/*.szs BCLIMs & Font.szs BCFNTs) so first-boot decoding runs during
-// the loading screen instead of stalling on TitleStage, File Select, World Map,
-// or first Binoculars open. Kept compact (48 entries <= 64 blocking cap; the 17
-// FileSelect / WorldMap / Binoculars additions total ~839 KiB on disk).
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 48> kSm3dlBootPrewarmTextures{{
+// LayoutData/*.szs BCLIMs, Font.szs BCFNTs, and TitleStage ObjectData/*.szs
+// CGFX TXOBs). The first 55 blocking UI seeds (<= 64 blocking cap) decode during
+// the loading screen (< 1 s on Switch), while the 33 trailing TitleStage 3D
+// world/character seeds (UiTexture=false, Blocking=false) decode asynchronously
+// on background workers during frames 0..132 before the 3D TitleStage fade-in
+// at frame 133 (zero extra loading screen delay).
+inline constexpr size_t kSm3dlBlockingBootPrewarmCount = 55U;
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 88> kSm3dlBootPrewarmTextures{{
+    // Blocking UI seeds (55 entries <= 64 blocking cap):
     // TitleStage, TitleLogo, MessageFont14, MarioFont32, PictureFont20, FileSelect A/B/C/Info
     {0xc8ea95d872d389efULL, true, 64U, 128U, 11U, true, true},
     {0xb6cbc001f4b0d184ULL, true, 64U, 128U, 11U, true, true},
@@ -282,19 +286,72 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 48> kSm3dlBoot
     {0xaaf562a971b86089ULL, true, 64U, 128U, 9U, true, true},  // ButtonItemStock: MyItemFrame
     // Binoculars (GameTelescopeArrow)
     {0x2f59a5d191b3c527ULL, true, 64U, 32U, 9U, true, true},   // GameTelescopeArrow: MYTelescopeArrow
+    // Remaining TitleLogo / TitleStart UI sheets (HD UI Pack / multi-pack coverage)
+    {0x984577c6a535afafULL, true, 256U, 16U, 11U, true, true},  // TitleLogo: MyTitleDepth1
+    {0x417005c674ff86f8ULL, true, 256U, 128U, 11U, true, true}, // TitleLogo: MyTitleShadow
+    {0x997c1bded88ad3c0ULL, true, 32U, 32U, 11U, true, true},   // TitleLogo / TitleStart: MyWipeCurtain
+    {0x747d5f2b93852bbaULL, true, 32U, 64U, 9U, true, true},    // TitleStart: MyCameraButton32x64
+    {0xaa61216af8cb5508ULL, true, 32U, 32U, 9U, true, true},    // TitleStart: MyGuideL
+    {0xad59732c2a07024cULL, true, 64U, 64U, 9U, true, true},    // TitleStart: MyGuidePad
+    {0xdcc7047f06224c25ULL, true, 64U, 64U, 9U, true, true},    // TitleStart: MyGuideY
+    // Non-blocking background TitleStage 3D/world seeds (33 entries; UiTexture=false, Blocking=false):
+    // Verified Henriko 1080p ENVIRONMENT & MARIO textures on TitleStage (14 PNGs, ~4.0 MiB)
+    {0x660f89d824a98f25ULL, true, 128U, 128U, 12U, false, false}, // TitleField/StepB: HedgeLeefBasicNoPattern
+    {0x1f7a3a26dcb0ebe4ULL, true, 256U, 256U, 12U, false, false}, // TitleField/StepB: SoilLayerB_LC_dif
+    {0x21f90eb3b034368cULL, true, 128U, 128U, 12U, false, false}, // TitleFieldStepB: FieldWalk_dif
+    {0xce649e4b5c3c795cULL, true, 128U, 64U, 12U, false, false},  // TitleFieldStepB/BlockBrick: object_sm01_BlockBrick001_dif.0
+    {0x9fb40f050232eb64ULL, true, 64U, 64U, 13U, false, false},   // TitleField/StepB: xx_TreeLeaf01Small_dif
+    {0xaac1c727c5ba0206ULL, true, 128U, 128U, 13U, false, false}, // TitleField/StepB: etc_nm01_Neji01_dif
+    {0x694b11fe5b5d7c01ULL, true, 128U, 128U, 12U, false, false}, // Mario/MarioMini: player_dw01_MarioBody_dif
+    {0x72af8d125f5845d3ULL, true, 128U, 128U, 12U, false, false}, // Mario: player_dw01_MarioHead_dif
+    {0x5b2dcbff4466c640ULL, true, 32U, 128U, 12U, false, false},  // Mario/MarioRaccoonDog: player_dw01_MarioEye_dif.0
+    {0x5ccdab6d24237e52ULL, true, 32U, 128U, 12U, false, false},  // Mario/MarioRaccoonDog: player_dw01_MarioEye_dif.1
+    {0xfd52b6edbdec30a5ULL, true, 32U, 128U, 12U, false, false},  // Mario/MarioRaccoonDog: player_dw01_MarioEye_dif.2
+    {0x30ecaa97409d2aa1ULL, true, 32U, 128U, 12U, false, false},  // Mario/MarioRaccoonDog: player_dw01_MarioEye_dif.3
+    {0x363235dd83406a75ULL, true, 128U, 128U, 12U, false, false}, // MarioFire: player_dw01_MarioBody_dif
+    {0xffb3a9b8bd789fe5ULL, true, 128U, 128U, 12U, false, false}, // MarioFire: player_dw01_MarioHead_dif
+    // Core TitleStage sky/grass/cloud/prop/actor diffuse textures (zero cost when absent from a pack)
+    {0x3374fc3edefb9be4ULL, true, 16U, 16U, 12U, false, false},   // TitleField: env_nm01_sky001_dif
+    {0x46af91e5bf3a7705ULL, true, 256U, 256U, 12U, false, false}, // TitleField: LawnPattern00Mask
+    {0x92ebf165e190b29cULL, true, 64U, 64U, 12U, false, false},   // TitleField: SandPattern000
+    {0x02687b8d98c5fc5eULL, true, 64U, 64U, 12U, false, false},   // TitleField: etc_my03_cloudnoise_dif
+    {0xcfd82c831f67f45dULL, true, 128U, 64U, 13U, false, false},  // TitleField: plant_my03_DemoGrass02_dif
+    {0xbdeccd91a2c15782ULL, true, 64U, 64U, 12U, false, false},   // TitleFieldStepB: Lawn_ms01_LawnPattern02
+    {0x49768cdd081cf77dULL, true, 32U, 32U, 12U, false, false},   // TitleFieldStepB: StoneEdge
+    {0xc72a0f1ed571a9afULL, true, 32U, 32U, 12U, false, false},   // SkyLayerCloud: LineCloud
+    {0x08a9d50489d96770ULL, true, 16U, 16U, 12U, false, false},   // Dokan: object_xx01_Dokan_dif
+    {0xfd92b2c8a9961644ULL, true, 16U, 16U, 12U, false, false},   // BlockQuestion: object_sm01_BlockQuestion00_dif
+    {0xe1b1345c9f7e91ddULL, true, 64U, 64U, 13U, false, false},   // BlockQuestion: object_sm01_BlockQuestion01_dif
+    {0x0330d19bb7d7d306ULL, true, 32U, 32U, 12U, false, false},   // BlockEmpty: object_sm01_BlockEmpty_dif
+    {0x8e2495fb90bac361ULL, true, 32U, 32U, 12U, false, false},   // BlockNote: object_sm01_BlockNote_dif
+    {0x2b0721d977c7b0f6ULL, true, 64U, 64U, 12U, false, false},   // Coin: object_dw01_Coin_dif
+    {0xcbb0bac8bc68f8ffULL, true, 32U, 64U, 12U, false, false},   // SuperLeaf: object_xx01_SuperLeaf_dif
+    {0x51269d276c07447eULL, true, 64U, 64U, 12U, false, false},   // Kinopio: npc_xx01_Kinopio01_dif
+    {0x36bba27fc1bffa9fULL, true, 32U, 64U, 12U, false, false},   // PeraKuribo: object_xx01_PeraKuribo_dif
+    {0x5b5b8edcf48ded48ULL, true, 64U, 64U, 12U, false, false},   // UsefulStepWoodBlock1x1x1M: Wood_my03_WoodBox_dif
+    {0xe4189ac25a02b682ULL, true, 64U, 64U, 12U, false, false},   // MarioRaccoonDog: player_dw01_MarioBody_dif
 }};
 
 static_assert([]() constexpr {
-    if (kSm3dlBootPrewarmTextures.size() > 64U) {
+    if (kSm3dlBootPrewarmTextures.size() > 160U || kSm3dlBlockingBootPrewarmCount > 64U ||
+        kSm3dlBlockingBootPrewarmCount > kSm3dlBootPrewarmTextures.size()) {
         return false;
     }
     const auto isPow2 = [](uint16_t v) constexpr {
         return v != 0U && (v & static_cast<uint16_t>(v - 1U)) == 0U && v <= 1024U;
     };
+    size_t blockingUiCount = 0U;
     for (size_t i = 0; i < kSm3dlBootPrewarmTextures.size(); ++i) {
         const auto& e = kSm3dlBootPrewarmTextures[i];
-        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U ||
-            !e.UiTexture || !e.Blocking) {
+        if (e.Hash == 0ULL || !isPow2(e.Width) || !isPow2(e.Height) || e.NativeFormat > 13U) {
+            return false;
+        }
+        if (i < kSm3dlBlockingBootPrewarmCount) {
+            if (!e.UiTexture || !e.Blocking) {
+                return false;
+            }
+            ++blockingUiCount;
+        } else if (e.UiTexture || e.Blocking) {
             return false;
         }
         for (size_t j = i + 1U; j < kSm3dlBootPrewarmTextures.size(); ++j) {
@@ -304,8 +361,8 @@ static_assert([]() constexpr {
             }
         }
     }
-    return true;
-}(), "kSm3dlBootPrewarmTextures must contain unique, valid, compact PICA texture seeds");
+    return blockingUiCount == kSm3dlBlockingBootPrewarmCount;
+}(), "kSm3dlBootPrewarmTextures must put 55 unique blocking UI seeds first followed by 33 non-blocking TitleStage world seeds");
 
 [[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
     return IsSm3dlGameplayHapticsSuppressed();
