@@ -13,8 +13,11 @@
 #include <bit>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -92,15 +95,12 @@ constexpr uint32_t kObjGrabs = 0x6CU;       // grab object: message 56 handled
 constexpr uint32_t kObjMsgs = 0x70U;        // grab object: any message
 constexpr uint32_t kCamViewEye = 0x80U;     // LookAtCamera: eye the original used
 
-// The allow objects keep their own receiveMsg; the trampoline stands for them.
-constexpr uint32_t kTrampolineSlot = 0x003C55E4U;
-constexpr uint32_t kTrampolineEu = 0x0012725CU;
 constexpr uint32_t kTitleFromCourse = 0x00125AA8U - 0x0012355CU;  // offsets 3.1
 
-// The read-only segment (exheader, same in all three regions): every patched
-// vtable slot is in it.
-constexpr uint32_t kRodataBegin = 0x003A2000U;
-constexpr uint32_t kRodataEnd = 0x003A2000U + 0x0003EE50U;
+// The read-only segment (exheader: 0x3A2000..0x3E1000 EU/JP/NA, 0x3A1000..0x3E1000 KR/TW/CN):
+// every patched vtable slot is in it.
+constexpr uint32_t kRodataBegin = 0x003A1000U;
+constexpr uint32_t kRodataEnd = 0x003E1000U;
 
 struct Region {
     uint32_t Base = 0;
@@ -533,7 +533,7 @@ class Guest {
     void Boot() {
         CtrlVt = B.CtrlUpdate.Slot - co::kVtCtrlUpdate;
         PlayerVt = B.PlayerInit.Slot - co::kVtInit;
-        TrampolineOriginal = IsUsa() ? kTrampolineEu - 8U : kTrampolineEu;
+        TrampolineOriginal = B.TrampolineReceiveMsg.Original;
         M.S(B.CtrlUpdate.Original, B.CodeCheckWord);  // the code is readable, as in the game
         M.S(B.CtrlUpdate.Slot, B.CtrlUpdate.Original);
         M.S(B.CtrlSample.Slot, B.CtrlSample.Original);
@@ -591,7 +591,6 @@ class Guest {
         for (const co::SlotHook& g : B.GrabFilter) {
             M.S(g.Slot, g.Original);
         }
-        M.S(kTrampolineSlot, TrampolineOriginal);
         M.S(kStateVt + co::kStateIsDeadSlot, kFnIsDead);
 
         App = Alloc(0x80U);
@@ -1083,8 +1082,7 @@ void TestInstall(const co::CoopBuild& b) {
     g.M.S(b.GrabFilter[7].Slot, 0x12345678U);
     co::CoopHooks h2{ModelConfig()};
     CHECK(!h2.Install(g.M));
-    const std::size_t expectedSlots =
-        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : co::CoopHooks::kSlotCount - 17U;
+    const std::size_t expectedSlots = co::CoopHooks::kSlotCount;
     CHECK(all.size() == expectedSlots);
     for (std::size_t i = 0; i < 9; ++i) {
         CHECK(g.M.W(all[i]) == before[i]);
@@ -1386,7 +1384,7 @@ void TestGrabObjects(const co::CoopBuild& b) {
     for (const co::SlotHook& f : b.GrabFilter) {
         filtered.push_back(g.MakeObject(f.Slot));
     }
-    const uint32_t trampoline = g.MakeObject(kTrampolineSlot);
+    const uint32_t trampoline = g.MakeObject(b.TrampolineReceiveMsg.Slot);
     for (uint32_t o : filtered) {
         g.Touch.emplace_back(p2, o);
     }
@@ -4654,20 +4652,10 @@ void TestPitDeathAndNoJoinRescueInvuln(const co::CoopBuild& b) {
 //   DemoStageEnd, Surprise), and pipe/mystery-box/change-player hiding.
 // - Hook C removes the partner resource category and resets map state on dtor.
 // - Savestate persistence retains MapP1, MapP2, MapCategoryAdded, MapFlags.
-// - KOR/TW/CN builds with {0, 0} World Map slots install/sync/uninstall safely.
+// - All 3 build families (EU/JP, NA, KOR/TW/CN) have full World Map hooks.
 void TestWorldMapPartnerFollow(const co::CoopBuild& b) {
-    if (b.PlayerModelAppear.Slot == 0U) {
-        // KOR/TW/CN: {0, 0} World Map hooks are skipped cleanly during install, restore, and uninstall.
-        Rig r(b);
-        CHECK(r.H.Installed() && r.G.M.Faults == 0U && r.H.MapPlayer2() == 0U);
-        const co::PersistBlock empty = r.H.SaveState();
-        r.H.NoteStateRestored(r.G.M, &empty);
-        CHECK(r.H.Installed() && r.G.M.Faults == 0U);
-        r.H.SetEnabled(false);
-        CHECK(r.H.Uninstall(r.G.M));
-        CHECK(!r.H.Installed() && r.G.M.Faults == 0U && Clean(r.G));
-        return;
-    }
+    CHECK(b.PlayerModelAppear.Slot != 0U && b.CourseSelectMove.Slot != 0U &&
+          b.CourseSelectDtor.Slot != 0U && b.CourseSelectPlayerCtorPc != 0U);
 
     constexpr uint32_t kMapPlayerVt = 0x00100380U;
     constexpr uint32_t kFnMapModelAlive = 0x00100040U;
@@ -6017,9 +6005,10 @@ void TestBuild6CoopFixes(const co::CoopBuild& b) {
         CHECK((g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU) == 0U && Clean(g));
     }
 
-    // 4. EU/NA-specific Build 6 hooks: Trampoline mutex + non-warp bind, Rope/TreeA receiveMsg scoping,
-    //    Telescope SetCoopMotionOwnerPort, and PlayerSeStartSe persistent P2-only DSP haptic routing.
-    if (b.TrampolineReceiveMsg.Slot != 0U) {
+    // 4. Build 6 hooks (ALL 3 builds: EU/JP, NA, KOR/TW/CN): Trampoline mutex + non-warp bind,
+    //    Rope/TreeA receiveMsg scoping, Telescope SetCoopMotionOwnerPort, and PlayerSeStartSe.
+    CHECK(b.TrampolineReceiveMsg.Slot != 0U && b.PlayerSeStartSe.Slot != 0U);
+    {
         Rig r(b);
         Guest& g = r.G;
         uint8_t lastMask = 0U;
@@ -6246,9 +6235,8 @@ void TestTriggeredPlatformsWaitForBothPlayers(const co::CoopBuild& b) {
     CHECK(!co::PlayerStandingOnTriggeredPlatform({-850.0F, -450.0F, -300.0F}, {-350.0F, -450.0F, -300.0F}));
     CHECK(co::TriggeredPlatformsAreSiblings({3050.0F, -450.0F, -5050.0F}, {3650.0F, -450.0F, -5050.0F}));
     CHECK(!co::TriggeredPlatformsAreSiblings({-350.0F, -450.0F, -300.0F}, {50.0F, -450.0F, -1850.0F}));
-    if (b.RailMoveMove.Slot == 0U || b.SwingLiftReceiveMsg.Slot == 0U) {
-        return;
-    }
+    CHECK(b.RailMoveMove.Slot != 0U && b.KeyMoveMove.Slot != 0U &&
+          b.SwingLiftReceiveMsg.Slot != 0U && b.BoneCoasterReceiveMsg.Slot != 0U);
 
     Rig r(b);
     Guest& g = r.G;
@@ -6469,6 +6457,114 @@ void TestPerfFastPaths(const co::CoopBuild& b) {
     }
 }
 
+void TestRealCodeBinParity() {
+    const char* dirEnv = std::getenv("SM3DL_TEST_CODE_DIR");
+    if (dirEnv == nullptr || dirEnv[0] == '\0') {
+        return;
+    }
+    struct RealCodeMemory {
+        enum : uint32_t { kBase = 0x00100000U };
+        std::vector<uint8_t> Bytes;
+        uint64_t GuestRodataWrites = 0U;
+        uint64_t HostWrites = 0U;
+
+        bool Read32(uint32_t a, uint32_t* out) const noexcept {
+            if (a < kBase || static_cast<uint64_t>(a - kBase) + 4U > Bytes.size()) return false;
+            std::memcpy(out, Bytes.data() + (a - kBase), 4U);
+            return true;
+        }
+        bool Write32(uint32_t a, uint32_t v) noexcept {
+            if (a >= kRodataBegin && a < kRodataEnd) {
+                ++GuestRodataWrites;
+                return false;
+            }
+            if (a < kBase || static_cast<uint64_t>(a - kBase) + 4U > Bytes.size()) return false;
+            std::memcpy(Bytes.data() + (a - kBase), &v, 4U);
+            return true;
+        }
+        bool WriteHostBytes(uint32_t a, std::span<const uint8_t> data) noexcept {
+            if (a < kBase || static_cast<uint64_t>(a - kBase) + data.size() > Bytes.size()) return false;
+            std::memcpy(Bytes.data() + (a - kBase), data.data(), data.size());
+            ++HostWrites;
+            return true;
+        }
+        uint32_t W(uint32_t a) const noexcept {
+            uint32_t v = 0U;
+            (void)Read32(a, &v);
+            return v;
+        }
+    };
+
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(dirEnv)) {
+        if (entry.is_regular_file() && entry.path().filename().string().ends_with(".code.bin")) {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    CHECK(!files.empty());
+
+    for (const auto& path : files) {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        CHECK(f.good());
+        const auto sz = static_cast<std::size_t>(f.tellg());
+        f.seekg(0, std::ios::beg);
+        RealCodeMemory mem;
+        mem.Bytes.resize(sz);
+        f.read(reinterpret_cast<char*>(mem.Bytes.data()), static_cast<std::streamsize>(sz));
+        CHECK(f.good() && mem.Bytes.size() >= 0x2F4000U);
+        const std::vector<uint8_t> origBytes = mem.Bytes;
+
+        co::CoopHooks h{ModelConfig()};
+        CHECK(h.Install(mem));
+        CHECK(h.Support() == co::BuildSupport::Supported && h.Build() != nullptr);
+        CHECK(mem.GuestRodataWrites == 0U);
+        const co::CoopBuild& b = *h.Build();
+
+        // Pairwise exclusivity: no other build's CtrlUpdate + PlayerInit + StageSceneDelete match.
+        int matchedBuilds = 0;
+        for (const co::CoopBuild& cand : co::kCoopBuilds) {
+            uint32_t wCtrl = 0U, wInit = 0U, wDel = 0U, wCode = 0U;
+            std::memcpy(&wCtrl, origBytes.data() + (cand.CtrlUpdate.Slot - RealCodeMemory::kBase), 4U);
+            std::memcpy(&wInit, origBytes.data() + (cand.PlayerInit.Slot - RealCodeMemory::kBase), 4U);
+            std::memcpy(&wDel, origBytes.data() + (cand.StageSceneDelete.Slot - RealCodeMemory::kBase), 4U);
+            std::memcpy(&wCode, origBytes.data() + (cand.CtrlUpdate.Original - RealCodeMemory::kBase), 4U);
+            if (wCtrl == cand.CtrlUpdate.Original && wInit == cand.PlayerInit.Original &&
+                wDel == cand.StageSceneDelete.Original && wCode == cand.CodeCheckWord) {
+                ++matchedBuilds;
+            }
+        }
+        CHECK(matchedBuilds == 1);
+
+        // Verify all 13 ExecuteTable capacity patches expanded cleanly.
+        for (const co::TableCapacityPatch& cap : co::kExecuteTableCapacityPatches) {
+            const uint32_t addr = static_cast<uint32_t>(static_cast<int64_t>(cap.Addr) + b.ExecuteTableShift);
+            CHECK(mem.W(addr) == cap.Expanded);
+        }
+        // Verify Luigi / Mario category strings are non-empty Shift-JIS strings.
+        CHECK(origBytes[b.LuigiCategoryStr - RealCodeMemory::kBase] != 0U &&
+              origBytes[b.MarioCategoryStr - RealCodeMemory::kBase] != 0U);
+
+        // Uninstall must restore the real retail code.bin byte-for-byte!
+        CHECK(h.Uninstall(mem));
+        CHECK(mem.Bytes == origBytes && mem.GuestRodataWrites == 0U);
+
+        // Fail-closed check: corrupting a single slot leaves the image byte-for-byte untouched.
+        RealCodeMemory badMem;
+        badMem.Bytes = origBytes;
+        const uint32_t badOff = b.BoneCoasterReceiveMsg.Slot - RealCodeMemory::kBase;
+        badMem.Bytes[badOff] ^= 0xFFU;
+        const std::vector<uint8_t> badBefore = badMem.Bytes;
+        co::CoopHooks badH{ModelConfig()};
+        CHECK(!badH.Install(badMem) && badH.Build() == nullptr &&
+              badH.Support() == co::BuildSupport::Unsupported &&
+              badMem.Bytes == badBefore && badMem.HostWrites == 0U && badMem.GuestRodataWrites == 0U);
+
+        std::printf("  real code.bin verified (co-op 57 slots + 13 ExecuteTable): %s -> %s\n",
+                    path.filename().string().c_str(), b.Name);
+    }
+}
+
 struct Case {
     const char* Name;
     void (*Fn)(const co::CoopBuild&);
@@ -6568,6 +6664,7 @@ int main() {
             std::printf("  %s\n", gFailures == before ? "ok" : "FAILED");
         }
     }
+    TestRealCodeBinParity();
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

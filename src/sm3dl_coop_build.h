@@ -600,15 +600,15 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         }},
         0xE92D47F0U,  // CodeCheckWord
         -0xEA0,  // ExecuteTableShift
-        SlotHook{0U, 0U},  // PlayerModelAppear (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // CourseSelectMove (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // CourseSelectDtor (unsupported on KOR/TW/CN)
-        0U,  // CourseSelectAppearReturnPc
-        0U,  // CourseSelectPlayerCtorPc
-        0U,  // CourseSelectPlayerInitPc
-        0U,  // CourseSelectPlayerUpdatePc
-        0U,  // SetNervePc
-        0U,  // CourseSelectNrvWait
+        SlotHook{0x003C5C50U, 0x0027F384U},  // PlayerModelAppear
+        SlotHook{0x003CC46CU, 0x0013E864U},  // CourseSelectMove
+        SlotHook{0x003CC45CU, 0x0017E094U},  // CourseSelectDtor
+        0x00189650U,  // CourseSelectAppearReturnPc
+        0x00189734U,  // CourseSelectPlayerCtorPc
+        0x001895C4U,  // CourseSelectPlayerInitPc
+        0x00189724U,  // CourseSelectPlayerUpdatePc
+        0x0027FA24U,  // SetNervePc
+        0x003F824CU,  // CourseSelectNrvWait
         0x0024C01CU,  // ColliderResetPc
         0x003D5410U,  // SeRequestVt
         SlotHook{0x003CBE90U, 0x001E3590U},  // TreeAChildUpdate
@@ -628,24 +628,24 @@ inline constexpr std::array<CoopBuild, 3> kCoopBuilds{{
         SlotHook{0x003D36C4U, 0x0026D530U},  // WarpDoorMove
         SlotHook{0x003D36DCU, 0x00317AC4U},  // WarpDoorReceiveMsg
         SlotHook{0x003B135CU, 0x0035CC50U},  // ItemStockNrvWait
-        SlotHook{0U, 0U},  // RopeReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // PoleReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // TreeAReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // TelescopeReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // TrampolineMove (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // TrampolineReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // TrampolineControl (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // BlockNoteMove (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // BlockNoteReceiveMsg (unsupported on KOR/TW/CN)
+        SlotHook{0x003D1440U, 0x002D6D00U},  // RopeReceiveMsg
+        SlotHook{0x003D13A8U, 0x002D5778U},  // PoleReceiveMsg
+        SlotHook{0x003D19B8U, 0x002F7D08U},  // TreeAReceiveMsg
+        SlotHook{0x003D4908U, 0x00322610U},  // TelescopeReceiveMsg
+        SlotHook{0x003C47FCU, 0x0026D530U},  // TrampolineMove
+        SlotHook{0x003C4814U, 0x001277E8U},  // TrampolineReceiveMsg
+        SlotHook{0x003C482CU, 0x00127A64U},  // TrampolineControl
+        SlotHook{0x003D3988U, 0x0026D530U},  // BlockNoteMove
+        SlotHook{0x003D39A0U, 0x00148328U},  // BlockNoteReceiveMsg
         SlotHook{0x003D339CU, 0x0026D530U},  // GoalPoleMove
         SlotHook{0x003D33B4U, 0x00314DA0U},  // GoalPoleReceiveMsg
-        SlotHook{0U, 0U},  // PlayerSeStartSe (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // RailMoveMove (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // KeyMoveMove (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // SwingLiftReceiveMsg (unsupported on KOR/TW/CN)
-        SlotHook{0U, 0U},  // BoneCoasterReceiveMsg (unsupported on KOR/TW/CN)
-        0U,  // RailMoveNrvStandBy
-        0U,  // KeyMoveNrvStandBy
+        SlotHook{0x003C5B80U, 0x00325404U},  // PlayerSeStartSe
+        SlotHook{0x003CBCCCU, 0x0026D530U},  // RailMoveMove
+        SlotHook{0x003C9918U, 0x0026D530U},  // KeyMoveMove
+        SlotHook{0x003D4870U, 0x0032225CU},  // SwingLiftReceiveMsg
+        SlotHook{0x003CC0A4U, 0x00179644U},  // BoneCoasterReceiveMsg
+        0x003F9820U,  // RailMoveNrvStandBy
+        0x003F95A8U,  // KeyMoveNrvStandBy
     },
 }};
 
@@ -785,10 +785,51 @@ static_assert(detail::kNa.BoneCoasterReceiveMsg.Slot == detail::kEu.BoneCoasterR
               detail::kNa.BoneCoasterReceiveMsg.Original == detail::kEu.BoneCoasterReceiveMsg.Original - 8U);
 static_assert(detail::kNa.RailMoveNrvStandBy == detail::kEu.RailMoveNrvStandBy &&
               detail::kNa.KeyMoveNrvStandBy == detail::kEu.KeyMoveNrvStandBy);
-static_assert(kCoopBuilds[2].PlayerModelAppear.Slot == 0U &&
-              kCoopBuilds[2].CourseSelectMove.Slot == 0U &&
-              kCoopBuilds[2].CourseSelectDtor.Slot == 0U &&
-              kCoopBuilds[2].CourseSelectPlayerCtorPc == 0U);
+static_assert([] {
+    for (const CoopBuild& b : kCoopBuilds) {
+        const auto okSlot = [](const SlotHook& h) constexpr { return h.Slot != 0U && h.Original != 0U; };
+        if (!okSlot(b.CtrlUpdate) || !okSlot(b.CtrlSample) || !okSlot(b.PlayerInit) ||
+            !okSlot(b.PlayerMovement) || !okSlot(b.PlayerAttackSensor) || !okSlot(b.PlayerReceiveMsg) ||
+            !okSlot(b.LookAtCalcView) || !okSlot(b.LookAtCalcViewSub) || !okSlot(b.PlayerNoDamage) ||
+            !okSlot(b.StageSceneDelete) || !okSlot(b.PoleMove) || !okSlot(b.RopeMove) || !okSlot(b.TreeAMove) ||
+            !okSlot(b.PlayerModelAppear) || !okSlot(b.CourseSelectMove) || !okSlot(b.CourseSelectDtor) ||
+            !okSlot(b.TreeAChildUpdate) || !okSlot(b.TreeACalcAnim) || !okSlot(b.TelescopeMove) ||
+            !okSlot(b.TelescopeCalcAnim) || !okSlot(b.StateIsJump) || !okSlot(b.LuigiVoiceApply) ||
+            !okSlot(b.MarioVoiceApply) || !okSlot(b.KillerGeneratorMove) || !okSlot(b.DokanMove) ||
+            !okSlot(b.DokanReceiveMsg) || !okSlot(b.DokanWorldWarpMove) || !okSlot(b.DokanWorldWarpReceiveMsg) ||
+            !okSlot(b.WarpCubeMove) || !okSlot(b.WarpCubeReceiveMsg) || !okSlot(b.WarpDoorMove) ||
+            !okSlot(b.WarpDoorReceiveMsg) || !okSlot(b.ItemStockNrvWait) || !okSlot(b.RopeReceiveMsg) ||
+            !okSlot(b.PoleReceiveMsg) || !okSlot(b.TreeAReceiveMsg) || !okSlot(b.TelescopeReceiveMsg) ||
+            !okSlot(b.TrampolineMove) || !okSlot(b.TrampolineReceiveMsg) || !okSlot(b.TrampolineControl) ||
+            !okSlot(b.BlockNoteMove) || !okSlot(b.BlockNoteReceiveMsg) || !okSlot(b.GoalPoleMove) ||
+            !okSlot(b.GoalPoleReceiveMsg) || !okSlot(b.PlayerSeStartSe) || !okSlot(b.RailMoveMove) ||
+            !okSlot(b.KeyMoveMove) || !okSlot(b.SwingLiftReceiveMsg) || !okSlot(b.BoneCoasterReceiveMsg)) {
+            return false;
+        }
+        for (const SlotHook& g : b.GrabFilter) {
+            if (!okSlot(g)) return false;
+        }
+        if (b.CourseSelectAppearReturnPc == 0U || b.CourseSelectPlayerCtorPc == 0U ||
+            b.CourseSelectPlayerInitPc == 0U || b.CourseSelectPlayerUpdatePc == 0U ||
+            b.SetNervePc == 0U || b.CourseSelectNrvWait == 0U ||
+            b.RailMoveNrvStandBy == 0U || b.KeyMoveNrvStandBy == 0U) {
+            return false;
+        }
+        // Within-vtable offset invariants across all builds.
+        if (b.CourseSelectMove.Slot != b.CourseSelectDtor.Slot + 0x10U ||
+            b.RopeReceiveMsg.Slot != b.RopeMove.Slot + 0x18U ||
+            b.PoleReceiveMsg.Slot != b.PoleMove.Slot + 0x18U ||
+            b.TreeAReceiveMsg.Slot != b.TreeAMove.Slot + 0x18U ||
+            b.TelescopeReceiveMsg.Slot != b.TelescopeMove.Slot + 0x18U ||
+            b.TrampolineReceiveMsg.Slot != b.TrampolineMove.Slot + 0x18U ||
+            b.TrampolineControl.Slot != b.TrampolineMove.Slot + 0x30U ||
+            b.BlockNoteReceiveMsg.Slot != b.BlockNoteMove.Slot + 0x18U ||
+            b.GoalPoleReceiveMsg.Slot != b.GoalPoleMove.Slot + 0x18U) {
+            return false;
+        }
+    }
+    return true;
+}());
 static_assert([] {
     for (std::size_t i = 0; i < detail::kEu.GrabFilter.size(); ++i) {
         if (detail::kNa.GrabFilter[i].Slot != detail::kEu.GrabFilter[i].Slot) return false;
@@ -820,7 +861,25 @@ static_assert([] {
             k.WarpCubeMove.Slot == o.WarpCubeMove.Slot || k.WarpCubeReceiveMsg.Slot == o.WarpCubeReceiveMsg.Slot ||
             k.WarpDoorMove.Slot == o.WarpDoorMove.Slot || k.WarpDoorReceiveMsg.Slot == o.WarpDoorReceiveMsg.Slot ||
             k.ItemStockNrvWait.Slot == o.ItemStockNrvWait.Slot ||
+            k.PlayerModelAppear.Slot == o.PlayerModelAppear.Slot ||
+            k.CourseSelectMove.Slot == o.CourseSelectMove.Slot ||
+            k.CourseSelectDtor.Slot == o.CourseSelectDtor.Slot ||
+            k.RopeReceiveMsg.Slot == o.RopeReceiveMsg.Slot ||
+            k.PoleReceiveMsg.Slot == o.PoleReceiveMsg.Slot ||
+            k.TreeAReceiveMsg.Slot == o.TreeAReceiveMsg.Slot ||
+            k.TelescopeReceiveMsg.Slot == o.TelescopeReceiveMsg.Slot ||
+            k.TrampolineMove.Slot == o.TrampolineMove.Slot ||
+            k.TrampolineReceiveMsg.Slot == o.TrampolineReceiveMsg.Slot ||
+            k.TrampolineControl.Slot == o.TrampolineControl.Slot ||
+            k.BlockNoteMove.Slot == o.BlockNoteMove.Slot ||
+            k.BlockNoteReceiveMsg.Slot == o.BlockNoteReceiveMsg.Slot ||
             k.GoalPoleMove.Slot == o.GoalPoleMove.Slot || k.GoalPoleReceiveMsg.Slot == o.GoalPoleReceiveMsg.Slot ||
+            k.PlayerSeStartSe.Slot == o.PlayerSeStartSe.Slot ||
+            k.RailMoveMove.Slot == o.RailMoveMove.Slot || k.KeyMoveMove.Slot == o.KeyMoveMove.Slot ||
+            k.SwingLiftReceiveMsg.Slot == o.SwingLiftReceiveMsg.Slot ||
+            k.BoneCoasterReceiveMsg.Slot == o.BoneCoasterReceiveMsg.Slot ||
+            k.CourseSelectNrvWait == o.CourseSelectNrvWait ||
+            k.RailMoveNrvStandBy == o.RailMoveNrvStandBy || k.KeyMoveNrvStandBy == o.KeyMoveNrvStandBy ||
             k.AppPtr == o.AppPtr || k.ControllerManagerPtr == o.ControllerManagerPtr) {
             return false;
         }

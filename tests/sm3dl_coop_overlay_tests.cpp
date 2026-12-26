@@ -619,6 +619,19 @@ int main() {
               titleHooks.BootPrewarmTextures.size() == 160U &&
               titleHooks.BuildVirtualRomFsFiles == &Sm3dlSwitch::BuildSm3dlBootVirtualRomFsFiles,
           "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, 160 boot prewarm seeds, and BuildSm3dlBootVirtualRomFsFiles");
+    Check(titleHooks.Identity.GameFontArchive == "LocalizedData/EuEnglish/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[0] == "LocalizedData/UsEnglish/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[1] == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[2] == "LocalizedData/KrKorean/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[3] == "LocalizedData/TwTradChinese/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[4] == "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
+          "SM3DL TitleHooks covers font archives for all 6 retail regions (EU/US/JP/KR/TW/CN)");
+    for (const sm3dl::coop::CoopBuild& b : sm3dl::coop::kCoopBuilds) {
+        Check(b.PlayerModelAppear.Slot != 0U && b.CourseSelectMove.Slot != 0U &&
+                  b.CourseSelectDtor.Slot != 0U && b.PlayerSeStartSe.Slot != 0U &&
+                  b.RailMoveMove.Slot != 0U && b.KeyMoveMove.Slot != 0U,
+              "every SM3DL CoopBuild entry supports World Map, Build 6, and triggered platform hooks");
+    }
 
     if (gFailures == 0) {
         std::printf("sm3dl_coop_overlay_tests: %d checks, 0 failures\n", gChecks);

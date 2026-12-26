@@ -7,8 +7,14 @@
 #include "sm3dl_coop.h"
 #include "sm3dl_coop_word_guest.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string_view>
+#include <vector>
 
 namespace {
 
@@ -70,56 +76,151 @@ int main() {
     }
     CHECK(p.HandlesPc(0xFFFF028CU) && p.HandlesPc(0xFFFF0300U));
 
-    // One frame's Update on a guest holding the North America build: the
-    // cheats look for their own build (not seeded here) and co-op installs.
-    WordGuest g;
-    const co::CoopBuild& na = co::kCoopBuilds[1];
-    SeedBuild(g, na);
-    const StarboardCtr::TitleCheatMemory mem = g.View();
-    CHECK(p.ShouldUpdate());
-    p.Update(mem);
-    CHECK(cheats.Engine.GetStats().SignatureChecked && !cheats.Engine.GetStats().SignatureMatches);
-    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
-          g.GuestRodataWrites == 0);
-
-    // The cheats are idle now; co-op alone keeps the update going, and the
-    // cheats get their idle call instead of their update.
-    CHECK(!base.ShouldUpdate() && p.ShouldUpdate());
-    p.Update(mem);
-    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount));
-
-    // A cheats PC goes to the cheats (no build matched: not handled), a
-    // co-op PC to co-op.
-    uint32_t regs[16] = {};
-    StarboardCtr::TitleCheatGuestState state{regs};
-    uint32_t next = 0U;
-    CHECK(!p.ExecuteHook(0xFFFF028CU, state, mem, &next));
-    regs[0] = 0x20000000U;
-    CHECK(p.ExecuteHook(g.Words[na.CtrlUpdate.Slot], state, mem, &next) && next == na.CtrlUpdate.Original);
-
-    // Off: the next Update takes co-op's slots out; nobody wants updates.
-    p.OnSettingChanged("coop_enabled", 0);
-    p.Update(mem);
-    CHECK(PatchedCoopSlots(g, na, p) == 0 && !p.ShouldUpdate());
-
-    // A load: both hear of it; the cheats re-check their build and co-op
-    // looks for a Player 2 until Player 1 has moved a few times without one
-    // or the scene ends (here: no frames, then the course scene's delete).
-    p.NoteStateRestored();
-    CHECK(!cheats.Engine.GetStats().SignatureChecked && Sm3dlSwitch::Sm3dlCoopWantsUpdate());
-    CHECK(p.ShouldUpdate());
-    for (int i = 0; i < 6; ++i) {
+    // Every build family (EU/JP, NA, KOR/TW/CN): co-op installs all 57 slots,
+    // handles hooks, uninstalls cleanly, and handles NoteStateRestored + StageSceneDelete.
+    for (std::size_t buildIdx = 0U; buildIdx < co::kCoopBuilds.size(); ++buildIdx) {
+        cheats.Engine.NoteStateRestored();
+        cheats.Engine.NoteStateRestored();
+        WordGuest g;
+        const co::CoopBuild& b = co::kCoopBuilds[buildIdx];
+        SeedBuild(g, b);
+        const StarboardCtr::TitleCheatMemory mem = g.View();
+        p.OnSettingChanged("coop_enabled", 1);
+        CHECK(p.ShouldUpdate());
         p.Update(mem);
+        CHECK(cheats.Engine.GetStats().SignatureChecked && !cheats.Engine.GetStats().SignatureMatches);
+        CHECK(PatchedCoopSlots(g, b, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
+              g.GuestRodataWrites == 0);
+
+        // The cheats are idle now; co-op alone keeps the update going, and the
+        // cheats get their idle call instead of their update.
+        CHECK(!base.ShouldUpdate() && p.ShouldUpdate());
+        p.Update(mem);
+        CHECK(PatchedCoopSlots(g, b, p) == static_cast<int>(co::CoopHooks::kSlotCount));
+
+        // A cheats PC goes to the cheats (no build matched: not handled), a
+        // co-op PC to co-op.
+        uint32_t regs[16] = {};
+        StarboardCtr::TitleCheatGuestState state{regs};
+        uint32_t next = 0U;
+        CHECK(!p.ExecuteHook(0xFFFF028CU, state, mem, &next));
+        regs[0] = 0x20000000U;
+        CHECK(p.ExecuteHook(g.Words[b.CtrlUpdate.Slot], state, mem, &next) && next == b.CtrlUpdate.Original);
+
+        // Off: the next Update takes co-op's slots out; nobody wants updates.
+        p.OnSettingChanged("coop_enabled", 0);
+        p.Update(mem);
+        CHECK(PatchedCoopSlots(g, b, p) == 0 && !p.ShouldUpdate());
+
+        // A load: both hear of it; the cheats re-check their build and co-op
+        // looks for a Player 2 until Player 1 has moved a few times without one
+        // or the scene ends (here: no frames, then the course scene's delete).
+        p.NoteStateRestored();
+        CHECK(!cheats.Engine.GetStats().SignatureChecked && Sm3dlSwitch::Sm3dlCoopWantsUpdate());
+        CHECK(p.ShouldUpdate());
+        for (int i = 0; i < 6; ++i) {
+            p.Update(mem);
+        }
+        CHECK(PatchedCoopSlots(g, b, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
+              g.GuestRodataWrites == 0);
+        regs[0] = 0x30000000U;
+        CHECK(p.ExecuteHook(g.Words[b.StageSceneDelete.Slot], state, mem, &next) &&
+              next == b.StageSceneDelete.Original);
+        p.Update(mem);
+        CHECK(PatchedCoopSlots(g, b, p) == 0 && g.GuestRodataWrites == 0);
+        // Co-op idle again: the gate is the cheats' own (here still on, since
+        // their restore work waits for a build this guest does not hold).
+        CHECK(!Sm3dlSwitch::Sm3dlCoopWantsUpdate() && p.ShouldUpdate() == base.ShouldUpdate());
     }
-    CHECK(PatchedCoopSlots(g, na, p) == static_cast<int>(co::CoopHooks::kSlotCount) &&
-          g.GuestRodataWrites == 0);
-    regs[0] = 0x30000000U;
-    CHECK(p.ExecuteHook(g.Words[na.StageSceneDelete.Slot], state, mem, &next) && next == na.StageSceneDelete.Original);
-    p.Update(mem);
-    CHECK(PatchedCoopSlots(g, na, p) == 0 && g.GuestRodataWrites == 0);
-    // Co-op idle again: the gate is the cheats' own (here still on, since
-    // their restore work waits for a build this guest does not hold).
-    CHECK(!Sm3dlSwitch::Sm3dlCoopWantsUpdate() && p.ShouldUpdate() == base.ShouldUpdate());
+
+    // Optional real retail code.bin verification (SM3DL_TEST_CODE_DIR): verifies
+    // cheats + co-op coexist cleanly on EVERY real retail binary with zero slot collisions.
+    if (const char* dirEnv = std::getenv("SM3DL_TEST_CODE_DIR");
+        dirEnv != nullptr && dirEnv[0] != '\0') {
+        struct RealImageGuest {
+            enum : uint32_t { kBase = 0x00100000U };
+            std::vector<uint8_t> Bytes;
+            int GuestRodataWrites = 0;
+
+            static RealImageGuest& Self(void* ctx) noexcept { return *static_cast<RealImageGuest*>(ctx); }
+            StarboardCtr::TitleCheatMemory View() noexcept {
+                StarboardCtr::TitleCheatMemory m{};
+                m.Context = this;
+                m.IsMappedFn = [](void* ctx, uint32_t addr, size_t sz) noexcept {
+                    return addr >= kBase &&
+                           static_cast<uint64_t>(addr - kBase) + sz <= Self(ctx).Bytes.size();
+                };
+                m.Read32Fn = [](void* ctx, uint32_t addr, uint32_t* out) noexcept {
+                    auto& s = Self(ctx);
+                    if (addr < kBase || static_cast<uint64_t>(addr - kBase) + 4U > s.Bytes.size()) {
+                        return false;
+                    }
+                    std::memcpy(out, s.Bytes.data() + (addr - kBase), 4U);
+                    return true;
+                };
+                m.Write32Fn = [](void* ctx, uint32_t addr, uint32_t v) noexcept {
+                    auto& s = Self(ctx);
+                    if (addr >= kRodataBegin && addr < kRodataEnd) {
+                        ++s.GuestRodataWrites;
+                        return false;
+                    }
+                    if (addr < kBase || static_cast<uint64_t>(addr - kBase) + 4U > s.Bytes.size()) {
+                        return false;
+                    }
+                    std::memcpy(s.Bytes.data() + (addr - kBase), &v, 4U);
+                    return true;
+                };
+                m.WriteHostBytesFn = [](void* ctx, uint32_t addr, std::span<const uint8_t> d) noexcept {
+                    auto& s = Self(ctx);
+                    if (addr < kBase || static_cast<uint64_t>(addr - kBase) + d.size() > s.Bytes.size()) {
+                        return false;
+                    }
+                    std::memcpy(s.Bytes.data() + (addr - kBase), d.data(), d.size());
+                    return true;
+                };
+                return m;
+            }
+        };
+
+        std::vector<std::filesystem::path> files;
+        for (const auto& entry : std::filesystem::directory_iterator(dirEnv)) {
+            if (entry.is_regular_file() && entry.path().filename().string().ends_with(".code.bin")) {
+                files.push_back(entry.path());
+            }
+        }
+        std::sort(files.begin(), files.end());
+        CHECK(!files.empty());
+
+        for (const auto& path : files) {
+            std::ifstream f(path, std::ios::binary | std::ios::ate);
+            CHECK(f.good());
+            const auto sz = static_cast<std::size_t>(f.tellg());
+            f.seekg(0, std::ios::beg);
+            RealImageGuest rg;
+            rg.Bytes.resize(sz);
+            f.read(reinterpret_cast<char*>(rg.Bytes.data()), static_cast<std::streamsize>(sz));
+            CHECK(f.good() && rg.Bytes.size() >= 0x2F4000U);
+            const StarboardCtr::TitleCheatMemory mem = rg.View();
+
+            cheats.Engine.NoteStateRestored();
+            cheats.Engine.NoteStateRestored();
+            p.OnSettingChanged("cheat_invincible", 1);
+            p.OnSettingChanged("coop_enabled", 1);
+            p.Update(mem);
+            CHECK(cheats.Engine.GetStats().SignatureMatches &&
+                  cheats.Engine.GetStats().InvincibleHookPatched &&
+                  cheats.Engine.GetStats().ViewCtrlAreaHookPatched &&
+                  Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled &&
+                  rg.GuestRodataWrites == 0);
+            p.OnSettingChanged("cheat_invincible", 0);
+            p.OnSettingChanged("coop_enabled", 0);
+            p.Update(mem);
+            CHECK(!cheats.Engine.GetStats().InvincibleHookPatched &&
+                  !Sm3dlSwitch::Sm3dlCoopWantsUpdate() && rg.GuestRodataWrites == 0);
+            std::printf("  real code.bin verified (route-A cheats + co-op): %s\n",
+                        path.filename().string().c_str());
+        }
+    }
 
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;

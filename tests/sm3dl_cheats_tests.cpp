@@ -2,14 +2,18 @@
 #include "sm3dl_cheats.h"
 #include "sm3dl_switch_hooks.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -244,8 +248,8 @@ int main() {
                 "steady all-off Update must not read or write guest memory");
     }
 
-    // 2. Both EUR/JPN (build 0) and USA (build 1) verify and apply all cheats cleanly.
-    for (size_t build = 0U; build < 2U; ++build) {
+    // 2. All 3 build families (EUR/JPN, USA, KOR/TWN/CHN) verify and apply all cheats cleanly.
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         Sm3dlCheats cheats;
         Sm3dlCheatConfig cfg{};
@@ -732,9 +736,9 @@ int main() {
             Require(customCheats.ExecuteHook(Sm3dlCheats::kReserveDropAfterPropVelPtrPc, st, sim.Mem, &next) &&
                     next == info.UseStockItemAfterMushroomPc && st.r[13] == kStack,
                     "latched Propeller Box throw returns cleanly");
-            // On NrvUseItem (0x3F10D8), blades vanish immediately before NrvNoItem; mark box dead so flight ends.
+            // On NrvUseItem (ItemStockNrvWait + 4), blades vanish immediately before NrvNoItem; mark box dead so flight ends.
             sim.Mem.PutU32(kProp0 + 0x54U, 1U); // dead / consumed
-            sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10D8U);
+            sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait + 4U);
             st.r[0] = kStockLayout;
             st.r[13] = kStack;
             st.r[14] = 0x00222222U;
@@ -1082,20 +1086,23 @@ int main() {
                 "provider NoteStateRestored must preserve RepeatStarMedalEvent and clear CurrentStageName");
     }
 
-    // 7. Invincible cheat across BOTH EU/JP (build 0) and NA (build 1):
-    //    - Patches PlayerNoDamage::vtable[7] (0x003D095C)
+    // 7. Invincible cheat across ALL 3 build families (EU/JP, NA, KOR/TW/CN):
+    //    - Patches PlayerNoDamage::vtable[7]
     //    - Damage caller gets r0=1 and returns to lr
-    //    - PlayerBlink caller (0x00181F34 EU/JP, 0x00181F2C NA) tail-branches to real isNoDamage()
+    //    - PlayerBlink caller tail-branches to real isNoDamage()
     //    - Disabling or NoteStateRestored restores exact original PC cleanly
-    for (size_t build = 0U; build < 2U; ++build) {
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
-        const uint32_t expectedOrigPc = (build == 0U) ? 0x0032E3B0U : 0x0032E3A8U;
-        const uint32_t expectedBlinkRet = (build == 0U) ? 0x00181F34U : 0x00181F2CU;
-        Require(info.PlayerNoDamageIsNoDamageSlot == 0x003D095CU &&
+        const uint32_t expectedSlot = (build == 2U) ? 0x003CFB94U : 0x003D095CU;
+        const uint32_t expectedOrigPc =
+            (build == 0U) ? 0x0032E3B0U : ((build == 1U) ? 0x0032E3A8U : 0x0032CB84U);
+        const uint32_t expectedBlinkRet =
+            (build == 0U) ? 0x00181F34U : ((build == 1U) ? 0x00181F2CU : 0x00182684U);
+        Require(info.PlayerNoDamageIsNoDamageSlot == expectedSlot &&
                 info.PlayerNoDamageIsNoDamageOrigPc == expectedOrigPc &&
                 info.PlayerBlinkIsNoDamageRetPc == expectedBlinkRet,
-                "Invincible build table must match verified EU/JP and NA addresses");
+                "Invincible build table must match verified EU/JP, NA, and KOR/TW/CN addresses");
 
         Sm3dlCheats cheats;
         Sm3dlCheatConfig invCfg{};
@@ -1105,8 +1112,8 @@ int main() {
                 cheats.GetStats().InvincibleHookPatched &&
                 cheats.HasActiveGameplayHooks() &&
                 cheats.HandlesPc(Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc) &&
-                sim.Mem.GetU32(0x003D095CU) == Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
-                "Invincible must patch PlayerNoDamage::vtable[7] at 0x003D095C");
+                sim.Mem.GetU32(expectedSlot) == Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc,
+                "Invincible must patch PlayerNoDamage::vtable[7]");
 
         struct FakeState { std::array<uint32_t, 16> r{}; };
         FakeState st{};
@@ -1132,7 +1139,7 @@ int main() {
         cheats.Update(sim.Mem, offCfg);
         Require(!cheats.GetStats().InvincibleHookPatched &&
                 !cheats.HasActiveGameplayHooks() &&
-                sim.Mem.GetU32(0x003D095CU) == expectedOrigPc,
+                sim.Mem.GetU32(expectedSlot) == expectedOrigPc,
                 "disabling Invincible must restore original PlayerNoDamage::vtable[7] PC");
 
         // Calling the hook while disabled still falls through cleanly to real isNoDamage().
@@ -1144,19 +1151,19 @@ int main() {
                 "disabled Invincible hook must tail-branch to real isNoDamage()");
 
         // Savestate restore (NoteStateRestored) with stale patched slot in RAM restores origPc when off.
-        sim.Mem.PutU32(0x003D095CU, Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc);
+        sim.Mem.PutU32(expectedSlot, Sm3dlCheats::kHookPlayerNoDamageIsNoDamagePc);
         cheats.NoteStateRestored();
         cheats.Update(sim.Mem, offCfg);
         Require(!cheats.GetStats().InvincibleHookPatched &&
-                sim.Mem.GetU32(0x003D095CU) == expectedOrigPc,
+                sim.Mem.GetU32(expectedSlot) == expectedOrigPc,
                 "NoteStateRestored with Invincible off must restore original vtable slot");
     }
 
-    // 8. Passive Stage & World transition resolution across BOTH EU/JP and NA builds:
+    // 8. Passive Stage & World transition resolution across ALL 3 build families:
     //    TitleStage (W1 idx=0 course=0), FirstStage (W1 idx=1 course=1, never mislabeled W1-2),
     //    S1, S8, mStageName read (heap + unaligned .rodata), deduplicated enter/exit,
     //    and safe null/corrupt pointer handling.
-    for (size_t build = 0U; build < 2U; ++build) {
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         constexpr std::array<uint32_t, 16> kWorlds{
             6U, 6U, 6U, 6U, 6U, 6U, 6U, 6U, // W1..W8 (48 courses: 0..47)
@@ -1293,8 +1300,8 @@ int main() {
                 info.InCourse && info.StageName[0] == '\0',
                 "non-printable stage name bytes must be rejected safely");
 
-        // 5. Null kAppGlobalPtr fails cleanly without spurious exit.
-        sim.Mem.PutU32(Sm3dlCheats::kAppGlobalPtr, 0U);
+        // 5. Null AppGlobalPtr fails cleanly without spurious exit.
+        sim.Mem.PutU32(Sm3dlCheats::kKnownBuilds[build].AppGlobalPtr, 0U);
         Require(!cheats.ReadStageInfo(sim.Mem, info) &&
                 !cheats.ObserveStageTransition(sim.Mem),
                 "null app pointer must fail stage observation safely");
@@ -1345,22 +1352,31 @@ int main() {
     //    - CounterTimeLimit (+0x14) visibility restores cleanly on layout death
     //      (timeAlive == 0), course exit, toggle-off, and savestate restore while
     //      CounterCoin (+0x10) remains untouched throughout.
-    for (size_t build = 0U; build < 2U; ++build) {
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
-        const uint32_t expectedAppearPc = (build == 0U) ? 0x0018CA9CU : 0x0018CA94U;
-        const uint32_t expectedCountPc = (build == 0U) ? 0x00369DE8U : 0x00369DE0U;
-        const uint32_t expectedEndPc = (build == 0U) ? 0x00369D18U : 0x00369D10U;
-        Require(info.StageResultVtable == 0x003CE674U &&
-                info.StageResultNrvAppearSlot == 0x003B22CCU &&
+        const uint32_t expectedResultVt = (build == 2U) ? 0x003CD8ACU : 0x003CE674U;
+        const uint32_t expectedAppearSlot = (build == 2U) ? 0x003B14A0U : 0x003B22CCU;
+        const uint32_t expectedCountSlot = (build == 2U) ? 0x003B14B0U : 0x003B22DCU;
+        const uint32_t expectedEndSlot = (build == 2U) ? 0x003B14D0U : 0x003B22FCU;
+        const uint32_t expectedEndWait = (build == 2U) ? 0x003F7D9CU : 0x003F1120U;
+        const uint32_t expectedStop = (build == 2U) ? 0x003F7DD8U : 0x003F115CU;
+        const uint32_t expectedAppearPc =
+            (build == 0U) ? 0x0018CA9CU : ((build == 1U) ? 0x0018CA94U : 0x0018D278U);
+        const uint32_t expectedCountPc =
+            (build == 0U) ? 0x00369DE8U : ((build == 1U) ? 0x00369DE0U : 0x0036835CU);
+        const uint32_t expectedEndPc =
+            (build == 0U) ? 0x00369D18U : ((build == 1U) ? 0x00369D10U : 0x0036828CU);
+        Require(info.StageResultVtable == expectedResultVt &&
+                info.StageResultNrvAppearSlot == expectedAppearSlot &&
                 info.StageResultNrvAppearPc == expectedAppearPc &&
-                info.StageResultNrvCountDownSlot == 0x003B22DCU &&
+                info.StageResultNrvCountDownSlot == expectedCountSlot &&
                 info.StageResultNrvCountDownPc == expectedCountPc &&
-                info.StageResultNrvCountDownEndWait == 0x003F1120U &&
-                info.StageResultNrvEndSlot == 0x003B22FCU &&
+                info.StageResultNrvCountDownEndWait == expectedEndWait &&
+                info.StageResultNrvEndSlot == expectedEndSlot &&
                 info.StageResultNrvEndPc == expectedEndPc &&
-                info.CounterTimeLimitNrvStop == 0x003F115CU,
-                "StageResult and CounterTimeLimit::NrvStop addresses must match EU/JP and NA builds");
+                info.CounterTimeLimitNrvStop == expectedStop,
+                "StageResult and CounterTimeLimit::NrvStop addresses must match EU/JP, NA, and KOR/TW/CN builds");
 
         const uint32_t kTimerActor = 0x09040000U;
         const uint32_t kTimerNk = 0x09040080U;
@@ -1649,7 +1665,7 @@ int main() {
     //       and NrvDisablePatapataWing (0x003F10E4) when curActive == partsArr[5].
     //     - Cleanly recovers out of NrvDisablePatapataWing when switched mid-course to
     //       Fire Flower (2) or Super Star (6).
-    for (size_t build = 0U; build < 2U; ++build) {
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         static_assert(Sm3dlCheats::NativeReserveSlot(0U) == 0U);
         static_assert(Sm3dlCheats::NativeReserveSlot(1U) == 1U);
         static_assert(Sm3dlCheats::NativeReserveSlot(2U) == 2U);
@@ -1663,8 +1679,9 @@ int main() {
 
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
-        Require(info.ItemStockNrvDisablePatapataWing == 0x003F10E4U,
-                "ItemStockNrvDisablePatapataWing must be 0x003F10E4 for EU/JP and NA");
+        const uint32_t expectedDisablePWing = (build == 2U) ? 0x003F7D60U : 0x003F10E4U;
+        Require(info.ItemStockNrvDisablePatapataWing == expectedDisablePWing,
+                "ItemStockNrvDisablePatapataWing must match EU/JP, NA, and KOR/TW/CN");
 
         Sm3dlCheats cheats;
         Sm3dlCheatConfig pwingCfg{};
@@ -1796,15 +1813,15 @@ int main() {
                 next == info.LayoutActorMovementPc,
                 "steady NrvWait with P-Wing partsArr[5] active is a no-op");
 
-        // NrvConfirmPatapataWing (0x003F10DC) and NrvUseItem (0x003F10D8) are clean no-ops
-        // even if curActive differs (zero interference with dialog or warp flight).
+        // NrvConfirmPatapataWing (ItemStockNrvWait + 8) and NrvUseItem (ItemStockNrvWait + 4)
+        // are clean no-ops even if curActive differs (zero interference with dialog or warp flight).
         sim.Mem.PutU32(kStockLayout + 0x38U, kMushroomParts);
-        sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10DCU); // NrvConfirmPatapataWing
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait + 8U); // NrvConfirmPatapataWing
         st.r[0] = kStockLayout;
         Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
                 next == info.LayoutActorMovementPc,
                 "NrvConfirmPatapataWing must be a clean no-op");
-        sim.Mem.PutU32(kNerveKeeper + 0x04U, 0x003F10D8U); // NrvUseItem
+        sim.Mem.PutU32(kNerveKeeper + 0x04U, info.ItemStockNrvWait + 4U); // NrvUseItem
         st.r[0] = kStockLayout;
         Require(cheats.ExecuteHook(Sm3dlCheats::kItemStockMovementPrePc, st, sim.Mem, &next) &&
                 next == info.LayoutActorMovementPc,
@@ -1892,7 +1909,7 @@ int main() {
                 b1.CoinCollectReceiveMsgKillRetPc + 8U == b0.CoinCollectReceiveMsgKillRetPc,
                 "NA v0.3.0 CoinCollect BuildInfo offsets must match -8 code / +0 rodata-vtable delta");
     }
-    for (size_t build = 0U; build < 2U; ++build) {
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
         Sm3dlCheats cheats;
@@ -2183,20 +2200,13 @@ int main() {
     // 13. AreaObj::isInVolume global sticky ViewCtrlArea hysteresis (prevents
     //     distant vista pop-out on Propeller jumps / box-lip step-backs across all
     //     stages without inflating mFrustum->mFar or activating unvisited rooms)
-    //     across EUR/JPN (0), USA (1), and safe no-op on KOR/TWN/CHN (2).
-    for (size_t build = 0U; build < 3U; ++build) {
+    //     across ALL 3 build families: EUR/JPN (0), USA (1), and KOR/TWN/CHN (2).
+    for (size_t build = 0U; build < Sm3dlCheats::kKnownBuilds.size(); ++build) {
         SyntheticSm3dl sim(build);
         const auto& info = Sm3dlCheats::kKnownBuilds[build];
         Sm3dlCheats cheats;
         Sm3dlCheatConfig offCfg{};
         cheats.Update(sim.Mem, offCfg);
-
-        if (build == 2U) {
-            Require(!cheats.GetStats().ViewCtrlAreaHookPatched &&
-                    info.AreaObjIsInVolumeSlot == 0U,
-                    "KOR/TWN/CHN must skip unverified AreaObj::isInVolume hook safely");
-            continue;
-        }
 
         Require(cheats.GetStats().ViewCtrlAreaHookPatched &&
                 !cheats.HasActiveGameplayHooks() &&
@@ -2986,6 +2996,215 @@ int main() {
         Require(cheats.ObserveStageTransition(sim.Mem) &&
                 std::string_view(cheats.GetLastStageInfo().StageName.data()) == "Bowser",
                 "ReadGuestCString must safely read unaligned strings terminating at an unmapped page edge");
+    }
+
+    // 17. Optional real retail code.bin verification (enabled when SM3DL_TEST_CODE_DIR is set):
+    //     loads every *.code.bin dump in SM3DL_TEST_CODE_DIR at 0x00100000 and verifies
+    //     100% bit-exact signature match, pairwise exclusivity, all 17 vtable slots,
+    //     string tables, runtime hook patch+restore, and fail-closed rejection on mutation.
+    if (const char* codeDirEnv = std::getenv("SM3DL_TEST_CODE_DIR");
+        codeDirEnv != nullptr && codeDirEnv[0] != '\0') {
+        struct FlatCodeMemory {
+            enum : uint32_t { kBase = 0x00100000U };
+            std::vector<uint8_t> Bytes;
+            uint64_t Writes = 0U;
+
+            bool IsMapped(uint32_t addr, size_t size) const noexcept {
+                if (addr < kBase) return false;
+                const uint64_t off = static_cast<uint64_t>(addr - kBase);
+                return off + size <= Bytes.size();
+            }
+            bool Read8(uint32_t addr, uint8_t* out) const noexcept {
+                if (!IsMapped(addr, 1U)) return false;
+                *out = Bytes[addr - kBase];
+                return true;
+            }
+            bool Read16(uint32_t addr, uint16_t* out) const noexcept {
+                if (!IsMapped(addr, 2U)) return false;
+                std::memcpy(out, Bytes.data() + (addr - kBase), 2U);
+                return true;
+            }
+            bool Read32(uint32_t addr, uint32_t* out) const noexcept {
+                if (!IsMapped(addr, 4U)) return false;
+                std::memcpy(out, Bytes.data() + (addr - kBase), 4U);
+                return true;
+            }
+            bool Write8(uint32_t addr, uint8_t value) noexcept {
+                if (!IsMapped(addr, 1U)) return false;
+                Bytes[addr - kBase] = value;
+                ++Writes;
+                return true;
+            }
+            bool Write16(uint32_t addr, uint16_t value) noexcept {
+                if (!IsMapped(addr, 2U)) return false;
+                std::memcpy(Bytes.data() + (addr - kBase), &value, 2U);
+                ++Writes;
+                return true;
+            }
+            bool Write32(uint32_t addr, uint32_t value) noexcept {
+                if (!IsMapped(addr, 4U)) return false;
+                std::memcpy(Bytes.data() + (addr - kBase), &value, 4U);
+                ++Writes;
+                return true;
+            }
+            bool WriteHostBytes(uint32_t addr, std::span<const uint8_t> data) noexcept {
+                if (!IsMapped(addr, data.size())) return false;
+                std::memcpy(Bytes.data() + (addr - kBase), data.data(), data.size());
+                ++Writes;
+                return true;
+            }
+            uint32_t GetU32(uint32_t addr) const noexcept {
+                uint32_t v = 0U;
+                (void)Read32(addr, &v);
+                return v;
+            }
+            std::string GetCStr(uint32_t addr, size_t maxLen = 48U) const {
+                if (!IsMapped(addr, 1U)) return {};
+                const size_t off = static_cast<size_t>(addr - kBase);
+                size_t len = 0U;
+                while (len < maxLen && off + len < Bytes.size() && Bytes[off + len] != 0U) {
+                    ++len;
+                }
+                return std::string(reinterpret_cast<const char*>(Bytes.data() + off), len);
+            }
+        };
+
+        std::vector<std::filesystem::path> codeFiles;
+        for (const auto& entry : std::filesystem::directory_iterator(codeDirEnv)) {
+            if (entry.is_regular_file() && entry.path().filename().string().ends_with(".code.bin")) {
+                codeFiles.push_back(entry.path());
+            }
+        }
+        std::sort(codeFiles.begin(), codeFiles.end());
+        Require(!codeFiles.empty(), "SM3DL_TEST_CODE_DIR must contain at least one *.code.bin file");
+
+        for (const auto& path : codeFiles) {
+            std::ifstream f(path, std::ios::binary | std::ios::ate);
+            Require(f.good(), "real code.bin file must open cleanly");
+            const auto fileSize = static_cast<size_t>(f.tellg());
+            f.seekg(0, std::ios::beg);
+            FlatCodeMemory mem;
+            mem.Bytes.resize(fileSize);
+            f.read(reinterpret_cast<char*>(mem.Bytes.data()), static_cast<std::streamsize>(fileSize));
+            Require(f.good() && mem.Bytes.size() >= 0x2F4000U, "real code.bin must read completely");
+
+            // Pairwise signature exclusivity across kKnownBuilds.
+            size_t matchCount = 0U;
+            size_t matchedIdx = 0U;
+            for (size_t b = 0U; b < Sm3dlCheats::kKnownBuilds.size(); ++b) {
+                bool ok = true;
+                for (const auto& [addr, word] : Sm3dlCheats::kKnownBuilds[b].Words) {
+                    if (mem.GetU32(addr) != word) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    ++matchCount;
+                    matchedIdx = b;
+                }
+            }
+            Require(matchCount == 1U, "each real retail SM3DL code.bin must match exactly one kKnownBuilds entry");
+            if (matchCount != 1U) continue;
+
+            const auto& info = Sm3dlCheats::kKnownBuilds[matchedIdx];
+            // Verify all 17 vtable slots hold their exact original function pointers.
+            const std::array<std::pair<uint32_t, uint32_t>, 17> slots{{
+                {info.PartsMakeActorDeadSlot, info.PartsMakeActorDeadPc},
+                {info.KinokoAppearFromStockSlot, info.KinokoAppearFromStockPc},
+                {info.BlockPropellerAttackSensorSlot, info.BlockPropellerAttackSensorPc},
+                {info.BlockPropellerReceiveMsgSlot, info.BlockPropellerReceiveMsgPc},
+                {info.CounterTimeLimitMovementSlot, info.LayoutActorMovementPc},
+                {info.ItemStockLayoutMovementSlot, info.LayoutActorMovementPc},
+                {info.CoinCounterNrvAppearSlot, info.CoinCounterNrvAppearPc},
+                {info.CoinCounterNrvWaitSlot, info.CoinCounterNrvWaitPc},
+                {info.CoinCounterNrvHideSlot, info.CoinCounterNrvHidePc},
+                {info.PlayerNoDamageIsNoDamageSlot, info.PlayerNoDamageIsNoDamageOrigPc},
+                {info.StageResultNrvAppearSlot, info.StageResultNrvAppearPc},
+                {info.StageResultNrvCountDownSlot, info.StageResultNrvCountDownPc},
+                {info.StageResultNrvEndSlot, info.StageResultNrvEndPc},
+                {info.CoinCollectKillSlot, info.CoinCollectKillOrigPc},
+                {info.PlayerControlSlot, info.PlayerControlOrigPc},
+                {info.AnalogPostInputSlot, info.AnalogPostInputOrigPc},
+                {info.AreaObjIsInVolumeSlot, info.AreaObjIsInVolumeOrigPc},
+            }};
+            for (const auto& [slot, orig] : slots) {
+                Require(mem.GetU32(slot) == orig,
+                        "real code.bin vtable slot must hold exact BuildInfo original PC");
+            }
+
+            // Verify embedded strings byte-for-byte.
+            Require(mem.GetCStr(info.WaitCollisionStr) == "Wait" &&
+                    mem.GetCStr(info.BlockPropellerStr) == "BlockPropeller" &&
+                    mem.GetCStr(info.SuperStarStr) == "SuperStar" &&
+                    mem.GetCStr(info.KinokoSuperStr) == "KinokoSuper" &&
+                    mem.GetCStr(info.ItemStockNameStr).size() == 16U,
+                    "real code.bin embedded strings must match BuildInfo pointers");
+
+            // Fail-closed check: corrupting a single signature word rejects build with 0 writes.
+            {
+                FlatCodeMemory badMem = mem;
+                const uint32_t sigAddr = info.Words[0][0];
+                badMem.Write32(sigAddr, info.Words[0][1] ^ 1U);
+                badMem.Writes = 0U;
+                Sm3dlCheats badCheats;
+                Sm3dlCheatConfig allOn{};
+                allOn.InfiniteLives = true;
+                allOn.FreezeTimer = true;
+                allOn.HideTimer = true;
+                allOn.ReserveItem = Sm3dlCheats::kReservePropellerBox;
+                allOn.AlwaysShowCoins = true;
+                allOn.AnalogMovement = true;
+                allOn.Invincible = true;
+                badCheats.Update(badMem, allOn);
+                Require(badCheats.GetStats().SignatureChecked &&
+                        !badCheats.GetStats().SignatureMatches &&
+                        badMem.Writes == 0U,
+                        "mutated signature word in real code.bin must fail closed with 0 writes");
+            }
+
+            // Live patch + restore check over the real binary image.
+            Sm3dlCheats liveCheats;
+            Sm3dlCheatConfig allOn{};
+            allOn.InfiniteLives = true;
+            allOn.FreezeTimer = true;
+            allOn.HideTimer = true;
+            allOn.ReserveItem = Sm3dlCheats::kReserveSuperStar;
+            allOn.AlwaysShowCoins = true;
+            allOn.AnalogMovement = true;
+            allOn.Invincible = true;
+            liveCheats.Update(mem, allOn);
+            Require(liveCheats.GetStats().SignatureMatches &&
+                    liveCheats.GetStats().StageInitHookPatched &&
+                    liveCheats.GetStats().CoinCollectKillHookPatched &&
+                    liveCheats.GetStats().ViewCtrlAreaHookPatched &&
+                    liveCheats.GetStats().ReserveDropHookPatched &&
+                    liveCheats.GetStats().TimerLayoutHookPatched &&
+                    liveCheats.GetStats().StageResultHookPatched &&
+                    liveCheats.GetStats().ItemStockLayoutHookPatched &&
+                    liveCheats.GetStats().CoinCounterHookPatched &&
+                    liveCheats.GetStats().InvincibleHookPatched &&
+                    liveCheats.GetStats().AnalogMovementHookPatched,
+                    "all cheats + ViewCtrlArea must arm cleanly on real retail code.bin");
+
+            Sm3dlCheatConfig allOff{};
+            liveCheats.Update(mem, allOff);
+            Require(mem.GetU32(info.KinokoAppearFromStockSlot) == info.KinokoAppearFromStockPc &&
+                    mem.GetU32(info.CounterTimeLimitMovementSlot) == info.LayoutActorMovementPc &&
+                    mem.GetU32(info.StageResultNrvAppearSlot) == info.StageResultNrvAppearPc &&
+                    mem.GetU32(info.StageResultNrvCountDownSlot) == info.StageResultNrvCountDownPc &&
+                    mem.GetU32(info.StageResultNrvEndSlot) == info.StageResultNrvEndPc &&
+                    mem.GetU32(info.ItemStockLayoutMovementSlot) == info.LayoutActorMovementPc &&
+                    mem.GetU32(info.CoinCounterNrvAppearSlot) == info.CoinCounterNrvAppearPc &&
+                    mem.GetU32(info.CoinCounterNrvWaitSlot) == info.CoinCounterNrvWaitPc &&
+                    mem.GetU32(info.CoinCounterNrvHideSlot) == info.CoinCounterNrvHidePc &&
+                    mem.GetU32(info.PlayerNoDamageIsNoDamageSlot) == info.PlayerNoDamageIsNoDamageOrigPc &&
+                    mem.GetU32(info.PlayerControlSlot) == info.PlayerControlOrigPc &&
+                    mem.GetU32(info.AnalogPostInputSlot) == info.AnalogPostInputOrigPc,
+                    "disabling all cheats on real retail code.bin must restore every gameplay vtable slot");
+            std::printf("  real code.bin verified (cheats): %s -> build[%zu]\n",
+                        path.filename().string().c_str(), matchedIdx);
+        }
     }
 
     if (gFailures == 0) std::printf("sm3dl_cheats_tests: all passed\n");

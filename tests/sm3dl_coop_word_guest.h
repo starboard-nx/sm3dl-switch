@@ -15,8 +15,8 @@ namespace coop_check {
 
 namespace co = sm3dl::coop;
 
-inline constexpr uint32_t kRodataBegin = 0x003A2000U;
-inline constexpr uint32_t kRodataEnd = 0x003A2000U + 0x0003EE50U;
+inline constexpr uint32_t kRodataBegin = 0x003A1000U;
+inline constexpr uint32_t kRodataEnd = 0x003E1000U;
 
 // Sparse guest words; every image address reads, unknown ones as 0.
 struct WordGuest {

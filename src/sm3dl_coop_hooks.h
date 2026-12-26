@@ -309,9 +309,10 @@ inline constexpr uint32_t kP2MirrorOffset = kP2BlockSize;
 inline constexpr uint32_t kP2MirrorWords = static_cast<uint32_t>(sizeof(PersistBlock) / 4U);
 inline constexpr uint32_t kP2AllocSize = kP2BlockSize + static_cast<uint32_t>(sizeof(PersistBlock));
 
-// Whether this game build is one the engine has addresses for. Korea, Taiwan
-// and China are separate builds with their own code layout: there the engine
-// patches nothing and the runtime leaves controller 2 alone.
+// Whether this game build is one the engine has verified addresses for.
+// All 6 retail regions (Europe, Japan, North America, Korea, Taiwan, China)
+// are supported; unknown or modified images fail closed and leave controller 2
+// alone.
 enum class BuildSupport : uint8_t { NotChecked, Supported, Unsupported };
 
 struct HookStats {
@@ -2633,7 +2634,7 @@ class CoopHooks {
                 }
             }
         }
-        // Fallback grounded-edge haptic attribution for builds without PlayerSeStartSe (KR).
+        // Secondary grounded-edge haptic attribution complementing PlayerSeStartSe.
         if (InPlay(m)) {
             const bool p1G = !mP1Bubbled && IsActorGrounded(m, mP1);
             const bool p2G = mP2State == P2State::Active && IsActorGrounded(m, mP2);

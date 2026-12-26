@@ -7,9 +7,14 @@
 #include "sm3dl_coop_word_guest.h"
 #include "starboard_coop_input.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -35,8 +40,7 @@ void RunBuild(const co::CoopBuild& b) {
         g.Words[s.Slot] = s.Original;
         CHECK(s.Slot >= kRodataBegin && s.Slot < kRodataEnd);
     }
-    const std::size_t expectedSlots =
-        b.PlayerModelAppear.Slot != 0U ? co::CoopHooks::kSlotCount : (co::CoopHooks::kSlotCount - 17U);
+    const std::size_t expectedSlots = co::CoopHooks::kSlotCount;
     CHECK(slots.size() == expectedSlots);
     const StarboardCtr::TitleCheatMemory mem = g.View();
 
@@ -114,9 +118,9 @@ void RunBuild(const co::CoopBuild& b) {
           Sm3dlSwitch::kSm3dlCoopRows[1].Options.size() == 2U);
 }
 
-// A game build the engine has no addresses for (Korea, Taiwan and China are
-// separate builds): switching co-op on changes nothing in the guest, and the
-// second controller is not taken away for a Player 2 that cannot appear.
+// A game build the engine has no addresses for (e.g. an unknown or modified
+// image): switching co-op on changes nothing in the guest, and the second
+// controller is not taken away for a Player 2 that cannot appear.
 void TestUnsupportedBuild() {
     std::printf("a build without a co-op table\n");
     WordGuest g;
@@ -467,8 +471,107 @@ void TestVisualFrameCommittedSync() {
     Sm3dlCoopNoteStateRestored();
     CHECK(Sm3dlCoopOnSettingChanged("coop_enabled", 0));
     Sm3dlCoopUpdate(g.View());
+    {
+        uint32_t sceneRegs[16] = {};
+        sceneRegs[0] = kScene;
+        StarboardCtr::TitleCheatGuestState sceneState{sceneRegs};
+        uint32_t next = 0U;
+        CHECK(Sm3dlCoopExecuteHook(g.Words[b.StageSceneDelete.Slot], sceneState, g.View(), &next));
+        CHECK(next == b.StageSceneDelete.Original);
+        Sm3dlCoopUpdate(g.View());
+        CHECK(!Sm3dlCoopWantsUpdate());
+    }
     const auto fastOff = Sm3dlCoopReadHudFastFlags();
     CHECK(!fastOff.Enabled && !fastOff.InCourse && !fastOff.InMap);
+}
+
+void TestRealCodeBinProvider() {
+    const char* dirEnv = std::getenv("SM3DL_TEST_CODE_DIR");
+    if (dirEnv == nullptr || dirEnv[0] == '\0') {
+        return;
+    }
+    std::printf("real code.bin provider parity\n");
+    struct FlatGuest {
+        enum : uint32_t { kBase = 0x00100000U };
+        std::vector<uint8_t> Bytes;
+        int GuestRodataWrites = 0;
+        int HostWrites = 0;
+
+        static FlatGuest& Self(void* ctx) noexcept { return *static_cast<FlatGuest*>(ctx); }
+        StarboardCtr::TitleCheatMemory View() noexcept {
+            StarboardCtr::TitleCheatMemory m{};
+            m.Context = this;
+            m.IsMappedFn = [](void* ctx, uint32_t addr, size_t sz) noexcept {
+                return addr >= kBase &&
+                       static_cast<uint64_t>(addr - kBase) + sz <= Self(ctx).Bytes.size();
+            };
+            m.Read32Fn = [](void* ctx, uint32_t addr, uint32_t* out) noexcept {
+                auto& s = Self(ctx);
+                if (addr < kBase || static_cast<uint64_t>(addr - kBase) + 4U > s.Bytes.size()) {
+                    return false;
+                }
+                std::memcpy(out, s.Bytes.data() + (addr - kBase), 4U);
+                return true;
+            };
+            m.Write32Fn = [](void* ctx, uint32_t addr, uint32_t v) noexcept {
+                auto& s = Self(ctx);
+                if (addr >= kRodataBegin && addr < kRodataEnd) {
+                    ++s.GuestRodataWrites;
+                    return false;
+                }
+                if (addr < kBase || static_cast<uint64_t>(addr - kBase) + 4U > s.Bytes.size()) {
+                    return false;
+                }
+                std::memcpy(s.Bytes.data() + (addr - kBase), &v, 4U);
+                return true;
+            };
+            m.WriteHostBytesFn = [](void* ctx, uint32_t addr, std::span<const uint8_t> d) noexcept {
+                auto& s = Self(ctx);
+                if (addr < kBase || static_cast<uint64_t>(addr - kBase) + d.size() > s.Bytes.size()) {
+                    return false;
+                }
+                std::memcpy(s.Bytes.data() + (addr - kBase), d.data(), d.size());
+                ++s.HostWrites;
+                return true;
+            };
+            return m;
+        }
+    };
+
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator(dirEnv)) {
+        if (entry.is_regular_file() && entry.path().filename().string().ends_with(".code.bin")) {
+            files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end());
+    CHECK(!files.empty());
+
+    for (const auto& path : files) {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        CHECK(f.good());
+        const auto sz = static_cast<std::size_t>(f.tellg());
+        f.seekg(0, std::ios::beg);
+        FlatGuest g;
+        g.Bytes.resize(sz);
+        f.read(reinterpret_cast<char*>(g.Bytes.data()), static_cast<std::streamsize>(sz));
+        CHECK(f.good() && g.Bytes.size() >= 0x2F4000U);
+        const std::vector<uint8_t> orig = g.Bytes;
+        const StarboardCtr::TitleCheatMemory mem = g.View();
+
+        CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 1));
+        Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+        CHECK(StarboardCtr::CoopExtraPorts() == 1U && Sm3dlSwitch::Sm3dlCoopReadHudSnapshot().Enabled &&
+              g.GuestRodataWrites == 0 &&
+              g.HostWrites == static_cast<int>(co::CoopHooks::kSlotCount + co::kExecuteTableCapacityPatches.size()));
+
+        CHECK(Sm3dlSwitch::Sm3dlCoopOnSettingChanged("coop_enabled", 0));
+        Sm3dlSwitch::Sm3dlCoopUpdate(mem);
+        CHECK(StarboardCtr::CoopExtraPorts() == 0U && !Sm3dlSwitch::Sm3dlCoopWantsUpdate() &&
+              g.Bytes == orig && g.GuestRodataWrites == 0);
+        std::printf("  real code.bin verified (provider 57 slots + 13 ExecuteTable): %s\n",
+                    path.filename().string().c_str());
+    }
 }
 
 } // namespace
@@ -483,6 +586,7 @@ int main() {
     TestSettingsText();
     TestPort1Input();
     TestVisualFrameCommittedSync();
+    TestRealCodeBinProvider();
     std::printf("%d checks, %d failures\n", gChecks, gFailures);
     return gFailures == 0 ? 0 : 1;
 }

@@ -56,9 +56,9 @@ inline void PublishHudFastFlagsLocked(Sm3dlCoopRuntimeState& s) noexcept {
     s.HudFastFlagsBits.store(PackHudFastFlags(active), std::memory_order_relaxed);
 }
 
-// Controller 2 is Player 2's only while co-op can run. On a game build the
-// engine has no addresses for (Korea, Taiwan, China) the setting stays
-// without effect, and the second controller stays with the runtime.
+// Controller 2 is Player 2's only while co-op can run. On an unknown or
+// modified game image the engine fails closed, the setting stays without
+// effect, and the second controller stays with the runtime.
 inline bool CoopCanRun(const Sm3dlCoopRuntimeState& state) noexcept {
     return state.Engine.Enabled() &&
            state.Engine.Support() != sm3dl::coop::BuildSupport::Unsupported;

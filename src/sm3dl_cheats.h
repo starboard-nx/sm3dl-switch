@@ -8,9 +8,11 @@
 // Update() returns immediately without reading or writing guest RAM, keeping
 // default gameplay and determinism bit-identical.
 //
-// Memory layout and symbol addresses verified from ARM32 disassembly of
-// Europe v0 (CTR-P-AREP), Japan v0 (CTR-P-AREJ), and North America v0.3.0
-// (CTR-P-AREE, exact -8 code delta with identical data/vtable addresses):
+// Memory layout and symbol addresses verified from ARM32 disassembly of all
+// 6 retail regions / 11 retail ROM revisions:
+//   - Europe v0/Rev1/Rev2 (CTR-P-AREP) & Japan v0/Rev1/Rev2 (CTR-P-AREJ)
+//   - North America v0/Rev1 (CTR-P-AREE, exact -8 code delta, identical rodata/data)
+//   - Korea v0 (CTR-P-AREK), Taiwan v0 (CTR-P-AREW), China v0 (CTR-N-JREC)
 //   app        = *(uint32_t*)0x003E23C4
 //   gameSys    = *(*(*(*(app + 0x14) + 0x1C) + 0x90) + 0x1B0)
 //   holder     = *(gameSys + 0x20)   // GameDataHolder
@@ -641,15 +643,35 @@ class Sm3dlCheats {
             0x00132C7CU,
             0x003CE398U,
             0x0032B5E0U,
-            0U,
-            0U,
-            0U,
-            0U,
+            0x003D6B80U, // AreaObj::vtable[3] (isInVolume)
+            0x00335764U, // AreaObj::isInVolume
+            0x001C32D4U, // ViewCtrlArea::update return PC after isInAreaPos
+            0x001DCAECU, // ClippingDirector::execute return PC after ViewCtrlArea::update
         },
     }};
 
     static_assert(StarboardCtr::ValidateBuildSignatureTable(kKnownBuilds, 1U, false),
                   "kKnownBuilds signatures must be valid and pairwise distinct");
+    static_assert([]() constexpr {
+        for (const BuildInfo& b : kKnownBuilds) {
+            if (b.AppGlobalPtr == 0U || b.PartsMakeActorDeadSlot == 0U ||
+                b.KinokoAppearFromStockSlot == 0U || b.CounterTimeLimitMovementSlot == 0U ||
+                b.ItemStockLayoutMovementSlot == 0U || b.CoinCounterNrvAppearSlot == 0U ||
+                b.PlayerNoDamageIsNoDamageSlot == 0U || b.StageResultNrvAppearSlot == 0U ||
+                b.CoinCollectKillSlot == 0U || b.PlayerControlSlot == 0U ||
+                b.AnalogPostInputSlot == 0U || b.AreaObjIsInVolumeSlot == 0U ||
+                b.AreaObjIsInVolumeOrigPc == 0U || b.ViewCtrlAreaUpdateRetPc == 0U ||
+                b.ClippingDirectorAfterViewCtrlPc == 0U) {
+                return false;
+            }
+        }
+        return kKnownBuilds[1].AreaObjIsInVolumeSlot == kKnownBuilds[0].AreaObjIsInVolumeSlot &&
+               kKnownBuilds[1].AreaObjIsInVolumeOrigPc == kKnownBuilds[0].AreaObjIsInVolumeOrigPc - 8U &&
+               kKnownBuilds[1].ViewCtrlAreaUpdateRetPc == kKnownBuilds[0].ViewCtrlAreaUpdateRetPc - 8U &&
+               kKnownBuilds[1].ClippingDirectorAfterViewCtrlPc ==
+                   kKnownBuilds[0].ClippingDirectorAfterViewCtrlPc - 8U &&
+               kKnownBuilds[2].AreaObjIsInVolumeSlot != kKnownBuilds[0].AreaObjIsInVolumeSlot;
+    }(), "every SM3DL build must define complete verified cheat and ViewCtrlArea addresses");
 
     struct StageInfo {
         bool InCourse = false;
