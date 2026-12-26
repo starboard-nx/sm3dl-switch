@@ -601,8 +601,8 @@ int main() {
     Check(titleHooks.CutsceneSkip.HiddenUntilPressed &&
               titleHooks.CutsceneSkip.AccentRgba32 == StarboardCtr::kCutsceneSkipAccentWarmGold &&
               titleHooks.BootPrewarmTextures.size() == Sm3dlSwitch::kSm3dlBootPrewarmTextures.size() &&
-              titleHooks.BootPrewarmTextures.size() == 88U,
-          "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, and 88 TitleStage boot prewarm seeds");
+              titleHooks.BootPrewarmTextures.size() == 160U,
+          "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, and 160 boot prewarm seeds");
 
     if (gFailures == 0) {
         std::printf("sm3dl_coop_overlay_tests: %d checks, 0 failures\n", gChecks);

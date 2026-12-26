@@ -121,6 +121,54 @@ inline constexpr std::array<std::string_view, 3> kSm3dlBootPreloadSoundArchivePa
     "SoundData/stream/STM_BGM_COURSE_SELECT.bcstm",
 }};
 
+// Common World Map, Mario powerup, and gameplay transition/jingle archives
+// (~1.30 MiB total, enqueued AFTER TitleStage/Layout/Localized/BCSAR so they
+// never displace boot-critical data under the 24 MiB cap). Eliminates SD
+// stalls when switching worlds, entering a course, grabbing powerups, or
+// triggering Hurry Up / Miss / Game Over jingles mid-stage.
+inline constexpr std::array<std::string_view, 37> kSm3dlBootPreloadCommonGameplayPaths{{
+    // All 17 World Map stage definitions (~43 KiB total).
+    "StageData/CourseSelectW1StageMap1.szs",
+    "StageData/CourseSelectW2StageMap1.szs",
+    "StageData/CourseSelectW3StageMap1.szs",
+    "StageData/CourseSelectW4StageMap1.szs",
+    "StageData/CourseSelectW5StageMap1.szs",
+    "StageData/CourseSelectW6StageMap1.szs",
+    "StageData/CourseSelectW7StageMap1.szs",
+    "StageData/CourseSelectW8StageMap1.szs",
+    "StageData/CourseSelectW9StageMap1.szs",
+    "StageData/CourseSelectS1StageMap1.szs",
+    "StageData/CourseSelectS2StageMap1.szs",
+    "StageData/CourseSelectS3StageMap1.szs",
+    "StageData/CourseSelectS4StageMap1.szs",
+    "StageData/CourseSelectS5StageMap1.szs",
+    "StageData/CourseSelectS6StageMap1.szs",
+    "StageData/CourseSelectS7StageMap1.szs",
+    "StageData/CourseSelectS8StageMap1.szs",
+    // Universal Mario powerup costumes & goal flags (~570 KiB total).
+    "ObjectData/MarioFire.szs",
+    "ObjectData/MarioFireBall.szs",
+    "ObjectData/MarioBoomerang.szs",
+    "ObjectData/MarioBoomerangSilhouette.szs",
+    "ObjectData/MarioMini.szs",
+    "ObjectData/MarioMiniHandL.szs",
+    "ObjectData/MarioMiniHandR.szs",
+    "ObjectData/MarioMiniSilhouette.szs",
+    "ObjectData/MarioMiniSilhouetteCounterStop.szs",
+    "ObjectData/MarioRaccoonDogSpecial.szs",
+    "ObjectData/MarioRaccoonDogStatue.szs",
+    "ObjectData/MarioRaccoonDogStatueSilhouette.szs",
+    "ObjectData/MarioRaccoonDogWhite.szs",
+    "ObjectData/MarioRaccoonDogWhiteTail.szs",
+    "ObjectData/MarioFlag.szs",
+    "ObjectData/MarioFlagSuper.szs",
+    // Universal course-in and mid-gameplay jingle streams (~719 KiB total).
+    "SoundData/stream/STM_BGM_JG_COURSEIN.bcstm",
+    "SoundData/stream/STM_BGM_HURRY_UP.bcstm",
+    "SoundData/stream/STM_BGM_JG_MISS.bcstm",
+    "SoundData/stream/STM_BGM_JG_GAME_OVER.bcstm",
+}};
+
 inline constexpr uint64_t kSm3dlBootPreloadMaxFileBytes = 2U * 1024U * 1024U;
 inline constexpr uint64_t kSm3dlBootPreloadMaxSoundArchiveBytes = 16U * 1024U * 1024U;
 inline constexpr uint64_t kSm3dlBootPreloadMaxLocalizedFileBytes = 512U * 1024U;
@@ -144,6 +192,7 @@ static_assert([]() constexpr {
     return checkList(kSm3dlBootPreloadRomFsPaths) &&
            checkList(kSm3dlBootPreloadLargeRomFsPaths) &&
            checkList(kSm3dlBootPreloadSoundArchivePaths) &&
+           checkList(kSm3dlBootPreloadCommonGameplayPaths) &&
            kSm3dlBootPreloadMaxLayoutFileBytes <= kSm3dlBootPreloadMaxFileBytes &&
            kSm3dlBootPreloadMaxLocalizedFileBytes <= kSm3dlBootPreloadMaxFileBytes &&
            kSm3dlBootPreloadMaxSoundArchiveBytes <= kSm3dlBootPreloadMaxTotalBytes;
@@ -165,7 +214,8 @@ inline void BuildSm3dlBootVirtualRomFsFiles(
     std::vector<PendingRead> pending;
     pending.reserve(kSm3dlBootPreloadRomFsPaths.size() +
                     kSm3dlBootPreloadLargeRomFsPaths.size() +
-                    kSm3dlBootPreloadSoundArchivePaths.size() + 128U);
+                    kSm3dlBootPreloadSoundArchivePaths.size() +
+                    kSm3dlBootPreloadCommonGameplayPaths.size() + 128U);
     std::unordered_set<std::string> seen;
     uint64_t plannedBytes = 0U;
 
@@ -230,6 +280,9 @@ inline void BuildSm3dlBootVirtualRomFsFiles(
     }
     for (std::string_view path : kSm3dlBootPreloadSoundArchivePaths) {
         enqueuePath(path, kSm3dlBootPreloadMaxSoundArchiveBytes);
+    }
+    for (std::string_view path : kSm3dlBootPreloadCommonGameplayPaths) {
+        enqueuePath(path, kSm3dlBootPreloadMaxFileBytes);
     }
 
     // Sort by base RomFS byte offset so Switch microSD reads execute in one

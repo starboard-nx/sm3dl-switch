@@ -223,16 +223,17 @@ inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefau
     {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.10 bloomth=0.75 gi=0.12\n"},
 }};
 
-// Cold-boot TitleStage / FileSelect / WorldMap / Binoculars HD texture-pack
-// seeds (captured from pack_boot_prewarm.txt and verified against RomFS
-// LayoutData/*.szs BCLIMs, Font.szs BCFNTs, and TitleStage ObjectData/*.szs
-// CGFX TXOBs). The first 55 blocking UI seeds (<= 64 blocking cap) decode during
-// the loading screen (< 1 s on Switch), while the 33 trailing TitleStage 3D
-// world/character seeds (UiTexture=false, Blocking=false) decode asynchronously
-// on background workers during frames 0..132 before the 3D TitleStage fade-in
-// at frame 133 (zero extra loading screen delay).
+// Cold-boot TitleStage / FileSelect / WorldMap / Binoculars / Common 3D HD
+// texture-pack seeds (captured from pack_boot_prewarm.txt and verified against
+// RomFS LayoutData/*.szs BCLIMs, Font.szs BCFNTs, TitleStage ObjectData/*.szs,
+// and common WorldMap/Castle/Enemy CGFX TXOBs). The first 55 blocking UI seeds
+// (<= 64 blocking cap) decode during the loading screen (< 1 s on Switch),
+// while the 105 trailing 3D world/character/castle seeds (UiTexture=false,
+// Blocking=false) decode asynchronously on background workers after boot starts
+// (zero extra loading screen delay; hashes absent from the installed pack are
+// skipped before counting against the cap).
 inline constexpr size_t kSm3dlBlockingBootPrewarmCount = 55U;
-inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 88> kSm3dlBootPrewarmTextures{{
+inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 160> kSm3dlBootPrewarmTextures{{
     // Blocking UI seeds (55 entries <= 64 blocking cap):
     // TitleStage, TitleLogo, MessageFont14, MarioFont32, PictureFont20, FileSelect A/B/C/Info
     {0xc8ea95d872d389efULL, true, 64U, 128U, 11U, true, true},
@@ -330,6 +331,83 @@ inline constexpr std::array<StarboardCtr::BootPrewarmTextureSeed, 88> kSm3dlBoot
     {0x36bba27fc1bffa9fULL, true, 32U, 64U, 12U, false, false},   // PeraKuribo: object_xx01_PeraKuribo_dif
     {0x5b5b8edcf48ded48ULL, true, 64U, 64U, 12U, false, false},   // UsefulStepWoodBlock1x1x1M: Wood_my03_WoodBox_dif
     {0xe4189ac25a02b682ULL, true, 64U, 64U, 12U, false, false},   // MarioRaccoonDog: player_dw01_MarioBody_dif
+    // Remaining TitleStage 3D world, prop, Mario, and normal/specular TXOBs (36 entries;
+    // zero cost when absent from a pack, full coverage for complete TitleStage packs)
+    {0x90f9b3064e406e42ULL, true, 128U, 128U, 6U, false, false},  // TitleField: etc_nm01_Neji01_nrm
+    {0x20992b5f5eef4637ULL, true, 128U, 128U, 6U, false, false},  // TitleField: lawn_nm01_Lawn001_nrm
+    {0xa0203814dd10f862ULL, true, 128U, 128U, 12U, false, false}, // TitleField: lawn_nm01_Lawn001_spc
+    {0x0daa52e8570fa313ULL, true, 128U, 128U, 12U, false, false}, // TitleField: SoilLayerToonTest001_Norm
+    {0x816a8fa46ccc282fULL, true, 64U, 64U, 12U, false, false},   // TitleField: etc_my03_Noise001_spc
+    {0x6e5f1dd8ec49a82fULL, true, 64U, 32U, 12U, false, false},   // TitleFieldStepB: object_nm01_BlockBrick001_spc
+    {0x6d85ff93aebd9bccULL, true, 64U, 64U, 6U, false, false},    // TitleFieldStepB: stone_nm01_PyramidBrick001_nrm
+    {0xbdcbb2451f557651ULL, true, 32U, 32U, 12U, false, false},   // TitleFlag: pole
+    {0x10ac46d183340b74ULL, true, 32U, 32U, 12U, false, false},   // TitleFlag: Flag_twotone
+    {0x124d2becdc6d45f2ULL, true, 64U, 64U, 6U, false, false},    // UsefulStepWoodBlock1x1x1M: Wood_my03_WoodBox_nrm
+    {0xe4414b76b7eede63ULL, true, 64U, 64U, 12U, false, false},   // UsefulStepWoodBlock1x1x1M: Wood_my03_WoodBox_spc
+    {0x650984b8ec5cf0ffULL, true, 64U, 64U, 13U, false, false},   // DemoObjectFlowerOrangeA: Flower_Twotone_Orange
+    {0x54acd4588b74c7f8ULL, true, 64U, 64U, 13U, false, false},   // DemoObjectFlowerPinkA: Flower_Twotone_Pink
+    {0x2630c722144936afULL, true, 64U, 64U, 13U, false, false},   // DemoObjectFlowerBlueA: Flower_Twotone_Blue
+    {0xe36b19c17ae2220eULL, true, 32U, 32U, 12U, false, false},   // PeraKuriboBreak: object_xx01_PeraKuriboBreak_dif
+    {0x8cef56a499cb3bbbULL, true, 32U, 64U, 12U, false, false},   // LiftKeyMove3x3: object_xx01_BaseColor002_dif
+    {0x5f7f8ab7b409fd01ULL, true, 64U, 32U, 12U, false, false},   // BlockBrickBreak: object_sm01_BlockBrickBreak_dif
+    {0x54a637f8113b0074ULL, true, 16U, 16U, 12U, false, false},   // BlockQuestionLong: object_sm01_BlockQuestion00_dif
+    {0xca504f89cc4bc944ULL, true, 32U, 32U, 12U, false, false},   // Koura: object_xx01_Koura_dif
+    {0x5841a1b9433bab88ULL, true, 32U, 32U, 12U, false, false},   // Koura: object_xx01_Koura_spc
+    {0x416ba6e4df531ffdULL, true, 16U, 16U, 12U, false, false},   // Bird: BirdBody.0
+    {0xb31b71e19fb51ed6ULL, true, 16U, 16U, 12U, false, false},   // Bird: BirdBody.1
+    {0xcda221570a1ace1eULL, true, 32U, 32U, 12U, false, false},   // FootPrint: player_dw01_FootPrint_dif
+    {0x360cfd92ede76216ULL, true, 16U, 32U, 12U, false, false},   // Kinopio: npc_xx01_Kinopio02_dif.0
+    {0xe4956710350553c6ULL, true, 16U, 32U, 12U, false, false},   // Kinopio: npc_xx01_Kinopio02_dif.1
+    {0xa34b9a485a501ccfULL, true, 16U, 32U, 12U, false, false},   // Kinopio: npc_xx01_Kinopio02_dif.2
+    {0x31819f46e0beedb1ULL, true, 16U, 32U, 12U, false, false},   // Kinopio: npc_xx01_Kinopio02_dif.3
+    {0x0639558fb5102341ULL, true, 256U, 64U, 13U, false, false},  // SkyLayerCloud: SkyNightCloud
+    {0xe0e41b5bb9e285c9ULL, true, 32U, 32U, 12U, false, false},   // Coin: object_dw01_Coin_spc
+    {0x0e79a129f8d99886ULL, true, 32U, 32U, 12U, false, false},   // CoinCollect: object_dw01_CoinCollect01_spc
+    {0x965068fb0af12fc8ULL, true, 32U, 128U, 12U, false, false},  // Mario: player_dw01_MarioEye_dif.4
+    {0x3f129365b1e0af47ULL, true, 32U, 128U, 12U, false, false},  // Mario: player_dw01_MarioEye_dif.5
+    {0x52f588693c6e0788ULL, true, 16U, 32U, 12U, false, false},   // Mario: player_dw01_MarioHand_dif
+    {0xc4cb739fb8442bc2ULL, true, 32U, 32U, 12U, false, false},   // MarioRaccoonDogTail: player_dw01_MarioRaccoonDogTail_dif
+    {0xf126ffcfc3603bf8ULL, true, 32U, 128U, 12U, false, false},  // MarioMini: player_dw01_MarioEye_dif.3
+    {0xde2ebb32237c0985ULL, true, 128U, 128U, 12U, false, false}, // MarioMini: player_dw01_MarioHead_dif
+    // Common Castle (5-Castle / KoopaSecondStage), Boss, Enemy, WorldMap, and
+    // high-reuse Environment HD textures (36 entries; async background decode
+    // eliminates first-frame stage-entry PNG decode bursts)
+    {0x75551afaa3c7aa1eULL, true, 64U, 64U, 12U, false, false},   // Castle/Common: rock_xx01_StoneEdge001
+    {0x38594da39fe603b5ULL, true, 64U, 64U, 12U, false, false},   // Castle/Common: rock_xx01_stonewall01_dif
+    {0x5569d00a613bec6aULL, true, 64U, 64U, 12U, false, false},   // Castle/Common: cloth_xx01_Carpet001
+    {0x6767134141462528ULL, true, 64U, 64U, 12U, false, false},   // Castle/Common: rock_xx01_StoneFloor001_spc
+    {0x76dfdf58a9b83963ULL, true, 64U, 64U, 12U, false, false},   // Castle/Common: rock_xx01_StoneFloor001
+    {0xe789aed640a8496aULL, true, 64U, 64U, 12U, false, false},   // Castle/Lava: lava_xx01_Lava001_dif
+    {0xd494b79ebb256b4cULL, true, 128U, 128U, 12U, false, false}, // Castle/Wood: Wood_my03_TeresaWoodBoard001_dif
+    {0x054707fcf0d5b648ULL, true, 64U, 64U, 12U, false, false},   // Castle/Lava: lava_xx01_Lava002_dif
+    {0xd3b62ff12aba8f7bULL, true, 64U, 64U, 12U, false, false},   // Castle/Wood: wood_xx01_WoodPlate002_dif
+    {0x7087ee33dbe7f635ULL, true, 32U, 64U, 12U, false, false},   // Kuribo: enemy_xx01_Kuribo_dif.1
+    {0x80d1fab12408f5e3ULL, true, 32U, 64U, 12U, false, false},   // Kuribo: enemy_xx01_Kuribo_dif.0
+    {0xd20c2d24d5e202eeULL, true, 32U, 64U, 12U, false, false},   // Kuribo: enemy_xx01_Kuribo_dif.2
+    {0x2f394f415734a2eeULL, true, 32U, 64U, 12U, false, false},   // Kuribo: enemy_xx01_Kuribo_dif.3
+    {0x9a17c5b72f72e600ULL, true, 64U, 64U, 12U, false, false},   // KoopaPillar: rock_xx01_stonewall01_dif
+    {0x2c5b1ae370aab199ULL, true, 64U, 128U, 12U, false, false},  // PoleGoalSuper/Last: object_dw01_PoleGoal001_spc.0
+    {0x64458efe5c62c86cULL, true, 64U, 64U, 13U, false, false},   // LavaGeyser: LavaGayser01
+    {0x8e4b0e4851e34e12ULL, true, 128U, 128U, 12U, false, false}, // Dossun (Thwomp): enemy_xx01_Dossun_dif
+    {0x4897d5b5a2300cc6ULL, true, 128U, 128U, 12U, false, false}, // RestartObj: object_xx01_Flag_dif.1
+    {0x5e8e12285c64c9acULL, true, 256U, 256U, 12U, false, false}, // KoopaFake (Bowser): enemy_xx01_KoopaBody_dif
+    {0xaa7b1afe05b6637dULL, true, 128U, 128U, 12U, false, false}, // KoopaCommonFlag: KoopaCommonFlag
+    {0xdcf0aa60c7fba183ULL, true, 64U, 64U, 12U, false, false},   // RestartObj: object_xx01_Flag_dif.0
+    {0xf6d06c363619b53eULL, true, 256U, 256U, 12U, false, false}, // KoopaFake (Bowser): enemy_xx01_KoopaBody_spc
+    {0x0a79c132d46e2733ULL, true, 64U, 128U, 12U, false, false},  // KuriboTailBig: enemy_xx01_KuriboTail_dif.2
+    {0x251a405191ef3a52ULL, true, 64U, 128U, 12U, false, false},  // KuriboTailBig: enemy_xx01_KuriboTail_dif.3
+    {0x849744dc2426c132ULL, true, 64U, 128U, 12U, false, false},  // KuriboTailBig: enemy_xx01_KuriboTail_dif.1
+    {0xfe969abcc0feaab3ULL, true, 128U, 128U, 12U, false, false}, // Common Environment: SandPattern000
+    {0xc896000ff275e28eULL, true, 256U, 256U, 12U, false, false}, // Common Environment: Rock09 (256)
+    {0x19e147a5aa670a3fULL, true, 128U, 128U, 12U, false, false}, // Common Environment: Wood_kh02_dif
+    {0x87617ea9a9a6bcadULL, true, 128U, 128U, 12U, false, false}, // WorldMap: worldmap_nm01_BasicFloor001_dif
+    {0xfe7d5faadbaf94ffULL, true, 256U, 256U, 12U, false, false}, // Common Environment: Snow00
+    {0xcdd78384f83040e2ULL, true, 128U, 128U, 12U, false, false}, // Common Environment: SoilLayerToonTest001
+    {0xd57f553e41e320ffULL, true, 128U, 128U, 12U, false, false}, // Common Environment: rock_xx01_Rock03_spc
+    {0xeb3fc994ec372b81ULL, true, 128U, 128U, 12U, false, false}, // Common Environment: wood_xx01_Grain00
+    {0x44be299ac4d0ce9cULL, true, 64U, 128U, 3U, false, false},   // Common Environment: PaintWood06
+    {0x829fcc7a5e416b39ULL, true, 64U, 64U, 12U, false, false},   // Common Environment: Rock09 (64)
+    {0x0216e08c99f66e25ULL, true, 256U, 256U, 12U, false, false}, // Common Environment: Rock_kh02_dif
 }};
 
 static_assert([]() constexpr {
@@ -362,7 +440,7 @@ static_assert([]() constexpr {
         }
     }
     return blockingUiCount == kSm3dlBlockingBootPrewarmCount;
-}(), "kSm3dlBootPrewarmTextures must put 55 unique blocking UI seeds first followed by 33 non-blocking TitleStage world seeds");
+}(), "kSm3dlBootPrewarmTextures must put 55 unique blocking UI seeds first followed by 105 non-blocking world/castle seeds");
 
 [[nodiscard]] inline bool Sm3dlGameplayHapticsSuppressed() noexcept {
     return IsSm3dlGameplayHapticsSuppressed();
