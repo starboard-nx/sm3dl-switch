@@ -432,6 +432,41 @@ int main() {
         const float minAllowedQuadW = (42.0F * 0.95F / 0.94F) * 2.0F * sc;
         Check(canvas.Images[0].Rect.W >= minAllowedQuadW && canvas.Images[0].Rect.W <= maxAllowedQuadW,
               "soap bubble quad stays within SM3DW 42..132 * s screen radius");
+
+        // GBAtemp #9: Camera Distance zoom (Very Far 0.78x / Normal 1.0x / Close 1.15x) scales
+        // projected 2D bubble offset from screen center and size in lockstep with 3D zoomed Luigi!
+        auto sZoom = MakeBaseSnapshot();
+        sZoom.State = sm3dl::coop::P2State::Hidden;
+        sZoom.BubbledPlayer = 2U;
+        sZoom.BubbleHas3DModel = true;
+        sZoom.Reason = sm3dl::coop::BubbleReason::Manual;
+        sZoom.BubblePosValid = true;
+        sZoom.BubblePos = {260.0F, 120.0F, 0.0F};
+        sZoom.CanPopBubble = false;
+
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, sZoom, 1.0, 1.0F);
+        const float normalCx = canvas.Images[0].Rect.X + canvas.Images[0].Rect.W * 0.5F;
+        const float normalDx = normalCx - canvas.W * 0.5F;
+        const float normalW = canvas.Images[0].Rect.W;
+
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, sZoom, 1.0, 0.78F);
+        const float farCx = canvas.Images[0].Rect.X + canvas.Images[0].Rect.W * 0.5F;
+        const float farDx = farCx - canvas.W * 0.5F;
+        const float farW = canvas.Images[0].Rect.W;
+
+        canvas.Clear();
+        Sm3dlSwitch::RenderSm3dlCoopOverlayForTest(canvas, sZoom, 1.0, 1.15F);
+        const float closeCx = canvas.Images[0].Rect.X + canvas.Images[0].Rect.W * 0.5F;
+        const float closeDx = closeCx - canvas.W * 0.5F;
+        const float closeW = canvas.Images[0].Rect.W;
+
+        Check(normalDx > 100.0F &&
+                  std::fabs(farDx - normalDx * 0.78F) < 2.0F &&
+                  std::fabs(closeDx - normalDx * 1.15F) < 2.0F &&
+                  farW < normalW && normalW < closeW,
+              "3D soap bubble projection tracks Camera Distance zoom (0.78x Very Far / 1.0x / 1.15x Close)");
     }
     // 6c. Off-screen 2D indicator bubble stays compact (~80 px at 720p, NEVER balloons!)
     //     and clears bottom-left Reserve Item/FPS corner and top viewport edge.
@@ -550,6 +585,12 @@ int main() {
         Check(pauseRes.BottomLeftAvoidWidth == 0.0F, "paused course keeps BottomLeftAvoidWidth 0");
         checkAvoidHeight(pauseRes, 0.0F, "paused course (Reserve Item ring hidden) keeps toast lift 0");
 
+        auto intro = activeSnap;
+        intro.HudInPlay = false;
+        const auto introRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, intro);
+        Check(introRes.BottomLeftAvoidWidth == 0.0F, "course intro/cutscene keeps BottomLeftAvoidWidth 0");
+        checkAvoidHeight(introRes, 0.0F, "course intro/cutscene (Reserve Item ring hidden) keeps toast lift 0");
+
         auto disabled = activeSnap;
         disabled.Enabled = false;
         Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(in, disabled).BottomLeftAvoidWidth == 0.0F,
@@ -627,6 +668,19 @@ int main() {
               titleHooks.Identity.GameFontArchiveFallbacks[4] == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
               titleHooks.DefaultDeko3dMsaa == 0U,
           "SM3DL TitleHooks covers font archives for all 6 retail regions (CN/TW/KR ahead of JP stub) and keeps DefaultDeko3dMsaa=0");
+    {
+        bool foundFxaa = false;
+        bool foundPostTune = false;
+        for (const auto& entry : titleHooks.DefaultConfigFiles) {
+            if (entry.Filename == "fxaa") {
+                foundFxaa = (entry.Contents == "1\n");
+            } else if (entry.Filename == "post_tune") {
+                foundPostTune = (entry.Contents == Sm3dlSwitch::kSm3dlDefaultPostTune);
+            }
+        }
+        Check(foundFxaa && foundPostTune,
+              "SM3DL TitleHooks DefaultConfigFiles enables fxaa=1 and calibrated v2 post_tune");
+    }
     for (const sm3dl::coop::CoopBuild& b : sm3dl::coop::kCoopBuilds) {
         Check(b.PlayerModelAppear.Slot != 0U && b.CourseSelectMove.Slot != 0U &&
                   b.CourseSelectDtor.Slot != 0U && b.PlayerSeStartSe.Slot != 0U &&

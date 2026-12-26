@@ -2152,7 +2152,7 @@ void TestGameScale(const co::CoopBuild& b) {
           Near(game.ReviveSideOffset, 0.0F) && Near(game.ReviveOffsetY, 24.0F) &&
           game.ReviveGraceSteps >= 8U && game.PlayerRadius >= 40.0F);
     CHECK(Near(game.BubbleHoverHeight, 190.0F) && Near(game.BubbleHoverSideOffset, -142.0F));
-    CHECK(Near(game.BubbleTouchRadius, 104.0F) && Near(game.BubbleTouchVerticalReach, 60.0F) &&
+    CHECK(Near(game.BubbleTouchRadius, 114.0F) && Near(game.BubbleTouchVerticalReach, 60.0F) &&
           Near(game.TouchPopDelaySeconds, 0.85F) && Near(game.BubbleJumpMinRise, 72.0F));
     CHECK(Near(game.MaxVerticalSep, 760.0F) && Near(game.SubAreaWarpDistance, 1200.0F) &&
           Near(game.P1WarpLeadSeconds, 3.5F) && Near(game.Framing.OffscreenGraceSeconds, 1.35F));
@@ -6457,6 +6457,216 @@ void TestPerfFastPaths(const co::CoopBuild& b) {
     }
 }
 
+// GBAtemp #7: P1 as Small Mario must NEVER pitch up P2 Super Luigi's voice,
+// both when PlayerSeKeeper::startSe runs outside P2's scope and when nested
+// inside P2's own PlayerActor::movement scope (and symmetrically for P1).
+void TestVoicePitchIsolationGbaTemp7(const co::CoopBuild& b) {
+    Rig r(b);
+    Guest& g = r.G;
+    g.CreateCourse();
+    g.Frame();
+    const uint32_t p1 = g.P1;
+    const uint32_t p2 = r.H.Player2();
+    const uint32_t p1Holder = g.M.W(p1 + co::kPlayerStateHolder);
+    const uint32_t p2Holder = g.M.W(p2 + co::kPlayerStateHolder);
+    const uint32_t p1FigDir = g.SceneAlloc(0x10U);
+    const uint32_t p2FigDir = g.SceneAlloc(0x10U);
+    const uint32_t p1Se = g.SceneAlloc(0x20U);
+    const uint32_t p2Se = g.SceneAlloc(0x20U);
+    g.M.S(p1Holder + co::kStateHolderFigureDirector, p1FigDir);
+    g.M.S(p2Holder + co::kStateHolderFigureDirector, p2FigDir);
+    g.M.S(p1Se, b.PlayerSeStartSe.Slot - co::kSeKeeperStartSeSlot);
+    g.M.S(p2Se, b.PlayerSeStartSe.Slot - co::kSeKeeperStartSeSlot);
+    g.M.S(p1 + co::kPlayerSeKeeper, p1Se);
+    g.M.S(p2 + co::kPlayerSeKeeper, p2Se);
+
+    // P1 = Small Mario (kFigureMini = 1), P2 = Super Luigi (0).
+    // Seed SaveFile word at +0x04 with sentinel sibling bytes (0xAA, 0xBB, 0xCC)
+    // and byte +0x06 (kSaveFigure) = kFigureMini (1) so we verify surgical byte swap.
+    const uint32_t figWordAddr = g.Save + (co::kSaveFigure & ~3U);
+    const uint32_t figShift = 8U * (co::kSaveFigure & 3U);
+    const uint32_t kSiblingMask = ~(0xFFU << figShift);
+    const uint32_t kInitialFigWord = 0xCC00BBAAU | (co::kFigureMini << figShift);
+    g.M.S(p1FigDir, co::kFigureMini);
+    g.M.S(p2FigDir, 0U);
+    g.M.S(figWordAddr, kInitialFigWord);
+
+    struct SeCapture {
+        uint32_t GlobalPlayer = 0U;
+        uint32_t SaveFigure = 0xFFU;
+        uint32_t SiblingBits = 0U;
+        uint32_t SaveLuigi = 0xFFU;
+        uint32_t VoiceFn = 0U;
+        uint32_t ScopeDepth = 0U;
+    };
+    SeCapture cap{};
+    g.Def(b.PlayerSeStartSe.Original, [&] {
+        const uint32_t figWord = g.M.W(figWordAddr);
+        cap.GlobalPlayer = g.M.W(g.App + co::kAppPlayerActor);
+        cap.SaveFigure = (figWord >> figShift) & 0xFFU;
+        cap.SiblingBits = figWord & kSiblingMask;
+        cap.SaveLuigi = g.M.W(g.Save + co::kSaveLuigiFlag) & 0xFFU;
+        cap.VoiceFn = g.M.W(g.SeSub4 + co::kSeSub4VoiceFn);
+        cap.ScopeDepth = r.H.Scope().Depth();
+        return 0U;
+    });
+
+    // 1. Outside P2's scope: P2 Super Luigi startSe sees mP2, SaveFigure=0 (Super),
+    //    Luigi voice, and preserves sibling SaveFile bytes; restores cleanly on return.
+    g.CallVirtual(p2Se, co::kSeKeeperStartSeSlot, {0U});
+    CHECK(cap.GlobalPlayer == p2 && cap.SaveFigure == 0U &&
+          cap.SiblingBits == (kInitialFigWord & kSiblingMask) &&
+          cap.SaveLuigi == 1U && cap.VoiceFn == b.LuigiVoiceFn);
+    CHECK(g.M.W(g.App + co::kAppPlayerActor) == p1 && g.M.W(figWordAddr) == kInitialFigWord &&
+          r.H.Scope().Depth() == 0U);
+
+    // 2. Nested INSIDE P2's own PlayerActor::movement scope (mScope.TopId() == mP2):
+    //    ScopeLeafPlayerAudio still swaps SaveFile::mFigure from P1's kFigureMini (1)
+    //    to P2's Super (0) for the leaf audio call, then restores cleanly!
+    bool calledNested = false;
+    uint32_t expectedPreWord = kInitialFigWord;
+    g.Def(b.PlayerMovement.Original, [&] {
+        if (g.Cpu[0] == p2 && !calledNested) {
+            calledNested = true;
+            // Inside P2 movement, SaveFile::mFigure is untouched by movement itself.
+            CHECK(g.M.W(figWordAddr) == expectedPreWord);
+            cap = {};
+            g.CallVirtual(p2Se, co::kSeKeeperStartSeSlot, {0U});
+            // Restored immediately after startSe returns (while still inside P2 movement).
+            CHECK(g.M.W(figWordAddr) == expectedPreWord);
+        }
+        return 0U;
+    });
+    g.Frame();
+    CHECK(calledNested && cap.GlobalPlayer == p2 && cap.SaveFigure == 0U &&
+          cap.SiblingBits == (kInitialFigWord & kSiblingMask) &&
+          cap.SaveLuigi == 1U && cap.VoiceFn == b.LuigiVoiceFn && cap.ScopeDepth == 2U);
+    CHECK(g.M.W(figWordAddr) == kInitialFigWord && Clean(g));
+
+    // 3. Same figure (both Super) inside P2 movement pushes ZERO extra leaf scope!
+    g.M.S(p1FigDir, 0U);
+    expectedPreWord = 0xCC00BBAAU;
+    g.M.S(figWordAddr, expectedPreWord);
+    calledNested = false;
+    g.Frame();
+    CHECK(calledNested && cap.GlobalPlayer == p2 && cap.SaveFigure == 0U &&
+          cap.ScopeDepth == 1U && Clean(g));
+
+    // 4. Symmetric: P1 Super Mario calling startSe inside P2 Small Luigi's movement scope
+    //    restores [App + kAppPlayerActor] = p1 and SaveFile::mFigure = 0 (Super), while
+    //    SaveFile holds Small (1) beforehand!
+    const uint32_t kSmallWord = 0xCC00BBAAU | (co::kFigureMini << figShift);
+    g.M.S(p1FigDir, 0U);
+    g.M.S(p2FigDir, co::kFigureMini);
+    g.M.S(figWordAddr, kSmallWord);
+    bool calledP1Nested = false;
+    g.Def(b.PlayerMovement.Original, [&] {
+        if (g.Cpu[0] == p2 && !calledP1Nested) {
+            calledP1Nested = true;
+            cap = {};
+            g.CallVirtual(p1Se, co::kSeKeeperStartSeSlot, {0U});
+        }
+        return 0U;
+    });
+    g.Frame();
+    CHECK(calledP1Nested && cap.GlobalPlayer == p1 && cap.SaveFigure == 0U &&
+          cap.SiblingBits == (kSmallWord & kSiblingMask) &&
+          cap.SaveLuigi == 0U && cap.VoiceFn == b.MarioVoiceFn);
+    CHECK(g.M.W(figWordAddr) == kSmallWord && Clean(g));
+}
+
+// GBAtemp #9 & #10: entry-frame Luigi bubble centering (zero 1-frame snap),
+// steady manual bubble anchor while partner jumps, boots/upper-hemisphere
+// BubbleTouchesTorso reach, and falling/post-apex touch-pop!
+void TestBubbleCenteringAndPopGbaTemp9And10(const co::CoopBuild& b) {
+    // 1. BubbleTouchesTorso geometry: upper-hemisphere boots drop & 114u radius pop cleanly,
+    //    while standing, small hops under 190u Death bubbles, and 142u straight jumps stay safe.
+    const sc::Vec3 bubble{0.0F, 190.0F, 0.0F};
+    CHECK(co::BubbleTouchesTorso(bubble, {0.0F, 240.0F, 0.0F}, 84.0F, 114.0F, 60.0F));  // boots drop onto upper half
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 260.0F, 0.0F}, 84.0F, 114.0F, 60.0F)); // too high (70u > 60u)
+    CHECK(co::BubbleTouchesTorso(bubble, {110.0F, 135.0F, 0.0F}, 84.0F, 114.0F, 60.0F)); // 110u <= 114u side touch
+    CHECK(!co::BubbleTouchesTorso(bubble, {142.0F, 95.0F, 0.0F}, 84.0F, 114.0F, 60.0F)); // 142u > 114u straight jump
+    CHECK(!co::BubbleTouchesTorso(bubble, {0.0F, 30.0F, 0.0F}, 84.0F, 114.0F, 60.0F));   // small hop under Death bubble
+
+    // 2. Entry-frame centering: P2 Super Luigi enters manual bubble at feet (100, 50, 0).
+    //    CompleteTickHide places bubble at feet.y + 74 (ActorBubbleSeatOffset, NOT 84!)
+    //    and leaves P2's model feet at exact y=50 (zero 10u entry-frame snap).
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t mh = g.SceneAlloc(0x40U);
+        const uint32_t mdl = g.SceneAlloc(0x60U);
+        const uint32_t mdlPose = g.SceneAlloc(0x40U);
+        g.M.S(mdl + co::kActorPoseKeeper, mdlPose);
+        g.M.S(mh + co::kModelHolderArray, mdl);
+        g.M.S(mh + co::kModelHolderActiveIndex, 0U);
+        g.M.S(p2 + co::kPlayerModelHolder, mh);
+        g.M.SV(g.Trans(p2), {100.0F, 50.0F, 0.0F});
+        g.M.SV(mdlPose + co::kPoseTrans, {100.0F, 50.0F, 0.0F});
+
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F, true, true, true});
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.CurrentBubbleReason() == co::BubbleReason::Manual);
+        CHECK(Near(r.H.BubblePos().y, 124.0F, 0.1F)); // 50 + 74 (Super Luigi seat offset)
+        CHECK(Near(g.M.V(mdlPose + co::kPoseTrans).y, 50.0F, 0.1F) && Clean(g));
+    }
+
+    // 3. Manual bubble stays anchored to takeoff ground while P1 jumps (never flees upward)
+    //    AND pops cleanly when P1 descends/falls past jump apex (vel.y < -2.5F, !IsStateJump)!
+    {
+        Rig r(b);
+        Guest& g = r.G;
+        g.CreateCourse();
+        g.Frame();
+        const uint32_t p1 = g.P1;
+        const uint32_t p2 = r.H.Player2();
+        const uint32_t p1Holder = g.M.W(p1 + co::kPlayerStateHolder);
+        const uint32_t p1Prop = g.SceneAlloc(0x40U);
+        const uint32_t p1State = g.M.W(p1 + co::kPlayerStateObject);
+        const uint32_t p1StateSub = g.M.W(p1State + 0x10U);
+        g.M.S(p1Holder + co::kStateHolderProp, p1Prop);
+        g.M.SV(g.Trans(p1), {0.0F, 0.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.M.S(p1StateSub + 0x08U, 0U); // grounded (isJump == 0)
+
+        // Manual bubble + wait 45 frames for glide to settle at (-142, 190, 0).
+        r.H.SetPort1({co::kGameBubbleChordMask, 0.0F, 0.0F, true, true, true});
+        g.Frame();
+        r.H.SetPort1({0U, 0.0F, 0.0F, true, true, true});
+        g.Frames(45);
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+        const sc::Vec3 settledBub = r.H.BubblePos();
+        CHECK(settledBub.y > 180.0F && settledBub.y < 200.0F);
+
+        // P1 jumps upward (vel.y = +12, pos = (+20, 120, 0), 162u from bubble > 114u radius):
+        // Manual bubble MUST stay anchored to takeoff ground y=0 (not flee upward to y=310)!
+        g.M.SV(g.Trans(p1), {20.0F, 120.0F, 0.0F});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 12.0F, 0.0F});
+        g.Frames(6);
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U &&
+              r.H.BubblePos().y < 210.0F);
+
+        // Grounded walk directly under bubble (vel.y == 0) must NOT pop!
+        const sc::Vec3 curBub = r.H.BubblePos();
+        g.M.SV(g.Trans(p1), {curBub.x, 0.0F, curBub.z});
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, 0.0F, 0.0F});
+        g.Frame();
+        CHECK(r.H.State() == co::P2State::Hidden && r.H.Stats().TouchPops == 0U);
+
+        // P1 drops/falls past jump apex (IsStateJump == 0, vel.y = -4.0F) into bubble -> POPS!
+        const sc::Vec3 dropBub = r.H.BubblePos();
+        g.M.SV(g.Trans(p1), {dropBub.x, dropBub.y + 40.0F, dropBub.z}); // boots above center, descending
+        g.M.SV(p1Prop + co::kPropVelocity, {0.0F, -4.0F, 0.0F});
+        g.Frame();
+        r.H.Update(g.M);
+        CHECK(r.H.State() == co::P2State::Active && !g.Dead(p2) &&
+              r.H.Stats().TouchPops == 1U && Clean(g));
+    }
+}
+
 void TestRealCodeBinParity() {
     const char* dirEnv = std::getenv("SM3DL_TEST_CODE_DIR");
     if (dirEnv == nullptr || dirEnv[0] == '\0') {
@@ -6655,6 +6865,9 @@ int main() {
         {"P2 player SE scope gate", TestScopeP2PlayerSeGate},
         {"triggered platforms wait for both players", TestTriggeredPlatformsWaitForBothPlayers},
         {"per-frame idle and hot-hook fast paths", TestPerfFastPaths},
+        {"GBAtemp #7 voice pitch isolation across Small/Super co-op", TestVoicePitchIsolationGbaTemp7},
+        {"GBAtemp #9/#10 bubble entry centering, steady anchor, and drop pop",
+         TestBubbleCenteringAndPopGbaTemp9And10},
     };
     for (const co::CoopBuild& build : co::kCoopBuilds) {
         for (const Case& c : cases) {

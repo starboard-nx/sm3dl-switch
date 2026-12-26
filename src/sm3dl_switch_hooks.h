@@ -7,6 +7,7 @@
 #include "sm3dl_cheats_entry.h"
 #include "sm3dl_coop_entry.h"
 #include "sm3dl_coop_overlay.h"
+#include "sm3dl_graphics_defaults.h"
 #include "starboard_hd_rumble.h"
 #include "starboard_title_hooks.h"
 
@@ -217,10 +218,10 @@ static_assert([]() constexpr {
 // Must match kit/config-defaults/{deko3d_aniso,fxaa,post_ao,post_grade,post_tune}.
 inline constexpr std::array<StarboardCtr::TitleDefaultConfigFile, 5> kSm3dlDefaultConfigFiles{{
     {"deko3d_aniso", "4\n"},
-    {"fxaa", "0\n"},
+    {"fxaa", "1\n"},
     {"post_ao", "0\n"},
     {"post_grade", "1\n"},
-    {"post_tune", "look=neutral vib=0.12 cas=0.6 bloom=0.10 bloomth=0.75 gi=0.12\n"},
+    {"post_tune", kSm3dlDefaultPostTune},
 }};
 
 // Cold-boot TitleStage / FileSelect / WorldMap / Binoculars / Common 3D HD
@@ -532,6 +533,9 @@ static_assert([]() constexpr {
     hooks.MenuTheme.BoldGameBodyFont = true;
     hooks.MenuTheme.TitleDropShadow = false;
     hooks.SelectProfile = &SelectSm3dlProfile;
+#if defined(__SWITCH__)
+    hooks.InstallGraphicsDefaults = &Sm3dlInstallGraphicsDefaultsOutOfLine;
+#endif
     hooks.MiiSaveSlots = {0x2B90U, 0x0983U, 3U};
     hooks.EnableRightEyeSkip = true;
     hooks.EnableWidescreenFrustum = true;

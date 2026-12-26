@@ -720,6 +720,9 @@ class Sm3dlCheats {
     [[nodiscard]] bool IsGameplayHapticsSuppressed() const noexcept {
         return mSuppressGameplayHaptics.load(std::memory_order_relaxed);
     }
+    [[nodiscard]] static constexpr bool IsNonGameplayStageName(std::string_view stageName) noexcept {
+        return stageName.empty() || stageName == "TitleStage" || stageName.starts_with("Demo");
+    }
     [[nodiscard]] uint64_t RepeatStarMedalEvent() const noexcept {
         return mRepeatStarMedalEvent.load(std::memory_order_relaxed);
     }
@@ -2462,8 +2465,7 @@ class Sm3dlCheats {
         (void)ReadS32(memory, sceneState + 0x24U, courseIndex);
         std::array<char, 64> stageName{};
         ReadGuestCString(memory, stageNamePtr, stageName);
-        const bool isPlayableCourse =
-            (std::string_view(stageName.data()) != "TitleStage");
+        const bool isPlayableCourse = !IsNonGameplayStageName(std::string_view(stageName.data()));
         mSuppressGameplayHaptics.store(!isPlayableCourse, std::memory_order_relaxed);
         if (mLastStageInCourse && courseIndex == mLastStageCourseIndex &&
             std::strncmp(stageName.data(), mLastStageName.data(), stageName.size()) == 0) {

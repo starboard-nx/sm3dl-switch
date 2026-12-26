@@ -10,5 +10,6 @@ namespace Sm3dlSwitch {
 
 [[nodiscard]] bool IsSm3dlGameplayHapticsSuppressed() noexcept;
 [[nodiscard]] StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept;
+void Sm3dlInstallGraphicsDefaultsOutOfLine();
 
 } // namespace Sm3dlSwitch

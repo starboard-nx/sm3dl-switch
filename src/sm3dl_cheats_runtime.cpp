@@ -1,6 +1,14 @@
 #include "sm3dl_cheats_entry.h"
 
 #include "sm3dl_cheats.h"
+#include "sm3dl_graphics_defaults.h"
+
+#if defined(__SWITCH__)
+#include "fast/backends/gfx_deko3d.h"
+#include "fast/sm3dl/graphics_settings_persistence.h"
+#include "sm3dl_switch_loading_screen.h"
+#include "sm3dl_title_grass_rules.h"
+#endif
 
 #include <algorithm>
 
@@ -17,6 +25,16 @@ Sm3dlCheatsRuntimeState& CheatsState() noexcept {
 
 bool IsSm3dlGameplayHapticsSuppressed() noexcept {
     return detail::CheatsState().Engine.IsGameplayHapticsSuppressed();
+}
+
+void Sm3dlInstallGraphicsDefaultsOutOfLine() {
+#if defined(__SWITCH__)
+    if (Sm3dlMigrateGraphicsDefaultsInDir("sdmc:/switch/sm3dl/config")) {
+        Sm3dlNativeGame::InvalidateSwitchBootConfigDirIndex();
+        Fast::Deko3d::InvalidateConfigDirIndex();
+    }
+    Fast::Sm3dl::InstallTitleGrassRuleDefaults(Sm3dlNativeGame::Sm3dlTitleGrassRuleDefaults());
+#endif
 }
 
 StarboardCtr::TitleCheatsProvider MakeSm3dlCheatsProvider() noexcept {

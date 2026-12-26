@@ -2998,6 +2998,108 @@ int main() {
                 "ReadGuestCString must safely read unaligned strings terminating at an unmapped page edge");
     }
 
+    // 16b. GitHub #106 graphics defaults & one-time safe OTA migration + GitHub #107c
+    //      non-gameplay/cutscene stage name classification.
+    {
+        // Verify kSm3dlDefaultConfigFiles matches calibrated fxaa=1 and v2 post_tune.
+        bool sawFxaa = false;
+        bool sawPostTune = false;
+        for (const auto& file : kSm3dlDefaultConfigFiles) {
+            if (file.Filename == "fxaa") {
+                sawFxaa = true;
+                Require(file.Contents == "1\n",
+                        "kSm3dlDefaultConfigFiles must default fxaa to 1");
+            } else if (file.Filename == "post_tune") {
+                sawPostTune = true;
+                Require(file.Contents == kSm3dlDefaultPostTune &&
+                            file.Contents.find("cas=0.20") != std::string_view::npos &&
+                            file.Contents.find("edgeaa=0.85") != std::string_view::npos,
+                        "kSm3dlDefaultConfigFiles must ship calibrated cas=0.20 + edgeaa=0.85 post_tune");
+            }
+        }
+        Require(sawFxaa && sawPostTune,
+                "kSm3dlDefaultConfigFiles must include both fxaa and post_tune");
+
+        // Verify Sm3dlMigrateGraphicsDefaultsInDir edge cases, legacy upgrade,
+        // custom post_tune preservation, and idempotency after marker creation.
+        Require(!Sm3dlMigrateGraphicsDefaultsInDir(nullptr) &&
+                !Sm3dlMigrateGraphicsDefaultsInDir(""),
+                "graphics defaults migration must reject null/empty path");
+
+        const auto readAll = [](const std::filesystem::path& p) {
+            std::ifstream in(p, std::ios::in | std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)),
+                               std::istreambuf_iterator<char>());
+        };
+        const auto writeAll = [](const std::filesystem::path& p, std::string_view s) {
+            std::ofstream out(p, std::ios::out | std::ios::binary | std::ios::trunc);
+            out.write(s.data(), static_cast<std::streamsize>(s.size()));
+        };
+
+        std::error_code ec;
+        const std::filesystem::path tmpBase =
+            std::filesystem::temp_directory_path(ec) / "sm3dl_gfx_defaults_test";
+        std::filesystem::remove_all(tmpBase, ec);
+        Require(!Sm3dlMigrateGraphicsDefaultsInDir(tmpBase.string().c_str()),
+                "nonexistent config directory must return false without creating directories");
+
+        // (a) Fresh empty config dir -> writes fxaa=1, v2 post_tune, and marker.
+        const std::filesystem::path dirFresh = tmpBase / "fresh";
+        std::filesystem::create_directories(dirFresh, ec);
+        Require(Sm3dlMigrateGraphicsDefaultsInDir(dirFresh.string().c_str()),
+                "fresh config dir must run migration once");
+        Require(readAll(dirFresh / "fxaa") == "1\n" &&
+                readAll(dirFresh / "post_tune") == std::string(kSm3dlDefaultPostTune) &&
+                std::filesystem::exists(dirFresh / std::string(kSm3dlGraphicsMigrationMarker), ec),
+                "fresh migration must seed fxaa=1, v2 post_tune, and marker");
+
+        // (b) Legacy v0.4.2 OTA config dir (fxaa=0 + exact v1 post_tune with CRLF) -> upgrades both.
+        const std::filesystem::path dirLegacy = tmpBase / "legacy";
+        std::filesystem::create_directories(dirLegacy, ec);
+        writeAll(dirLegacy / "fxaa", " 0 \r\n");
+        writeAll(dirLegacy / "post_tune", std::string(kSm3dlLegacyPostTuneV1) + "\r\n");
+        Require(Sm3dlMigrateGraphicsDefaultsInDir(dirLegacy.string().c_str()),
+                "legacy OTA config dir must run migration once");
+        Require(readAll(dirLegacy / "fxaa") == "1\n" &&
+                readAll(dirLegacy / "post_tune") == std::string(kSm3dlDefaultPostTune),
+                "legacy OTA migration must restore fxaa=1 and upgrade legacy v1 post_tune");
+
+        // (c) Idempotency: user later disables fxaa=0 and edits post_tune -> never overwritten!
+        writeAll(dirLegacy / "fxaa", "0\n");
+        writeAll(dirLegacy / "post_tune", "look=warm cas=0.10\n");
+        Require(!Sm3dlMigrateGraphicsDefaultsInDir(dirLegacy.string().c_str()),
+                "marked config dir must skip migration on subsequent boots");
+        Require(readAll(dirLegacy / "fxaa") == "0\n" &&
+                readAll(dirLegacy / "post_tune") == "look=warm cas=0.10\n",
+                "post-migration user Settings edits must never be overwritten");
+
+        // (d) Custom user post_tune before migration -> preserved verbatim while fxaa=0 is fixed!
+        const std::filesystem::path dirCustom = tmpBase / "custom";
+        std::filesystem::create_directories(dirCustom, ec);
+        writeAll(dirCustom / "fxaa", "0\n");
+        writeAll(dirCustom / "post_tune", "look=vivid vib=0.25 cas=0.35\n");
+        Require(Sm3dlMigrateGraphicsDefaultsInDir(dirCustom.string().c_str()),
+                "custom post_tune dir must still run one-time migration");
+        Require(readAll(dirCustom / "fxaa") == "1\n" &&
+                readAll(dirCustom / "post_tune") == "look=vivid vib=0.25 cas=0.35\n",
+                "migration must upgrade broken fxaa=0 while preserving custom user post_tune verbatim");
+
+        std::filesystem::remove_all(tmpBase, ec);
+
+        // GitHub #107c: non-gameplay / cutscene stage name classification.
+        Require(Sm3dlCheats::IsNonGameplayStageName("") &&
+                Sm3dlCheats::IsNonGameplayStageName("TitleStage") &&
+                Sm3dlCheats::IsNonGameplayStageName("DemoOpeningStage") &&
+                Sm3dlCheats::IsNonGameplayStageName("DemoEndingStage") &&
+                Sm3dlCheats::IsNonGameplayStageName("DemoKoopaStage"),
+                "empty, TitleStage, and Demo* stages must classify as non-gameplay");
+        Require(!Sm3dlCheats::IsNonGameplayStageName("FirstStage") &&
+                !Sm3dlCheats::IsNonGameplayStageName("GrassStage") &&
+                !Sm3dlCheats::IsNonGameplayStageName("KoopaSecondStage") &&
+                !Sm3dlCheats::IsNonGameplayStageName("MyDemoStage"),
+                "playable stages must not classify as non-gameplay");
+    }
+
     // 17. Optional real retail code.bin verification (enabled when SM3DL_TEST_CODE_DIR is set):
     //     loads every *.code.bin dump in SM3DL_TEST_CODE_DIR at 0x00100000 and verifies
     //     100% bit-exact signature match, pairwise exclusivity, all 17 vtable slots,

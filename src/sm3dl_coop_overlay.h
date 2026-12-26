@@ -25,6 +25,6 @@ namespace Sm3dlSwitch {
 [[nodiscard]] float Sm3dlCoopToastBottomLeftLift720p(bool inCourseHudVisible, float hudScale) noexcept;
 void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
                                    const sm3dl::coop::CoopHudSnapshot& snap,
-                                   double seconds) noexcept;
+                                   double seconds, float cameraZoom = 1.0F) noexcept;
 
 } // namespace Sm3dlSwitch

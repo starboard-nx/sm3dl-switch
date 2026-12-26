@@ -107,13 +107,13 @@ enum class P2Character : uint8_t {
     Mario = 2,
 };
 
-// Touch pop test (Akokoo rc.9 item 5). The bubble pops when the jumping
-// partner's torso point (feet + ActorTorsoOffset: 84 big, 56 small) is within
-// `horizontalRadius` of the bubble's centre across the ground plane AND within
-// `verticalReach` of it vertically. Death and Rescue bubbles float centred 190
-// units above the partner's feet (+/-10 of bob), so requiring the torso within
-// `verticalReach` prevents small hops underneath a Death/Rescue bubble from
-// popping it while keeping generous side hits (104 units horizontally).
+// Touch pop test (Akokoo rc.9 item 5 / GBAtemp #10). The bubble pops when the
+// airborne partner's lower-body-to-torso vertical span [feet.y, feet.y + torsoOffset]
+// passes within `horizontalRadius` of the bubble's centre across the ground plane
+// AND within `verticalReach` vertically. Measuring below-centre from the torso
+// keeps Death/Rescue bubbles (190u above ground, +/-10u bob) immune to small
+// hops underneath, while measuring above-centre from the boots lets jumps and
+// drops onto the top half of the 136u sphere pop cleanly on visible contact.
 [[nodiscard]] inline bool BubbleTouchesTorso(sc::Vec3 bubbleCenter, sc::Vec3 feet, float torsoOffset,
                                              float horizontalRadius, float verticalReach) noexcept {
     if (!(horizontalRadius > 0.0F) || !(verticalReach >= 0.0F)) {
@@ -121,8 +121,14 @@ enum class P2Character : uint8_t {
     }
     const float dx = bubbleCenter.x - feet.x;
     const float dz = bubbleCenter.z - feet.z;
-    const float dy = bubbleCenter.y - (feet.y + std::max(torsoOffset, 0.0F));
-    return dx * dx + dz * dz <= horizontalRadius * horizontalRadius && std::fabs(dy) <= verticalReach;
+    const float torsoY = feet.y + std::max(torsoOffset, 0.0F);
+    float dy = 0.0F;
+    if (bubbleCenter.y > torsoY) {
+        dy = bubbleCenter.y - torsoY;
+    } else if (bubbleCenter.y < feet.y) {
+        dy = feet.y - bubbleCenter.y;
+    }
+    return dx * dx + dz * dz <= horizontalRadius * horizontalRadius && dy <= verticalReach;
 }
 
 struct HookConfig {
@@ -148,8 +154,8 @@ struct HookConfig {
     float TouchPopDelaySeconds = 0.85F;   // shortest time before partner jumping into bubble pops it
     float BubbleHoverHeight = 190.0F;     // target Y above partner feet while floating
     float BubbleHoverSideOffset = -142.0F; // lateral offset along camera-right for manual bubble
-    float BubbleTouchRadius = 104.0F;     // horizontal reach from the bubble centre to the partner's torso
-    float BubbleTouchVerticalReach = 60.0F; // vertical reach from the bubble centre to the partner's torso
+    float BubbleTouchRadius = 114.0F;     // horizontal reach from the bubble centre to the partner's body
+    float BubbleTouchVerticalReach = 60.0F; // vertical reach from the bubble centre to [feet, torso]
     float BubbleJumpMinRise = 72.0F;      // legacy rise threshold when PlayerProperty velocity is absent
     float BubbleGlideFactor = 0.17F;      // brisk 3D World exponential glide factor toward partner per step
     float BubbleMaxGlideSpeed = 135.0F;   // brisk max world units/step during smooth glide
@@ -2511,7 +2517,7 @@ class CoopHooks {
             // Anchor the floating bubble at the bubbled player's position (or above partner when waiting).
             const uint32_t partT = TransAddr(m, partnerActor);
             const uint32_t targT = TransAddr(m, targetActor);
-            const float torsoOff = ActorTorsoOffset(m, targetActor);
+            const float seatOff = ActorBubbleSeatOffset(m, targetActor);
             if (partT != 0U) {
                 const sc::Vec3 partner = ReadVec(m, partT);
                 mBubbleAnchorP1Y = partner.y;
@@ -2523,14 +2529,14 @@ class CoopHooks {
             }
             if (mBubbleReason != BubbleReason::Waiting && targT != 0U) {
                 mBubblePos = ReadVec(m, targT);
-                mBubblePos.y += torsoOff;
+                mBubblePos.y += seatOff;
                 mBubblePosValid = true;
             }
             mBubbleRenderPos = mBubblePos;
             mBubbleRenderPosValid = mBubblePosValid;
             if (!modelHidden && mBubbleReason != BubbleReason::Waiting && mBubbleRenderPosValid) {
                 sc::Vec3 modelPos = mBubbleRenderPos;
-                modelPos.y -= torsoOff;
+                modelPos.y -= seatOff;
                 SyncActiveModelPos(m, targetActor, modelPos);
             }
         }
@@ -2861,8 +2867,11 @@ class CoopHooks {
                 p2Now = ReadVec(m, p2t);
                 const bool centerOverPartner =
                     mBubbleReason == BubbleReason::Death || mBubbleReason == BubbleReason::Rescue;
+                // Hold the hover anchor steady at takeoff ground while the active partner
+                // is airborne for ALL bubble reasons (including Manual) so the bubble never
+                // flees upward or sideways while the partner jumps to pop it.
                 const sc::Vec3 anchor =
-                    (centerOverPartner && !p2Grounded && mP2SafeGroundValid) ? mP2SafeGroundPos : p2Now;
+                    (!p2Grounded && mP2SafeGroundValid) ? mP2SafeGroundPos : p2Now;
                 sc::Vec3 target = anchor;
                 if (!centerOverPartner && mConfig.BubbleHoverSideOffset != 0.0F) {
                     sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
@@ -2911,7 +2920,7 @@ class CoopHooks {
                 const bool p2VelValid = ReadPlayerVelocity(m, mP2, &p2Vel);
                 const bool p2Jumping =
                     IsStateJump(m, Word(m, mP2 + kPlayerStateObject)) ||
-                    (!p2Grounded && p2VelValid && p2Vel.y > 1.0F) ||
+                    (!p2Grounded && p2VelValid && (p2Vel.y > 1.0F || p2Vel.y < -2.5F)) ||
                     (!p2VelValid && (p2Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
                 if (p2Jumping &&
                     BubbleTouchesTorso(mBubbleRenderPos, p2Now, ActorTorsoOffset(m, mP2),
@@ -3031,8 +3040,11 @@ class CoopHooks {
                 p1Now = ReadVec(m, p1t);
                 const bool centerOverPartner =
                     mBubbleReason == BubbleReason::Death || mBubbleReason == BubbleReason::Rescue;
+                // Hold the hover anchor steady at takeoff ground while the active partner
+                // is airborne for ALL bubble reasons (including Manual) so the bubble never
+                // flees upward or sideways while the partner jumps to pop it.
                 const sc::Vec3 anchor =
-                    (centerOverPartner && !p1Grounded && mP1SafeGroundValid) ? mP1SafeGroundPos : p1Now;
+                    (!p1Grounded && mP1SafeGroundValid) ? mP1SafeGroundPos : p1Now;
                 sc::Vec3 target = anchor;
                 if (!centerOverPartner && mConfig.BubbleHoverSideOffset != 0.0F) {
                     sc::Vec3 sideDir{1.0F, 0.0F, 0.0F};
@@ -3081,7 +3093,7 @@ class CoopHooks {
                 const bool p1VelValid = ReadPlayerVelocity(m, mP1, &p1Vel);
                 const bool p1Jumping =
                     IsStateJump(m, Word(m, mP1 + kPlayerStateObject)) ||
-                    (!p1Grounded && p1VelValid && p1Vel.y > 1.0F) ||
+                    (!p1Grounded && p1VelValid && (p1Vel.y > 1.0F || p1Vel.y < -2.5F)) ||
                     (!p1VelValid && (p1Now.y - mBubbleAnchorP1Y) >= mConfig.BubbleJumpMinRise);
                 if (p1Jumping &&
                     BubbleTouchesTorso(mBubbleRenderPos, p1Now, ActorTorsoOffset(m, mP1),
@@ -3476,6 +3488,79 @@ class CoopHooks {
         if (prop != 0U) {
             (void)WriteVec(m, prop + kPropVelocity, vel);
         }
+    }
+
+    template <typename Memory>
+    uint32_t ReadActorFigure(Memory& m, uint32_t actor) const noexcept {
+        if (actor == 0U) {
+            return 0xFFFFFFFFU;
+        }
+        if (const uint32_t holder = Word(m, actor + kPlayerStateHolder); holder != 0U) {
+            if (const uint32_t figDir = Word(m, holder + kStateHolderFigureDirector); figDir != 0U) {
+                const uint32_t fig = Word(m, figDir);
+                if (fig <= 6U) {
+                    return fig;
+                }
+            }
+        }
+        if (const uint32_t mh = Word(m, actor + kPlayerModelHolder); mh != 0U) {
+            const uint32_t idx = Word(m, mh + kModelHolderActiveIndex);
+            if (idx <= 6U) {
+                return idx;
+            }
+        }
+        return 0xFFFFFFFFU;
+    }
+
+    template <typename Memory>
+    bool BuildSaveFigureSwap(Memory& m, uint32_t actor, sc::WordSwap* outSwap) const noexcept {
+        if (mSaveFile == 0U || outSwap == nullptr) {
+            return false;
+        }
+        const uint32_t fig = ReadActorFigure(m, actor);
+        if (fig > 6U) {
+            return false;
+        }
+        const uint32_t figAddr = mSaveFile + (kSaveFigure & ~3U);
+        const uint32_t figShift = 8U * (kSaveFigure & 3U);
+        uint32_t curWord = 0U;
+        if (!Read(m, figAddr, &curWord)) {
+            return false;
+        }
+        if (((curWord >> figShift) & 0xFFU) == fig) {
+            return false;
+        }
+        outSwap->Addr = figAddr;
+        outSwap->Value = (curWord & ~(0xFFU << figShift)) | (fig << figShift);
+        return true;
+    }
+
+    template <typename Memory>
+    uint32_t ScopeLeafPlayerAudio(uint32_t* r, Memory& m, uint32_t actor,
+                                  uint32_t targetPc) noexcept {
+        if (actor == 0U) {
+            return targetPc;
+        }
+        std::array<sc::WordSwap, 2> swaps{};
+        std::size_t swapCount = 0U;
+        if (const uint32_t app = App(m); app != 0U && Word(m, app + kAppPlayerActor) != actor) {
+            swaps[swapCount++] = {app + kAppPlayerActor, actor};
+        }
+        sc::WordSwap figSwap{};
+        if (BuildSaveFigureSwap(m, actor, &figSwap)) {
+            swaps[swapCount++] = figSwap;
+        }
+        if (swapCount == 0U) {
+            return targetPc;
+        }
+        if (mScope.Enter(m, actor, std::span<const sc::WordSwap>(swaps.data(), swapCount), r[14])) {
+            SyncHapticMask();
+            ++(actor == mP1 ? mStats.P1ScopesEntered : mStats.ScopesEntered);
+            r[14] = Pc(kScopePost);
+        } else {
+            ++mStats.ScopeFaults;
+        }
+        return targetPc;
     }
 
     template <typename Memory>
@@ -4368,7 +4453,8 @@ class CoopHooks {
     }
 
     template <typename Memory>
-    uint32_t ScopeP2(uint32_t* r, Memory& m, uint32_t original, bool swapSaveCharacter = true) noexcept {
+    uint32_t ScopeP2(uint32_t* r, Memory& m, uint32_t original, bool swapSaveCharacter = true,
+                     bool swapSaveFigure = false) noexcept {
         const uint32_t arr = PadArray(m);
         const uint32_t app = App(m);
         const uint32_t holder = Word(m, mBuild->PlayerConstHolderPtr);
@@ -4380,7 +4466,7 @@ class CoopHooks {
                         Word(m, holder + kConstHolderActive)};
         }
         const World p2World{mShadow, mP2, mP2Luigi ? mBuild->LuigiConst : mBuild->MarioConst};
-        return EnterScope(r, m, mP2, p2World, original, false, swapSaveCharacter);
+        return EnterScope(r, m, mP2, p2World, original, false, swapSaveCharacter, swapSaveFigure);
     }
 
     struct World {
@@ -5111,18 +5197,26 @@ class CoopHooks {
         }
         if (seKeeper == Word(m, mP2 + kPlayerSeKeeper)) {
             NotePlayerHapticActivity(2U);
-            // Akokoo rc.9 item 6: P1 as Small Mario pitched up P2 Super Luigi's voice.
-            // startSe (EU 0x326C30 / NA 0x326C28) forwards to the active PlayerModel's
-            // sound keeper (holder[+0x2C] model, +8) and any sound code that resolves
-            // the player from the global player sees P1 outside scoped calls. Starting
-            // P2's own sounds inside the P2 scope (global player, pad and PlayerConst =
-            // P2, restored on return) makes every figure read in that call P2's.
+            // Akokoo rc.9 item 6 / GBAtemp #7: P1 as Small Mario pitched up P2 Super Luigi's voice.
+            // Scope BOTH [App + kAppPlayerActor] AND [SaveFile + kSaveFigure] to P2 for the
+            // duration of this leaf audio call (including nested inside P2's own update, where
+            // EnterScope intentionally leaves SaveFile::mFigure untouched).
             if (ShouldScopeP2PlayerSe(mConfig.ScopeP2PlayerSe, mP2State == P2State::Active,
                                       mScope.Depth(), mScope.TopId(), mP2)) {
-                return ScopeP2(r, m, original);
+                return ScopeP2(r, m, original, /*swapSaveCharacter=*/true, /*swapSaveFigure=*/true);
+            }
+            if (mConfig.ScopeP2PlayerSe && mP2State == P2State::Active) {
+                return ScopeLeafPlayerAudio(r, m, mP2, original);
             }
         } else if (seKeeper == Word(m, mP1 + kPlayerSeKeeper)) {
             NotePlayerHapticActivity(1U);
+            if (mConfig.ScopeP2PlayerSe) {
+                if (mScope.TopId() == mP2 && mP1World.Pad != 0U) {
+                    return EnterScope(r, m, mP1, mP1World, original, /*forP1=*/true,
+                                      /*swapSaveCharacter=*/true, /*swapSaveFigure=*/true);
+                }
+                return ScopeLeafPlayerAudio(r, m, mP1, original);
+            }
         }
         return original;
     }
@@ -5482,17 +5576,19 @@ class CoopHooks {
 
     template <typename Memory>
     uint32_t EnterScope(uint32_t* r, Memory& m, uint32_t owner, const World& w, uint32_t original,
-                        bool forP1, bool swapSaveCharacter = true) noexcept {
+                        bool forP1, bool swapSaveCharacter = true,
+                        bool swapSaveFigure = false) noexcept {
         const uint32_t arr = PadArray(m);
         const uint32_t app = App(m);
         const uint32_t holder = Word(m, mBuild->PlayerConstHolderPtr);
         if (arr == 0U || app == 0U || holder == 0U) {
             return original;
         }
-        std::array<sc::WordSwap, 7> swaps{{
+        std::array<sc::WordSwap, 8> swaps{{
             {arr, w.Pad},
             {app + kAppPlayerActor, w.Player},
             {holder + kConstHolderActive, w.Const},
+            {},
             {},
             {},
             {},
@@ -5519,6 +5615,12 @@ class CoopHooks {
                 swaps[swapCount++] = {fnAddr, wantFn};
                 swaps[swapCount++] = {tbl1Addr, wantTbl};
                 swaps[swapCount++] = {tbl2Addr, wantTbl};
+            }
+        }
+        if (swapSaveFigure && swapCount < swaps.size()) {
+            sc::WordSwap figSwap{};
+            if (BuildSaveFigureSwap(m, owner, &figSwap)) {
+                swaps[swapCount++] = figSwap;
             }
         }
         if (!mScope.Enter(m, owner, std::span<const sc::WordSwap>(swaps.data(), swapCount), r[14])) {

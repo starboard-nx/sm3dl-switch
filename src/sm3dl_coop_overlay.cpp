@@ -35,6 +35,12 @@
 #include <thread>
 #include <vector>
 
+#if defined(__SWITCH__)
+namespace Sm3dlNativeGame::SettingsMenuRuntime {
+[[nodiscard]] float CameraZoomFactor();
+} // namespace Sm3dlNativeGame::SettingsMenuRuntime
+#endif
+
 namespace Sm3dlSwitch {
 namespace {
 
@@ -71,7 +77,8 @@ struct CameraProjection {
 };
 
 [[nodiscard]] CameraProjection MakeCameraProjection(const sm3dl::coop::CoopHudSnapshot& snap,
-                                                    float screenW, float screenH) noexcept {
+                                                    float screenW, float screenH,
+                                                    float cameraZoom = 1.0F) noexcept {
     CameraProjection cam{};
     if (!snap.CamValid || screenW <= 1.0F || screenH <= 1.0F) {
         return cam;
@@ -90,12 +97,23 @@ struct CameraProjection {
     cam.ScreenW = screenW;
     cam.ScreenH = screenH;
     const float fovY = std::clamp(snap.CamFovY, 0.25F, 2.0F);
+    // Match ctr_single_screen.cpp TransformNextDrawProjectionRows(row0 * zoom, row1 * zoom / wide)
+    // so the 3D soap bubble, pop burst, and pins stay dead-centered on Luigi at Close/Far/Very Far.
+    const float zoom = std::clamp(cameraZoom, 0.5F, 1.5F);
     const float tanHalfY = std::tan(fovY * 0.5F);
     const float tanHalfX = tanHalfY * (screenW / screenH);
-    cam.InvTanHalfY = 1.0F / tanHalfY;
-    cam.InvTanHalfX = 1.0F / tanHalfX;
+    cam.InvTanHalfY = (1.0F / tanHalfY) * zoom;
+    cam.InvTanHalfX = (1.0F / tanHalfX) * zoom;
     cam.HalfScreenHOverTanHalfY = (screenH * 0.5F) * cam.InvTanHalfY;
     return cam;
+}
+
+[[nodiscard]] float LiveCourseCameraZoom() noexcept {
+#if defined(__SWITCH__)
+    return Sm3dlNativeGame::SettingsMenuRuntime::CameraZoomFactor();
+#else
+    return 1.0F;
+#endif
 }
 
 [[nodiscard]] ProjectedPoint ProjectWorldPoint(const CameraProjection& cam,
@@ -1471,7 +1489,7 @@ template <typename SnapT>
     // During active in-course gameplay where the bottom-left Reserve Item ring
     // is visible, lift the bottom-left toast stack cleanly above the ring.
     const bool courseReserveRingVisible =
-        snap.InCourse && !snap.InPause && !input.HideHud && !input.Blocked &&
+        snap.InCourse && snap.HudInPlay && !snap.InPause && !input.HideHud && !input.Blocked &&
         upperFade < 0.99F && scopeProgress < 0.95F;
     SetBottomLeftAvoidHeightIfSupported(
         res, Sm3dlCoopToastBottomLeftLift720p(courseReserveRingVisible, ReadInputHudScale(input)));
@@ -1559,7 +1577,8 @@ void DrawCoopOverlay(TitleOverlayCanvas& canvas, double seconds) noexcept {
     }
 
     // Precompute 3D camera projection basis ONCE per frame for bubble, pop burst, and pins.
-    const CameraProjection cam = MakeCameraProjection(snap, canvas.Width(), canvas.Height());
+    const CameraProjection cam =
+        MakeCameraProjection(snap, canvas.Width(), canvas.Height(), LiveCourseCameraZoom());
 
     // 1. 3D-projected volumetric Fresnel soap bubble & pop sparkle burst.
     DrawSoapBubble3D(canvas, snap, cam, rt.Assets, seconds, s);
@@ -1605,7 +1624,7 @@ StarboardCtr::TitleOverlayInputResult EvaluateSm3dlCoopOverlayInputForTest(
 
 void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
                                    const sm3dl::coop::CoopHudSnapshot& snap,
-                                   double seconds) noexcept {
+                                   double seconds, float cameraZoom) noexcept {
     auto& rt = Overlay();
     const bool courseActive = ShouldDrawCourseOverlay(snap);
     const bool dualLivesOnly = !courseActive && ShouldDrawDualLivesOnly(snap);
@@ -1622,7 +1641,7 @@ void RenderSm3dlCoopOverlayForTest(StarboardCtr::TitleOverlayCanvas& canvas,
         DrawDualLivesPartnerIcon(canvas, snap, rt, rt.Assets, s, 0.0F, 1.0F);
         return;
     }
-    const CameraProjection cam = MakeCameraProjection(snap, canvas.Width(), canvas.Height());
+    const CameraProjection cam = MakeCameraProjection(snap, canvas.Width(), canvas.Height(), cameraZoom);
     DrawSoapBubble3D(canvas, snap, cam, rt.Assets, seconds, s);
     DrawPopBurst3D(canvas, snap, cam, rt, seconds, s);
     DrawPlayerMarkersOrOffscreen(canvas, snap, cam, rt, rt.Assets, seconds, s);
