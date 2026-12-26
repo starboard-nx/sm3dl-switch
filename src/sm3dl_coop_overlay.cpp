@@ -534,6 +534,9 @@ struct CoopOverlayAssets {
         static constexpr std::array<std::string_view, 15> kFontArchives{{
             "LocalizedData/EuEnglish/LayoutData/Font.szs",
             "LocalizedData/UsEnglish/LayoutData/Font.szs",
+            "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
+            "LocalizedData/TwTradChinese/LayoutData/Font.szs",
+            "LocalizedData/KrKorean/LayoutData/Font.szs",
             "LocalizedData/JpJapanese/LayoutData/Font.szs",
             "LocalizedData/EuFrench/LayoutData/Font.szs",
             "LocalizedData/EuGerman/LayoutData/Font.szs",
@@ -544,9 +547,6 @@ struct CoopOverlayAssets {
             "LocalizedData/EuRussian/LayoutData/Font.szs",
             "LocalizedData/UsFrench/LayoutData/Font.szs",
             "LocalizedData/UsSpanish/LayoutData/Font.szs",
-            "LocalizedData/KrKorean/LayoutData/Font.szs",
-            "LocalizedData/TwTradChinese/LayoutData/Font.szs",
-            "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
         }};
         for (const std::string_view fontArchive : kFontArchives) {
             if (cancelled()) {

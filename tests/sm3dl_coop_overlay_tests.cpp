@@ -621,11 +621,12 @@ int main() {
           "SM3DL TitleHooks configures HiddenUntilPressed, WarmGold cutscene skip accent, 160 boot prewarm seeds, and BuildSm3dlBootVirtualRomFsFiles");
     Check(titleHooks.Identity.GameFontArchive == "LocalizedData/EuEnglish/LayoutData/Font.szs" &&
               titleHooks.Identity.GameFontArchiveFallbacks[0] == "LocalizedData/UsEnglish/LayoutData/Font.szs" &&
-              titleHooks.Identity.GameFontArchiveFallbacks[1] == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
-              titleHooks.Identity.GameFontArchiveFallbacks[2] == "LocalizedData/KrKorean/LayoutData/Font.szs" &&
-              titleHooks.Identity.GameFontArchiveFallbacks[3] == "LocalizedData/TwTradChinese/LayoutData/Font.szs" &&
-              titleHooks.Identity.GameFontArchiveFallbacks[4] == "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
-          "SM3DL TitleHooks covers font archives for all 6 retail regions (EU/US/JP/KR/TW/CN)");
+              titleHooks.Identity.GameFontArchiveFallbacks[1] == "LocalizedData/CnSimpChinese/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[2] == "LocalizedData/TwTradChinese/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[3] == "LocalizedData/KrKorean/LayoutData/Font.szs" &&
+              titleHooks.Identity.GameFontArchiveFallbacks[4] == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
+              titleHooks.DefaultDeko3dMsaa == 0U,
+          "SM3DL TitleHooks covers font archives for all 6 retail regions (CN/TW/KR ahead of JP stub) and keeps DefaultDeko3dMsaa=0");
     for (const sm3dl::coop::CoopBuild& b : sm3dl::coop::kCoopBuilds) {
         Check(b.PlayerModelAppear.Slot != 0U && b.CourseSelectMove.Slot != 0U &&
                   b.CourseSelectDtor.Slot != 0U && b.PlayerSeStartSe.Slot != 0U &&

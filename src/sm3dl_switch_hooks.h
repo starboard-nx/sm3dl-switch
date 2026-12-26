@@ -482,14 +482,16 @@ static_assert([]() constexpr {
         "https://github.com/starboard-nx/sm3dl-switch/releases/latest/download/sm3dl-switch-release.json";
     hooks.Identity.PcSetupToolName = "sm3dl-switch-setup";
     hooks.Identity.GameFontArchive = "LocalizedData/EuEnglish/LayoutData/Font.szs";
-    // North America, Japan, Korea, Taiwan, and China store the same font files
-    // under their own LocalizedData folders.
+    // North America, China, Taiwan, Korea, and Japan store the same font files
+    // under their own LocalizedData folders. Keep CnSimpChinese (and TW/KR)
+    // ahead of JpJapanese so regional ROMs that ship a leftover JpJapanese stub
+    // still select their native font archive first.
     hooks.Identity.GameFontArchiveFallbacks = {
         "LocalizedData/UsEnglish/LayoutData/Font.szs",
-        "LocalizedData/JpJapanese/LayoutData/Font.szs",
-        "LocalizedData/KrKorean/LayoutData/Font.szs",
-        "LocalizedData/TwTradChinese/LayoutData/Font.szs",
         "LocalizedData/CnSimpChinese/LayoutData/Font.szs",
+        "LocalizedData/TwTradChinese/LayoutData/Font.szs",
+        "LocalizedData/KrKorean/LayoutData/Font.szs",
+        "LocalizedData/JpJapanese/LayoutData/Font.szs",
         {}};
     hooks.Identity.TitleFontName = "MarioFont32.bcfnt";
     hooks.Identity.TextFontName = "MessageFont18.bcfnt";
