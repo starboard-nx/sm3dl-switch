@@ -812,8 +812,9 @@ int main() {
               titleHooks.Identity.GameFontArchiveFallbacks[4] == "LocalizedData/JpJapanese/LayoutData/Font.szs" &&
               titleHooks.DefaultDeko3dMsaa == 10U &&
               titleHooks.StartDepthPrepassEnabled &&
-              titleHooks.InitialDockedDrsScale == 0.0F,
-          "SM3DL TitleHooks covers font archives for all 6 retail regions (CN/TW/KR ahead of JP stub), enables DefaultDeko3dMsaa=10 (Docked 2x / Handheld Fused SMAA), and sets StartDepthPrepassEnabled + full-scale InitialDockedDrsScale=0.0F");
+              titleHooks.InitialDockedDrsScale == 0.0F &&
+              ((titleHooks.MenuTheme.Dim >> 24U) & 0xFFU) == 212U,
+          "SM3DL TitleHooks covers font archives for all 6 retail regions (CN/TW/KR ahead of JP stub), enables DefaultDeko3dMsaa=10 (Docked 2x / Handheld Fused SMAA), sets StartDepthPrepassEnabled + full-scale InitialDockedDrsScale=0.0F, and uses deep Settings dim alpha 212");
     {
         bool foundAniso = false;
         bool foundDrs = false;
@@ -967,6 +968,40 @@ int main() {
         sitSnap.SitsOut = true;
         Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(in, sitSnap, &alpha),
               "active 2P sitting-out P2 immediately enables corner badge");
+
+        // 12. Paused Settings HUD-strip: SettingsMenuOpen hides gameplay HUD (upper +
+        //     lower Reserve Item ring) and every co-op overlay badge/marker cleanly,
+        //     then restores them immediately once Settings closes.
+        {
+            StarboardCtr::TitleOverlayInput settingsIn = in;
+            settingsIn.SettingsMenuOpen = true;
+            settingsIn.LivesIconValid = true;
+            settingsIn.LivesIconHeightFrac = 0.06F;
+            settingsIn.Seconds = 40.0;
+
+            const auto openRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(settingsIn, joinedSnap);
+            Check(openRes.HideHud && openRes.SuppressLowerHud &&
+                      openRes.CourseLivesValueOffsetX == 0.0F &&
+                      openRes.BottomLeftAvoidHeight == 0.0F,
+                  "SettingsMenuOpen strips gameplay HUD (upper + lower), clears lives shift and bottom-left toast lift");
+            Check(!Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(settingsIn, joinedSnap, &alpha) &&
+                      !Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(settingsIn, bubbledSnap, &alpha) &&
+                      !Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(settingsIn, discSnap, &alpha) &&
+                      !Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(settingsIn, standbySnap, &alpha) &&
+                      alpha <= 0.001F,
+                  "SettingsMenuOpen suppresses all co-op overlay markers, bubbles, and P2 prompts");
+
+            // Closing Settings immediately restores HUD and co-op overlay state.
+            settingsIn.SettingsMenuOpen = false;
+            settingsIn.Seconds = 41.0;
+            const auto closeRes = Sm3dlSwitch::EvaluateSm3dlCoopOverlayInputForTest(settingsIn, joinedSnap);
+            Check(!closeRes.HideHud && !closeRes.SuppressLowerHud &&
+                      closeRes.CourseLivesValueOffsetX > 20.0F &&
+                      closeRes.BottomLeftAvoidHeight > 0.0F,
+                  "closing Settings immediately clears HideHud/SuppressLowerHud and restores HUD layout");
+            Check(Sm3dlSwitch::EvaluateSm3dlCoopOverlayVisibleForTest(settingsIn, joinedSnap, &alpha),
+                  "closing Settings immediately restores joined co-op overlay visibility");
+        }
 
         Sm3dlSwitch::ResetSm3dlCoopOverlayStateForTest();
     }

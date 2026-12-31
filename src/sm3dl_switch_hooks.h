@@ -500,8 +500,9 @@ static_assert([]() constexpr {
     hooks.Identity.TextFontName = "MessageFont18.bcfnt";
     hooks.Identity.SmallFontName = "MessageFont14.bcfnt";
     // Warm Sunshine Gold navigation rail + Ivory-Cream sheet with MarioFont32 glyphs.
-    hooks.MenuTheme.Dim = StarboardCtr::PackRgba32(18, 12, 4, 142);
-    hooks.MenuTheme.Shadow = StarboardCtr::PackRgba32(36, 16, 0, 122);
+    // Deep backdrop scrim (alpha 212) keeps paused bright skies calm behind Settings.
+    hooks.MenuTheme.Dim = StarboardCtr::PackRgba32(18, 12, 4, 212);
+    hooks.MenuTheme.Shadow = StarboardCtr::PackRgba32(36, 16, 0, 168);
     hooks.MenuTheme.Rim = StarboardCtr::PackRgba32(255, 255, 255, 248);
     hooks.MenuTheme.Panel = StarboardCtr::PackRgba32(255, 252, 240, 253);
     hooks.MenuTheme.PanelLight = StarboardCtr::PackRgba32(255, 246, 214, 255);

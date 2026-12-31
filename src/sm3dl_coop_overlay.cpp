@@ -1551,7 +1551,7 @@ void UpdateUnjoinedCoursePrompt(CoopOverlayRuntime& rt, const SnapT& flags,
                                 const TitleOverlayInput& input) noexcept {
     const float upperFade = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
     const bool hudVisible =
-        flags.HudInPlay && !input.HideHud && !input.Blocked && upperFade < 0.99F;
+        flags.HudInPlay && !input.HideHud && !input.SettingsMenuOpen && !input.Blocked && upperFade < 0.99F;
     const bool eligible = flags.Enabled && flags.InCourse && hudVisible && !flags.Port1Joined;
     if (!eligible) {
         rt.JoinPromptTrackingInit = true;
@@ -1609,6 +1609,13 @@ template <typename SnapT>
 [[nodiscard]] TitleOverlayInputResult ComputeCoopOverlayInputResult(
     const TitleOverlayInput& input, const SnapT& snap) noexcept {
     TitleOverlayInputResult res{};
+    if (input.SettingsMenuOpen) {
+        // Strip gameplay HUD (upper Lives/Coins/Timer/Medals + lower Reserve
+        // Item ring) and co-op badges cleanly behind the paused Settings menu
+        // so corner HUD elements never peek out or get sliced by panel edges.
+        res.HideHud = true;
+        res.SuppressLowerHud = true;
+    }
     const float scopeProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
     const float upperFade = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
     // Co-op toasts ("Player 2 joined", "controller disconnected") always anchor
@@ -1616,14 +1623,14 @@ template <typename SnapT>
     // During active in-course gameplay where the bottom-left Reserve Item ring
     // is visible, lift the bottom-left toast stack cleanly above the ring.
     const bool courseReserveRingVisible =
-        snap.InCourse && snap.HudInPlay && !snap.InPause && !input.HideHud && !input.Blocked &&
-        upperFade < 0.99F && scopeProgress < 0.95F;
+        snap.InCourse && snap.HudInPlay && !snap.InPause && !input.HideHud && !input.SettingsMenuOpen &&
+        !input.Blocked && upperFade < 0.99F && scopeProgress < 0.95F;
     SetBottomLeftAvoidHeightIfSupported(
         res, Sm3dlCoopToastBottomLeftLift720p(courseReserveRingVisible, ReadInputHudScale(input)));
     // Shift Lives value glyphs ('x N') right by +21.5 3DS px across Course,
     // Pause, and World Map while Player 2 is active so [P1][P2]  x N sit cleanly
     // side by side with crisp Nintendo spacing and zero crowding.
-    if (snap.Enabled && snap.Port1Joined && snap.Port1Connected && !snap.SitsOut &&
+    if (!input.SettingsMenuOpen && snap.Enabled && snap.Port1Joined && snap.Port1Connected && !snap.SitsOut &&
         ((snap.InCourse && (snap.HudInPlay || snap.InPause)) || (!snap.InCourse && snap.InMap))) {
         res.CourseLivesValueOffsetX = 21.5F;
     }
@@ -1643,7 +1650,7 @@ template <typename SnapT>
 
 TitleOverlayInputResult HandleCoopOverlayInput(const TitleOverlayInput& input) noexcept {
     auto& rt = Overlay();
-    rt.HideHud = input.HideHud;
+    rt.HideHud = input.HideHud || input.SettingsMenuOpen;
     rt.Blocked = input.Blocked;
     rt.ScopeHudHideProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
     rt.UpperFadeAlpha = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
@@ -1831,7 +1838,7 @@ bool EvaluateSm3dlCoopOverlayVisibleForTest(
     const sm3dl::coop::CoopHudSnapshot& snap,
     float* outJoinPromptAlpha) noexcept {
     auto& rt = Overlay();
-    rt.HideHud = input.HideHud;
+    rt.HideHud = input.HideHud || input.SettingsMenuOpen;
     rt.Blocked = input.Blocked;
     rt.ScopeHudHideProgress = std::clamp(input.ScopeHudHideProgress, 0.0F, 1.0F);
     rt.UpperFadeAlpha = std::clamp(input.UpperFadeAlpha, 0.0F, 1.0F);
