@@ -213,6 +213,11 @@ void Sm3dlCoopOnVisualFrameCommitted(bool delayedPipeline) noexcept {
     } else if (s.LatestHudSnapshot.FrameSeq != s.VisCurrHudSnapshot.FrameSeq) {
         s.VisPrevHudSnapshot = s.VisCurrHudSnapshot;
         s.VisCurrHudSnapshot = s.LatestHudSnapshot;
+    } else {
+        // Duplicate/stationary commit (no new OnV6 snapshot): collapse Prev -> Curr
+        // so the next interpolated frame (alpha=0.5) holds monotonically at Curr
+        // instead of snapping backwards toward Step N-2.
+        s.VisPrevHudSnapshot = s.VisCurrHudSnapshot;
     }
     PublishHudFastFlagsLocked(s);
 }
@@ -263,13 +268,19 @@ sm3dl::coop::CoopHudSnapshot Sm3dlCoopReadHudSnapshot(float visualAlpha) noexcep
     const auto canBlend = [](sc::Vec3 a, sc::Vec3 b, float maxJump) noexcept -> bool {
         return sc::Length(b - a) <= maxJump;
     };
-    if (canBlend(prev.CamEye, curr.CamEye, 600.0F) &&
-        canBlend(prev.CamTarget, curr.CamTarget, 600.0F)) {
-        curr.CamEye = lerpVec(prev.CamEye, curr.CamEye);
-        curr.CamTarget = lerpVec(prev.CamTarget, curr.CamTarget);
-        curr.CamUp = lerpVec(prev.CamUp, curr.CamUp);
-        curr.CamFovY = prev.CamFovY + (curr.CamFovY - prev.CamFovY) * visualAlpha;
+    const bool camBlended =
+        canBlend(prev.CamEye, curr.CamEye, 600.0F) &&
+        canBlend(prev.CamTarget, curr.CamTarget, 600.0F);
+    if (!camBlended) {
+        // On a camera cut / warp jump (> 600u), keep 3D actor & bubble positions
+        // locked to the post-cut camera instead of projecting half-blended world
+        // coordinates through the snapped camera for one frame.
+        return curr;
     }
+    curr.CamEye = lerpVec(prev.CamEye, curr.CamEye);
+    curr.CamTarget = lerpVec(prev.CamTarget, curr.CamTarget);
+    curr.CamUp = lerpVec(prev.CamUp, curr.CamUp);
+    curr.CamFovY = prev.CamFovY + (curr.CamFovY - prev.CamFovY) * visualAlpha;
     if (prev.BubblePosValid && curr.BubblePosValid &&
         prev.BubbledPlayer != 0U && prev.BubbledPlayer == curr.BubbledPlayer &&
         canBlend(prev.BubblePos, curr.BubblePos, 700.0F)) {

@@ -496,10 +496,31 @@ void TestVisualFrameCommittedSync() {
     const auto fastActive = Sm3dlCoopReadHudFastFlags();
     CHECK(fastActive.Enabled && fastActive.InCourse && fastActive.CamValid && !fastActive.InPause);
 
-    // Direct (non-delayed) mode returns Latest (300) immediately at any alpha!
+    // Step 3 commit (VisPrev=200, VisCurr=300), followed by a duplicate/stationary
+    // commit with no new OnV6 snapshot: VisPrev must collapse to VisCurr (300) so
+    // alpha=0.5 holds monotonically at 300 instead of snapping backward to 250!
+    Sm3dlCoopOnVisualFrameCommitted(true);
+    const auto midStep3 = Sm3dlCoopReadHudSnapshot(0.5F);
+    CHECK(near(midStep3.CamEye.x, 250.0F) && near(midStep3.P1Pos.x, 250.0F));
+    Sm3dlCoopOnVisualFrameCommitted(true);
+    const auto dupHold = Sm3dlCoopReadHudSnapshot(0.5F);
+    CHECK(near(dupHold.CamEye.x, 300.0F) && near(dupHold.P1Pos.x, 300.0F) && near(dupHold.P2Pos.x, 320.0F));
+
+    // Camera cut (> 600u CamEye/CamTarget jump while P1/P2 move only +40u):
+    // 3D actor positions must stay locked to the post-cut camera (340/360), not
+    // half-blended (320/340) against the snapped camera!
+    putVec(kP1Pose + co::kPoseTrans, {340.0F, 0.0F, 0.0F});
+    putVec(kP2Pose + co::kPoseTrans, {360.0F, 0.0F, 0.0F});
+    setCam(1300.0F, 1300.0F);
+    Sm3dlCoopUpdate(g.View());
+    Sm3dlCoopOnVisualFrameCommitted(true);
+    const auto cutSnap = Sm3dlCoopReadHudSnapshot(0.5F);
+    CHECK(near(cutSnap.CamEye.x, 1300.0F) && near(cutSnap.P1Pos.x, 340.0F) && near(cutSnap.P2Pos.x, 360.0F));
+
+    // Direct (non-delayed) mode returns Latest (1300/340) immediately at any alpha!
     Sm3dlCoopOnVisualFrameCommitted(false);
     const auto direct = Sm3dlCoopReadHudSnapshot(0.25F);
-    CHECK(near(direct.CamEye.x, 300.0F) && near(direct.P1Pos.x, 300.0F));
+    CHECK(near(direct.CamEye.x, 1300.0F) && near(direct.P1Pos.x, 340.0F));
 
     // Clean up back to idle and verify lock-free fast flags clear cleanly.
     Sm3dlCoopNoteStateRestored();

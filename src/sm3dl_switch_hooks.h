@@ -562,6 +562,20 @@ static_assert([]() constexpr {
     hooks.PlanBootRomFsWarmRanges = &PlanSm3dlBootRomFsWarmRanges;
     hooks.GpuScaleForceLargeUnreplaced2d = true;
     hooks.GpuScaleForceWorldTextures = true;
+    // Phase 54B vertex-stage optimizations: SM3DL's 153 vertex shaders all use
+    // sanitize_mul (0 addr_reg, 0 EX2) and heavy lava/castle stages issue 160+
+    // depth-only/stencil position-only draws/frame. Opt into FastVertexMul (with
+    // automatic non-finite uniform fallback) and CFG-sliced PositionOnly VS
+    // (paired with invariant gl_Position on both stages). Guarded via C++20
+    // requires so builds stay compatible across starboard-ctr revisions.
+    [&](auto& h) noexcept {
+        if constexpr (requires { h.EnableFastVertexMul; }) {
+            h.EnableFastVertexMul = true;
+        }
+        if constexpr (requires { h.EnablePositionOnlyVertexSlicing; }) {
+            h.EnablePositionOnlyVertexSlicing = true;
+        }
+    }(hooks);
     hooks.DefaultConfigFiles = kSm3dlDefaultConfigFiles;
     return hooks;
 }
