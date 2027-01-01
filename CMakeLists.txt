@@ -52,6 +52,7 @@ starboard_ctr_add_title_sources(
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
     foreach(_sm3dl_test IN ITEMS
             sm3dl_cheats_tests
+            sm3dl_config_write_tests
             sm3dl_coop_hooks_tests
             sm3dl_coop_overlay_tests
             sm3dl_coop_provider_tests

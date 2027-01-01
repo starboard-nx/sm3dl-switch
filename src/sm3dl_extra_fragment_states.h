@@ -11,8 +11,11 @@
 // precompile them ahead of time (uber=0, compiled on the console 0, read
 // from the card 0).
 
+#include "sm3dl_atomic_file.h"
+
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -64,8 +67,16 @@ inline constexpr std::string_view kSm3dlExtraFragmentStatesText =
                 firstLine.pop_back();
             }
             // Up to date with our current managed revision: no disk write needed.
+            // A managed file whose body differs (cut short by a power loss during
+            // an older, non-atomic write) falls through and is rewritten.
             if (firstLine == kSm3dlExtraFragmentStatesBanner) {
-                return false;
+                existing.clear();
+                existing.seekg(0, std::ios::beg);
+                const std::string whole((std::istreambuf_iterator<char>(existing)),
+                                        std::istreambuf_iterator<char>());
+                if (whole == kSm3dlExtraFragmentStatesText) {
+                    return false;
+                }
             }
             // Preserve any user-authored custom extra_fragment_states.txt that
             // does not carry our managed version banner.
@@ -73,14 +84,7 @@ inline constexpr std::string_view kSm3dlExtraFragmentStatesText =
                 return false;
             }
         }
-        std::ofstream out(statesPath, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out.good()) {
-            return false;
-        }
-        out.write(kSm3dlExtraFragmentStatesText.data(),
-                  static_cast<std::streamsize>(kSm3dlExtraFragmentStatesText.size()));
-        out.flush();
-        return out.good();
+        return Sm3dlWriteFileAtomic(statesPath, kSm3dlExtraFragmentStatesText);
     } catch (...) {
         return false;
     }

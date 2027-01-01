@@ -10,6 +10,8 @@
 // while preserving any user-customized settings verbatim and writing one-time
 // markers so later Settings edits are never overwritten.
 
+#include "sm3dl_atomic_file.h"
+
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -103,15 +105,10 @@ inline constexpr std::string_view kSm3dlWave18SmaaMigrationMarker =
             }
         };
 
+        // Temp file + rename: a power loss mid-write must not leave a cut-short
+        // post_tune or fxaa value that every later boot would keep as the user's.
         const auto writeFile = [](const std::filesystem::path& path, std::string_view contents) noexcept {
-            try {
-                std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
-                if (out.good()) {
-                    out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
-                    out.flush();
-                }
-            } catch (...) {
-            }
+            (void)Sm3dlWriteFileAtomic(path, contents);
         };
 
         std::string cur;
